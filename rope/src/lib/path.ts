@@ -475,6 +475,15 @@ function scanSegments(
   best: { s: number; dist: number },
 ): void {
   const { verts, cum } = ix;
+  const px = p.x;
+  const py = p.y;
+  // The vector arithmetic written out in scalars, with no `Vec2` made per
+  // segment: this loop is the whole cost of the camera corridor's sweep (a
+  // projection per sample drawn), and five short-lived vectors a segment were
+  // over half of it (2026-11-28). The operations are `Vec2`'s own, in its
+  // order - `d = b - a`, `(p - a) . d`, `a + d * t`, `|p - q|` - so every
+  // answer is bit for bit what it was, which the sim-side callers (rails, the
+  // shapes) and every recorded replay depend on.
   for (let i = i0; i < i1; i++) {
     const s0 = cum[i]!;
     const s1 = cum[i + 1]!;
@@ -483,14 +492,24 @@ function scanSegments(
     if (lo > hi) continue;
     const len = s1 - s0;
     const a = verts[i]!;
+    const ax = a.x;
+    const ay = a.y;
     let s = lo;
+    let qx = ax;
+    let qy = ay;
     if (len >= MIN_SEGMENT) {
-      const d = verts[i + 1]!.sub(a);
-      const along = s0 + (p.sub(a).dot(d) / (len * len)) * len;
+      const b = verts[i + 1]!;
+      const dx = b.x - ax;
+      const dy = b.y - ay;
+      const along = s0 + (((px - ax) * dx + (py - ay) * dy) / (len * len)) * len;
       s = Math.min(hi, Math.max(lo, along));
+      const t = (s - s0) / len;
+      qx = ax + dx * t;
+      qy = ay + dy * t;
     }
-    const q = len >= MIN_SEGMENT ? a.add(verts[i + 1]!.sub(a).mul((s - s0) / len)) : a;
-    const dist = q.distanceTo(p);
+    const ex = px - qx;
+    const ey = py - qy;
+    const dist = Math.sqrt(ex * ex + ey * ey);
     // Strictly closer, so a tie at a shared vertex keeps the earlier segment -
     // which reports the same `s` either way, the corner being one point.
     if (dist < best.dist) {

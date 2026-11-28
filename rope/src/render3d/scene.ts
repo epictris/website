@@ -30,7 +30,7 @@ import { RopeVineClamp } from "../lib/vineClamp";
 import type { LevelVisualSource } from "../level/buildBodies";
 import { isCollisionObject, type EnvironmentData, type FogRegionData, type LevelBodyData } from "../level/levelFormat";
 import type { LevelNode } from "../level/nodes";
-import { TreeLook } from "./treeLook";
+import { TreeLook, type LookPlacement } from "./treeLook";
 import type { Camera } from "../render/camera";
 import { GpuTimer } from "../render/gpuTimer";
 import { BodyVisual, pickTagOf, surfaceOf } from "./bodyVisuals";
@@ -664,6 +664,15 @@ export class Scene3D {
   // `sceneKeyOf` leaves where they stand out of what rebuilds).
   moveDecorations(nodes: readonly LevelNode[]): void {
     this.current?.look?.moveDecorations(nodes);
+  }
+
+  // ...and the rocks and models (`TreeLook.moveLook`): a rock or a model
+  // dragged, turned or set deeper moves what is mounted, by the same rule.
+  // What is drawn has moved, which the shards collide with.
+  moveLook(placements: readonly LookPlacement[]): void {
+    if (!this.current?.look) return;
+    this.current.look.moveLook(placements);
+    this.shardCollisionVersion++;
   }
 
   // The waking lights' levels, in authored order, for a probe.

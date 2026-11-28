@@ -27,4 +27,6 @@ The 12 mushrooms in `ball.json` were moved into their caps.
 
 An impact extends the mushroom toward the player along the contact launch direction, without widening the cap sideways, then springs back and forth with diminishing movement before settling to rest. Extension scales smoothly with the actual contact impulse, from subtle light touches up to 28% for strong bounces. The stem foot stays planted. `World.contactPulses` retains the latest fresh contact on each launch surface, including impulse and simulation time, so rendering can skip the impact frame without losing the animation. The visual response never changes physics. Pausing also pauses the response.
 
-Default proportions live in `src/level/mushroomVariants.json`; generation is in `src/render3d/proceduralMushroom.ts`. The older Blender generator and exports remain available for offline artwork but are not used by the game's mushroom renderer.
+Default proportions live in `src/level/mushroomVariants.json`; generation is in `src/render3d/proceduralMushroom.ts`.
+A mushroom's surfaces are a function of its three proportions alone, so their vertex data is worked out once per size and shared (since 2026-11-28): every build of a level's scene had paid ~8 ms a mushroom again, ~200 ms of each editor ▶ Test prebuild on `ball`; each mushroom still gets geometries and materials of its own around the shared arrays, so whoever owns one disposes it as before.
+The older Blender generator and exports remain available for offline artwork but are not used by the game's mushroom renderer.

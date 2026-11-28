@@ -83,7 +83,7 @@ import {
   pathHasBand,
   type CameraRule,
 } from "../render/cameraController";
-import { pathCorridor } from "../render/pathCorridors";
+import { pathCorridorOffThread, type CorridorKind } from "../render/pathCorridors";
 import { decomposeSeams, isSimpleLoop } from "../lib/polygon";
 // For the one number: the multiple of the authored spawn radius the ball is
 // actually played at (see the spawn marker).
@@ -1218,10 +1218,19 @@ function drawCameraPath(
   // through the keys at every sample, so a range that widens along the route
   // is drawn widening - `pathCorridorSweepInto` owns the geometry, so what is
   // drawn is exactly the zone the controller tests.
+  //
+  // Swept off the page's thread (`pathCorridorOffThread`): an edit of the path
+  // is a new rule, and on a long route its sweeps were most of a second's
+  // worth of frames. While the new ones are swept, the path's last corridors
+  // are drawn; none at all, for the moment after a level opens.
+  const corridor = (kind: CorridorKind): void => {
+    const path = pathCorridorOffThread(rule, kind, item.id);
+    if (path) ctx.stroke(path);
+  };
   ctx.strokeStyle = stroke;
   ctx.lineWidth = worldLine * 1.5;
   ctx.setLineDash([6 * PX, 4 * PX]);
-  ctx.stroke(pathCorridor(rule, "range"));
+  corridor("range");
   ctx.setLineDash([]);
 
   // ...and the far edge of the falloff band beyond it: across the band the
@@ -1231,7 +1240,7 @@ function drawCameraPath(
   if (pathHasBand(rule)) {
     ctx.lineWidth = worldLine;
     ctx.setLineDash([3 * PX, 3 * PX]);
-    ctx.stroke(pathCorridor(rule, "band"));
+    corridor("band");
     ctx.setLineDash([]);
   }
   // ...and the release boundary, when a buffer is authored. Finer dots and a
@@ -1241,7 +1250,7 @@ function drawCameraPath(
   if (item.cam.buffer !== null || shape.keys.some((k) => k.buffer !== null)) {
     ctx.lineWidth = worldLine;
     ctx.setLineDash([2 * PX, 5 * PX]);
-    ctx.stroke(pathCorridor(rule, "release"));
+    corridor("release");
     ctx.setLineDash([]);
   }
 

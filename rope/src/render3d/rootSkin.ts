@@ -35,25 +35,82 @@ export const ROOT_BEND_BLEND = 0.08;
 // ease is the stub that never bends (`session-52f`) by degrees.
 export const ROOT_CREASE_EASE = 2;
 
+interface RootBranch {
+  readonly line: readonly Vec2[];
+  readonly cuts: readonly number[];
+  readonly bodies: readonly number[];
+  // Hinged where it grows: `cuts[0]` is its first node, `bodies[0]` the
+  // parent's stretch it grows from.
+  readonly hingedAtBase?: boolean;
+  readonly baseHalfWidth?: number;
+}
+type RootParent = { readonly geometry: THREE.BufferGeometry; readonly matrix: THREE.Matrix4 | null } | null;
+
+// THE SKINNED GEOMETRY, by what it is made from: the grown meshes are shared
+// objects already (`acquireRootMeshes`), so a mesh, its matrix, its branch
+// and its parent say the whole of it. Working it out was ~85 ms of every
+// build of `ball`'s scene - the editor's rebuilds, every ▶ Test and its
+// prebuild (trace 2026-11-28). Each caller still gets a geometry of its own
+// around the shared arrays, so whoever owns one disposes it as before (a
+// geometry's dispose frees its GPU buffers, not its arrays), and nothing
+// writes to them after they are made.
+const skinnedCache = new Map<string, THREE.BufferGeometry>();
+const SKINNED_CACHE_LIMIT = 512;
+const geometryIds = new WeakMap<THREE.BufferGeometry, number>();
+let nextGeometryId = 1;
+function geometryId(g: THREE.BufferGeometry): number {
+  let id = geometryIds.get(g);
+  if (id === undefined) geometryIds.set(g, (id = nextGeometryId++));
+  return id;
+}
+
 // The geometry of one branch, skinned: a copy of the grown geometry (shared in
 // the cache, so never written to) in the world as authored, with each vertex's
 // bones and weights. Bone `0` is the root's own body, bone `1 + j` segment `j`.
 export function skinRootGeometry(
   geometry: THREE.BufferGeometry,
   matrix: THREE.Matrix4 | null,
-  branch: {
-    readonly line: readonly Vec2[];
-    readonly cuts: readonly number[];
-    readonly bodies: readonly number[];
-    // Hinged where it grows: `cuts[0]` is its first node, `bodies[0]` the
-    // parent's stretch it grows from.
-    readonly hingedAtBase?: boolean;
-    readonly baseHalfWidth?: number;
-  },
+  branch: RootBranch,
   // The parent's mesh as drawn, when the branch is fused into it: the
   // vertices the two share are the crease's.
-  parent: { readonly geometry: THREE.BufferGeometry; readonly matrix: THREE.Matrix4 | null } | null = null,
+  parent: RootParent = null,
 ): THREE.BufferGeometry {
+  const key = JSON.stringify([
+    geometryId(geometry),
+    matrix?.elements ?? null,
+    branch.line.map((p) => [p.x, p.y]),
+    branch.cuts,
+    branch.bodies,
+    branch.hingedAtBase ?? false,
+    branch.baseHalfWidth ?? null,
+    parent ? [geometryId(parent.geometry), parent.matrix?.elements ?? null] : null,
+  ]);
+  let made = skinnedCache.get(key);
+  if (!made) {
+    made = skinned(geometry, matrix, branch, parent);
+    if (skinnedCache.size >= SKINNED_CACHE_LIMIT) skinnedCache.clear();
+    skinnedCache.set(key, made);
+  }
+  return sharing(made);
+}
+
+// A geometry of its own over `source`'s arrays: new attributes (so a buffer
+// of its own on the GPU, freed by its own dispose) on the same data.
+function sharing(source: THREE.BufferGeometry): THREE.BufferGeometry {
+  const geo = new THREE.BufferGeometry();
+  const own = (a: THREE.BufferAttribute | THREE.InterleavedBufferAttribute): THREE.BufferAttribute | THREE.InterleavedBufferAttribute =>
+    a instanceof THREE.InterleavedBufferAttribute ? a.clone() : new THREE.BufferAttribute(a.array, a.itemSize, a.normalized);
+  for (const [name, a] of Object.entries(source.attributes)) geo.setAttribute(name, own(a));
+  const index = source.getIndex();
+  if (index) geo.setIndex(new THREE.BufferAttribute(index.array, 1));
+  for (const g of source.groups) geo.addGroup(g.start, g.count, g.materialIndex);
+  geo.drawRange = { ...source.drawRange };
+  if (source.boundingBox) geo.boundingBox = source.boundingBox.clone();
+  if (source.boundingSphere) geo.boundingSphere = source.boundingSphere.clone();
+  return geo;
+}
+
+function skinned(geometry: THREE.BufferGeometry, matrix: THREE.Matrix4 | null, branch: RootBranch, parent: RootParent): THREE.BufferGeometry {
   const geo = expanded(geometry, matrix);
   const position = geo.getAttribute("position");
   const n = position.count;

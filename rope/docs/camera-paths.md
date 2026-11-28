@@ -157,6 +157,10 @@ Picking nodes on a selected path opens a **node sub-panel** under the path's own
 Once a field is keyed anywhere on the path its path-level field is shown inert, reading `keyed`, with the keyed nodes in its tooltip, since its value is read nowhere and a live dial there would be connected to nothing.
 Keys are a third per-node array on the editor's path shape (`keys`, beside `handles`), kept one per vert by `setPathVerts` and carried through deletion, insertion and `Reverse` by the same indices as the tangents; parallel rather than folded into the handle record so `Smooth` and `Sharpen`, which rebuild every handle, cannot drop a key by rebuilding it.
 The editor draws every corridor through the rule the game builds (`pathDataOf` -> `buildCameraRules`), so the polyline, the keys along it and the sweep are the controller's own.
+It sweeps them **off the page's thread** (`pathCorridorOffThread`, `render/corridorWorker.ts`, since 2026-11-28): an edit of a path is a new rule, and the three sweeps of the river level's 123 m route (6579 points at 2 cm) were ~230 ms of the frame after every step of a node dragged.
+The worker builds the rule from the path's data as the page does and runs the same sweep, so the outline it hands back (as a list of path commands, replayed into a `Path2D`) is the page's own, pixel for pixel; while it sweeps, the path's last corridors are drawn, one request is out per path at a time and the newest rule wins.
+The game's debug overlay sweeps on the page, once per rule, since its rules are built once per level.
+The projection the sweep spends its time in (`scanSegments`) writes its vector arithmetic out in scalars, `Vec2`'s own operations in its order, so every answer is bit for bit what it was; the five vectors it made per segment were over half the sweep.
 `cli camera` asserts the key at a curved node's arc length, the interpolation shape, the zoom riding a keyed route end to end, the format scaling the length keys and not the view key, and the editor round trip with a reversal.
 
 ## The corridor is an ellipse too

@@ -48,7 +48,7 @@ And a chain or vine anchor on a sprung body resolves its material point through 
 The undisplaced path deliberately keeps the plain `worldPlacement` answer, since the local round trip costs two rotations of float noise and every level with no sprung body must stay bit-identical.
 
 The editor shows the same thing twice.
-Its 3D scene is built through the same `buildLevelBodies`, so the drawn model simply stands at the rest pose; and the 2D canvas draws a dashed **settled ghost** of each displaced body's collision outlines at the rest pose (`settledGhosts` in `editor/model.ts`, cached per model revision - it is a full level build), while the authored outline stays what is drawn and edited, it being the datum the spring hangs from.
+Its 3D scene is built through the same `buildLevelBodies`, so the drawn model simply stands at the rest pose; and the 2D canvas draws a dashed **settled ghost** of each displaced body's collision outlines at the rest pose (`settledGhosts` in `editor/model.ts`, a full level build, so cached on the bodies it builds from - the only part of the level `buildLevelBodies` reads - rather than per model revision, and a rock or a camera path dragged does not rebuild it), while the authored outline stays what is drawn and edited, it being the datum the spring hangs from.
 `spawn-at-rest` in `cli spring` pins all of it: the three spawn poses against the closed forms, zero movement over 300 untouched frames, the exact authored spawn of the two controls, the chain length between the anchors as they land, and the ghosts reading the same three displacements with none for the controls.
 
 ## Spring bodies

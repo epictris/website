@@ -90,6 +90,23 @@ import { smoothTangents, splitCubicAtHalf } from "../lib/path";
 import { keyValueAt } from "../lib/keyframes";
 import { ROD_MAX_RADIUS } from "../lib/rod";
 
+// What the editor's 3D scene is built from, as `sceneKeyOf` says it: what it
+// draws (`content`, a change of which rebuilds it), where its rocks and models
+// stand (`poses`, a change of which only moves them), and where to put them.
+interface SceneKeys {
+  content: string;
+  poses: string;
+  placements: LookPlacement[];
+}
+
+// A vine of the editor's 3D scene: the cord the scene draws, which reads its
+// path from `points` every frame, and its rest length, both handed a new value
+// when the vine only hangs somewhere else.
+interface SceneVine {
+  points: readonly Vec2[];
+  cord: { -readonly [K in keyof VineCord]: VineCord[K] };
+}
+
 // The three movement modes as an author reads them (see `MoveMode`). The stored
 // names are camelCase because they are a format's; the picker says the thing.
 const MOVE_MODE_LABELS: Readonly<Record<MoveMode, string>> = {
@@ -243,7 +260,7 @@ import { paintLayerAt } from "../render3d/paintLayers";
 import { setMaterialLayerSource } from "../render3d/materialLayers";
 import { MaterialMasks } from "./materialMasks";
 import { ancestors, bodyAbove, canParent, childrenOf, clickTarget, cloneTree, descendants, layersOf, outermostGroup, nextOrder, pathOf, removeSubtree, rename as renameNode, type EdBody, type EdNode } from "./tree";
-import { ENVIRONMENT_FIELDS, is3D, lookNodes, newNodeId, poseOfFrame, prefabLibrary, relative2D, scaleLevelTree, setPrefab, walkNodes, TREE_FORMAT, validateTree, type LevelNode, type LevelTree, type NodeType, type PrefabData } from "../level/nodes";
+import { compose3D, ENVIRONMENT_FIELDS, invert3D, is3D, lookNodes, newNodeId, poseOfFrame, prefabLibrary, relative2D, scaleLevelTree, setPrefab, walkNodes, TREE_FORMAT, validateTree, type LevelNode, type LevelTree, type NodeType, type PrefabData } from "../level/nodes";
 import { materialLabel } from "../formation/materialLayer";
 import { readClipboard, writeClipboard } from "./clipboard";
 import { FormationJobs, mountJobsPanel } from "./formationJobs";
@@ -341,6 +358,7 @@ import {
 } from "../render3d/assets";
 import * as THREE from "three";
 import { Scene3D, type Scene3DLevel } from "../render3d/scene";
+import type { LookPlacement } from "../render3d/treeLook";
 import type { LevelScene } from "../render3d/levelScene";
 import { MODEL_ASSETS, MODELS_API, modelMetaFile, isModelName, type ModelMeta } from "../render3d/models";
 import { setGameFogCamera } from "../render3d/editorFog";
@@ -398,6 +416,7 @@ import {
   DEFAULT_VINE_VISCOSITY,
   LIGHT_LINK_MASS,
   MIN_VINE_DENSITY,
+  type VineCord,
 } from "../level/vines";
 import {
   digestBall,
@@ -816,6 +835,8 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
     ndofLast = now;
     if (!visuals?.active || mode !== "edit" || dt <= 0) return;
     if (!visuals.ndof(ndof.axes, dt, projection === "orthographic")) return;
+    // Flying is not idle: no ▶ Test prebuild lands mid-flight (`prebuildTest`).
+    stillSince = now;
     // A cube swing in flight gives way to the cap, as it does to the wheel.
     viewSwing++;
     cameraFromPose();
@@ -1091,12 +1112,7 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
     if (!visuals) return;
     const target = visuals.view?.target;
     const centre = target ? new Vec2(target.x, threeY(target.y)) : camera.position;
-    if (fogRulesRev !== modelRev) {
-      fogRulesRev = modelRev;
-      const data = toLevelData(model);
-      fogRules = buildCameraRules(data.cameraRegions ?? [], data.cameraPaths ?? []);
-    }
-    const zoom = restingCameraZoom(fogRules, centre, BALL_ZOOM);
+    const zoom = restingCameraZoom(fogCameraRules(), centre, BALL_ZOOM);
     visuals.setView(headOn({ position: centre, zoom, viewportWidth: VIEW_WIDTH, viewportHeight: VIEW_HEIGHT }, lensOf(model.camera)));
   }
   function resetOrbit(): void {
@@ -1124,10 +1140,14 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
   // frame of a vertex drag. It is debounced to a frame rather than run per
   // edit, so a drag rebuilds at most once per rendered frame.
   let sceneLevel: Scene3DLevel | null = null;
+  // The scene's vines, as `syncEditorScene` hands them their paths.
+  let sceneVines: SceneVine[] = [];
   let sceneRev = -1;
-  // What the scene on screen was built from (`sceneKeyOf`), and how many times
-  // it has been built - the highlight is painted once per build, not per edit.
+  // What the scene on screen was built from (`sceneKeyOf`), where its rocks,
+  // models, lamps and vines stand now, and how many times it has been built -
+  // the highlight is painted once per build, not per edit.
   let sceneKey: string | null = null;
+  let scenePoses: string | null = null;
   let sceneBuilds = 0;
   const camera: Camera = {
     position: Vec2.ZERO,
@@ -1398,20 +1418,49 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
   // `settledGhosts` in model.ts). Cached per model revision because computing
   // it is a full level build - the same cost, and the same cadence, as the 3D
   // scene rebuild.
+  //
+  // And per what the build READS: `buildLevelBodies` reads the bodies and
+  // nothing else of the level, so an edit that leaves them as they were - a
+  // rock or a model dragged, a camera path reshaped - has the ghosts it had,
+  // rather than a level build every frame of the drag (~6 ms on `ball`, trace
+  // 2026-11-28).
   let settleGhostRev = -1;
+  let settleGhostKey: string | null = null;
   let settleGhostCache: SettleGhost[] = [];
   function currentSettleGhosts(): readonly SettleGhost[] {
     if (settleGhostRev !== modelRev) {
       settleGhostRev = modelRev;
       try {
-        settleGhostCache = settledGhosts(model);
+        const level = levelDataNow();
+        const key = JSON.stringify(level.data.bodies) + "\n" + model.items.map((i) => `${i.id}:${i.unit}`).join(",");
+        if (key !== settleGhostKey) {
+          settleGhostCache = settledGhosts(model, level);
+          settleGhostKey = key;
+        }
         noteBuildError(null);
       } catch (err) {
         settleGhostCache = [];
+        settleGhostKey = null;
         noteBuildError(err);
       }
     }
     return settleGhostCache;
+  }
+
+  // THE LEVEL AS THE BUILDER GETS IT (`toLevelData`), compiled once per model
+  // revision and shared by everything that reads it - the 3D scene, the
+  // settled ghosts, the fog's camera rules - rather than compiled again by
+  // each (three or four compiles an edit, ~2.7 ms each on `ball`). Nothing
+  // that reads it writes to it, as the game builds a reset from the same data.
+  let compiledRev = -1;
+  let compiled: { data: LevelData; itemOf: ReadonlyMap<SceneTag, number> } | null = null;
+  function levelDataNow(): { data: LevelData; itemOf: ReadonlyMap<SceneTag, number> } {
+    if (!compiled || compiledRev !== modelRev) {
+      const itemOf = new Map<SceneTag, number>();
+      compiled = { data: toLevelData(model, itemOf), itemOf };
+      compiledRev = modelRev;
+    }
+    return compiled;
   }
   // What the level's build refuses about the model as it stands, or null. The
   // editor builds the level from the model on every edit (the settled ghosts
@@ -1548,6 +1597,7 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
       // Its name when it has one, which is what a level's author knows it by.
       return model.tree.nodes.get(bodyId)?.name || `body #${bodyIndexOf(bodyId)}`;
     },
+    level: () => levelDataNow(),
     sculpt: (item) => enterSculpt(item),
     sculpting: () => sculptCtl?.itemId ?? null,
   };
@@ -3995,26 +4045,85 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
   // What is NOT re-derived for such an edit is the throwaway world's own
   // collision, which nothing drawn in the preview reads; it catches up at the
   // next edit that rebuilds.
-  function sceneKeyOf(data: LevelData, itemOf: ReadonlyMap<SceneTag, number>, vines: unknown): string {
+  //
+  // WHERE THINGS STAND is said apart (`poses`, `placements`): the rocks,
+  // models and lamps, and the vines' paths. A scene that differs from the last
+  // only there is the same scene with things moved, and they are moved in place
+  // (`Scene3D.moveLook`, the vines' own paths) rather than the level rebuilt -
+  // which on `ball` was ~400 ms a frame, every frame of a drag (traces
+  // 2026-11-28).
+  //
+  // Left out entirely is what the 3D scene never reads: the camera's regions
+  // and paths, notes, checkpoints, the level's meta, chains (drawn on the
+  // overlay while editing, `sceneChains: []`) and anchors; vines are here as
+  // the paths they draw (`vines`), not as their data.
+  function sceneKeyOf(
+    data: LevelData,
+    itemOf: ReadonlyMap<SceneTag, number>,
+    vines: readonly { points: readonly Vec2[]; restLength: number }[],
+  ): SceneKeys {
     const nm = (v: number): number => Math.round(v * 1e9) / 1e9;
     const restsAsAuthored = (b: LevelBodyData): boolean =>
       b.kind !== "water" && b.pivot !== true && !(b.springFreqX ?? 0) && !(b.springFreqY ?? 0) && !isMover(b);
     const bodyOfNode = new Map(data.bodies.flatMap((b) => (b.node ? [[b.node.id, b] as const] : [])));
+    const poses: unknown[] = [];
+    const placements: LookPlacement[] = [];
     // THE LOOK, from the tree (`lookNodes`), each thing by what it DRAWS and
     // where: in the world, or in its body's frame on a body whose pose
     // depends on its mass (which the engine moves the look with).
-    const look = lookNodes(data.tree ?? []).map(({ node: n, world, body, formation }) => {
+    const look = lookNodes(data.tree ?? []).map(({ node: n, world, body, bodyWorld, formation }) => {
       const ridden = body ? bodyOfNode.get(body) : undefined;
+      const carried = !!ridden && !restsAsAuthored(ridden);
       const w = poseOfFrame(world);
-      const at = ridden && !restsAsAuthored(ridden) ? relative2D({ x: ridden.x, y: ridden.y, rot: ridden.rot }, w) : w;
+      const at = carried ? relative2D({ x: ridden!.x, y: ridden!.y, rot: ridden!.rot }, w) : w;
       const pose = { x: nm(at.x), y: nm(at.y), rot: nm(at.rot), z: nm(w.z), tilt: [nm(w.tilt[0]), nm(w.tilt[1])] };
+      // A rock or a model moves in place: where it stands is in `poses`, and
+      // `placements` says where to put it (`TreeLook.moveLook`).
+      const placed = (model?: LookPlacement["model"], light?: LookPlacement["light"]): void => {
+        poses.push([n.id, pose, model ?? null, light ?? null]);
+        // In the frame of the body that carries it, unless a `Node` between
+        // has put it back in the world (`lookNodes`' `bodyWorld`).
+        const inBody = carried && bodyWorld !== null;
+        placements.push({
+          id: n.id,
+          frame: inBody ? compose3D(invert3D(bodyWorld), world) : world,
+          body: inBody ? body : null,
+          ...(model ? { model } : {}),
+          ...(light ? { light } : {}),
+        });
+      };
       const { type: _t, name: _n, children: _c, grouped: _g, locked: _lk, layers: _l, disabled: _d, x: _x, y: _y, rot: _r, ...fields } = n as LevelNode & Record<string, unknown>;
       switch (n.type) {
         // A formation draws what it BUILT, where it stands: its recipe and its
         // guide change no pixel until a Generate lands, so a parameter typed
         // into the panel rebuilds nothing.
-        case "Formation3D":
-          return { id: n.id, built: n.built, lod: n.lod, placedScale: n.placedScale, ...pose };
+        //
+        // ...and one that has built nothing - no rock and no decoration grown
+        // on it, a guide just added (`addPrimitive`) - draws nothing at all:
+        // its guide is the overlay's (`solidGuides`). It is left out, so
+        // adding one rebuilds nothing (it was a ~310 ms rebuild of `ball`,
+        // trace 2026-11-28); the Generate that builds it does.
+        case "Formation3D": {
+          const grown = (n.children ?? []).some((c) => c.type === "Decoration3D" && !c.disabled && !!c.built);
+          if (!n.built && !grown) return null;
+          placed();
+          return { id: n.id, built: n.built, lod: n.lod, placedScale: n.placedScale };
+        }
+        // A model's depth, tilts and scale are on its holder, moved with it.
+        case "Model3D": {
+          const { z, rotX, rotY, scale, ...drawn } = fields;
+          placed({ z: z as number | undefined, rotX: rotX as number | undefined, rotY: rotY as number | undefined, scale: scale as number | undefined });
+          return { type: n.type, ...drawn };
+        }
+        // A lamp moves in place too: the rig spends its budgets in tree
+        // order, not by where lamps stand, and everything it derives from
+        // where one stands (its reach, its shadow camera, its beam, a waking
+        // light's distance to the ball) is read off its holder every frame.
+        case "Light3D": {
+          const { z, ...drawn } = fields;
+          placed(undefined, { z: z as number | undefined });
+          return { type: n.type, ...drawn };
+        }
         // A decoration draws what it grew; where it stands now is moved in
         // place (`Scene3D.moveDecorations`), and its strokes are not here. A
         // material layer draws what the editor has for it now
@@ -4023,10 +4132,8 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
           const o = { type: "decoration", formation: formation ?? "", ...fields } as DecorationObjectData;
           return { id: n.id, kind: n.kind, formation, built: n.built, ...(n.kind === "material" ? { live: materialMasks.drawKey(o) } : {}) };
         }
-        default:
-          return { type: n.type, ...fields, ...pose };
       }
-    });
+    }).filter((drawn) => drawn !== null);
     const bodies = data.bodies.map((b) => {
       if (!restsAsAuthored(b)) return b;
       const { x: _x, y: _y, rot: _rot, ...body } = b;
@@ -4043,6 +4150,11 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
             }
             return kept;
           }
+          // An anchor draws nothing in the scene (`BodyVisual` draws a body's
+          // collision pieces), and what hangs from it is here as what it
+          // draws (`vines`): where it stands is not a reason to rebuild, and
+          // a body dragged with its anchors on was a rebuild every frame.
+          if (o.type === "anchor") return { type: o.type, id: o.id };
           // To the nanometre: an offset re-measured from a moved frame comes
           // back a rounding error from where it was, which is not a move.
           const w = worldPlacement(b, o);
@@ -4052,8 +4164,26 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
     });
     // Not the tree itself: every node's every field is in it, so a corner
     // dragged on an outline would read as a new scene. What it draws is `look`.
-    const { tree: _tree, ...rest } = data;
-    return JSON.stringify({ ...rest, bodies, look, vines, items: [...itemOf.values()] });
+    const {
+      tree: _tree, cameraRegions: _cr, cameraPaths: _cp, notes: _no, checkpoints: _ck, meta: _me, chains: _ch, vines: _vi,
+      ...rest
+    } = data;
+    return {
+      // A vine by its look; where it hangs is a pose (the scene's vines read
+      // their paths every frame, `syncEditorScene`).
+      content: JSON.stringify({
+        ...rest,
+        bodies,
+        look,
+        vines: vines.map(({ points: _p, restLength: _r, ...look }) => look),
+        items: [...itemOf.values()],
+      }),
+      // The vines' paths to the nanometre, as every other place here: a rest
+      // path recomputed from the same model comes back a rounding error apart
+      // (1e-14 m, seen 2026-11-28), which is not a move.
+      poses: JSON.stringify([poses, vines.map((v) => [nm(v.restLength), v.points.map((p) => [nm(p.x), nm(p.y)])])]),
+      placements,
+    };
   }
 
   // THE GAME'S CAMERA, FOR THE FOG. The editor fogs every surface by the depth
@@ -4064,16 +4194,26 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
   // own lens in the game's fixed frame. Its rules are rebuilt per model
   // revision, since a camera path's index is not free.
   let fogRules: CameraRule[] = [];
+  // ...and rebuilt only when the camera's regions and paths change, which a
+  // drag of anything else does not.
   let fogRulesRev = -1;
-  function gameFogCameraZ(): number {
+  let fogRulesKey: string | null = null;
+  function fogCameraRules(): CameraRule[] {
     if (fogRulesRev !== modelRev) {
       fogRulesRev = modelRev;
-      const data = toLevelData(model);
-      fogRules = buildCameraRules(data.cameraRegions ?? [], data.cameraPaths ?? []);
+      const { data } = levelDataNow();
+      const key = JSON.stringify([data.cameraRegions ?? [], data.cameraPaths ?? []]);
+      if (key !== fogRulesKey) {
+        fogRulesKey = key;
+        fogRules = buildCameraRules(data.cameraRegions ?? [], data.cameraPaths ?? []);
+      }
     }
+    return fogRules;
+  }
+  function gameFogCameraZ(): number {
     // Where the view is looking: the 2D camera, read off the pose.
     const centre = camera.position;
-    const zoom = restingCameraZoom(fogRules, centre, BALL_ZOOM);
+    const zoom = restingCameraZoom(fogCameraRules(), centre, BALL_ZOOM);
     const lens = lensOf(model.camera);
     const game: Camera = { position: centre, zoom, viewportWidth: VIEW_WIDTH, viewportHeight: VIEW_HEIGHT };
     return lens.zOffset + cameraDistance(game, lens.fovYDeg);
@@ -4082,8 +4222,7 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
   function syncEditorScene(): void {
     if (!scene3d || sceneRev === modelRev) return;
     sceneRev = modelRev;
-    const itemOf = new Map<SceneTag, number>();
-    const data = toLevelData(model, itemOf);
+    const { data, itemOf } = levelDataNow();
     // Vines DO reach the 3D scene, where chains do not, and the difference is
     // that a vine's rest pose is exact rather than guessed: straight down
     // from its anchor by its authored length, or the resting catenary of a
@@ -4098,14 +4237,27 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
         attachedAtBothEnds: v.anchor2 !== null,
         ...(v.starberry ? { starberry: starberrySettings(v.starberry, v.length) } : {}) }] : [];
     });
-    const key = sceneKeyOf(data, itemOf, vinePaths);
+    const keys = sceneKeyOf(data, itemOf, vinePaths);
+    const key = keys.content;
     if (key === sceneKey) {
       // Nothing the scene draws has changed but, at most, some pieces' debug
       // geometry - a corner of a drawn piece dragged, its colour retuned, its
       // switch flipped - which is rebuilt in place, body by body; and where
-      // the decorations stand, moved in place.
+      // the decorations, rocks and models stand, moved in place.
       scene3d.restyleDebug(data.bodies);
       scene3d.moveDecorations(data.tree ?? []);
+      if (keys.poses !== scenePoses) {
+        scene3d.moveLook(keys.placements);
+        // The same vines (the key holds them by look, in order), hanging
+        // where the model has them now.
+        vinePaths.forEach((v, i) => {
+          const vine = sceneVines[i];
+          if (!vine) return;
+          vine.points = v.points;
+          vine.cord.restLength = v.restLength;
+        });
+        scenePoses = keys.poses;
+      }
       return;
     }
     const world = new World();
@@ -4119,7 +4271,9 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
       return;
     }
     noteBuildError(null);
-    itemOfSceneObject = itemOf;
+    // A copy: the look's nodes are added to it below, and the compiled level's
+    // own map is shared (`levelDataNow`).
+    itemOfSceneObject = new Map(itemOf);
     sceneObjectOfItem = new Map();
     for (const [object, id] of itemOfSceneObject) sceneObjectOfItem.set(id, object);
     // The look - rocks, decorations, models - is drawn from the level's tree
@@ -4130,20 +4284,29 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
         sceneObjectOfItem.set(i.id, i.node as unknown as SceneTag);
       }
     }
+    // Each vine reads its path where `sceneVines` holds it, every frame, so a
+    // vine that only hangs somewhere else is moved by handing it its new path.
+    sceneVines = vinePaths.map(({ color, braidSeed, rope, points, restLength, attachedAtBothEnds, starberry }) => {
+      const vine: SceneVine = {
+        points,
+        cord: {
+          color,
+          braidSeed,
+          rope,
+          restLength,
+          attachedAtBothEnds,
+          ...(starberry ? { starberry } : {}),
+          path: (_alpha: number, out: Vec2[]) => {
+            out.length = 0;
+            out.push(...vine.points);
+          },
+        },
+      };
+      return vine;
+    });
     sceneLevel = {
       world,
-      vines: vinePaths.map(({ color, braidSeed, rope, points, restLength, attachedAtBothEnds, starberry }) => ({
-        color,
-        braidSeed,
-        rope,
-        restLength,
-        attachedAtBothEnds,
-        ...(starberry ? { starberry } : {}),
-        path: (_alpha: number, out: Vec2[]) => {
-          out.length = 0;
-          out.push(...points);
-        },
-      })),
+      vines: sceneVines.map((v) => v.cord),
       // Chains stay on the 2D canvas while editing: the editor draws a chain
       // STRAIGHT on purpose (a span between wrap nodes is straight, and a
       // guessed sag would be a drawing of something the level does not contain),
@@ -4168,6 +4331,7 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
     };
     scene3d.setLevel(sceneLevel);
     sceneKey = key;
+    scenePoses = keys.poses;
     sceneBuilds++;
     highlightKey = null; // a fresh scene holds none of the last one's paint
   }
@@ -4533,7 +4697,8 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
   //   way. The system cursor moves on regardless, and the button's own hover
   //   is all the page has to show for it.
   // - when the editor has been idle for `PREBUILD_QUIET_MS` - no edit, no
-  //   press, no key, no wheel, and so no drag or orbit - the level and, on a
+  //   press, no key, no wheel, no pointer moving, no SpaceMouse flying, and
+  //   so no drag or orbit - the level and, on a
   //   later frame, its scene (two shorter frames rather than one of both).
   //   Long enough that an author mid-edit is not met by it after every
   //   change: at 0.6 s it landed after every pause in a run of nudges.
@@ -4564,7 +4729,12 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
       stillSince = performance.now();
     }, true);
   }
-  for (const type of ["wheel", "keydown"] as const) {
+  // ...and the pointer moving at all, buttons or not: an author moving on to
+  // the next thing is not idle, and a prebuild landed under a pointer on its
+  // way across the view (trace 2026-11-28: Add box, then ~340 ms frozen 1.5 s
+  // later mid-move). The ▶ Test button still builds the moment the pointer
+  // reaches it.
+  for (const type of ["wheel", "keydown", "pointermove"] as const) {
     window.addEventListener(type, () => (stillSince = performance.now()), { capture: true, passive: true });
   }
 
@@ -6260,10 +6430,39 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
     return out;
   }
 
+  // An edit that changes nothing a row says - a drag, which is most edits and
+  // one a frame - leaves the rows as they are: rebuilding several hundred of
+  // them every frame of a drag was ~8 ms, and the layout it dirtied was paid
+  // again by the next pointer event's `getBoundingClientRect` (trace
+  // 2026-11-28). `outlinerRev = -1` still rebuilds whatever this says, for the
+  // view state the signature does not cover (what is open, hidden, searched).
+  let outlinerSig: string | null = null;
+  function outlinerSignature(): string {
+    const parts: string[] = [];
+    const visit = (id: string): void => {
+      const n = model.tree.nodes.get(id);
+      if (!n) return;
+      const item = n.item !== null ? itemOf(n.item) : undefined;
+      parts.push(JSON.stringify([
+        n.id, n.name, shownType(n), classOfNode(n), n.body !== null, n.item !== null, listedInTree(n), listedChildren(n),
+        n.grouped, n.locked, n.disabled, n.instance?.prefab ?? null, n.extra["spawn"] === true,
+        item ? objectLabel(item, M2PX) : null,
+      ]));
+      for (const c of n.children) visit(c);
+    };
+    for (const r of model.tree.roots) visit(r);
+    return parts.join("\n");
+  }
+
   function refreshOutliner(): void {
     if (outlinerRev !== modelRev) {
+      const forced = outlinerRev === -1;
       outlinerRev = modelRev;
-      buildOutliner();
+      const sig = outlinerSignature();
+      if (forced || sig !== outlinerSig) {
+        outlinerSig = sig;
+        buildOutliner();
+      }
     }
     const sel = selectedNodeIds();
     let first: HTMLElement | null = null;
@@ -6273,7 +6472,10 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
       if (on && !first) first = row;
     }
     const only = sel.size === 1 ? [...sel][0]! : null;
-    outlinerCrumb.textContent = only ? pathOf(model.tree, only) : sel.size ? `${sel.size} nodes` : "";
+    // Written only when it changes: the same text written again is still a new
+    // text node, and layout to redo.
+    const crumb = only ? pathOf(model.tree, only) : sel.size ? `${sel.size} nodes` : "";
+    if (outlinerCrumb.textContent !== crumb) outlinerCrumb.textContent = crumb;
     const key = [...sel].sort().join(",");
     if (key === outlinerSelKey) return;
     outlinerSelKey = key;

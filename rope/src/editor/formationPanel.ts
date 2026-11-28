@@ -19,7 +19,7 @@ import { formationHash, generatorsFor, isStale, newFormationId, resolvedParams, 
 import { metaFile, type FormationMeta } from "../formation/store";
 import type { FormationGenerator, SolidVariant } from "../level/levelFormat";
 import { autoTier, forgetFormationFiles } from "../render3d/formations";
-import { alignCollisionToGuide, applyFit, collisionMatchesGuide, enclosingItem, formationItemOf, guideFromCollision, previewFit } from "./formationEdit";
+import { alignCollisionToGuide, applyFit, collisionMatchesGuide, enclosingItem, formationItemOf, guideFromCollision, previewFit, type CompiledLevel } from "./formationEdit";
 import type { FormationJobs, JobState } from "./formationJobs";
 import { addItem, bodyFrameOf, bodyMembers, formationItem, type EdFormation, type EdItem, type EdModel } from "./model";
 import { describe, fieldRow } from "./panelUi";
@@ -35,6 +35,10 @@ export interface FormationHost {
   rebuildInspector(): void;
   // A label for the body in the jobs panel.
   bodyName(unit: string): string;
+  // The model as compiled for its current revision, where the editor keeps it
+  // (`levelDataNow`): what the panel's read-only questions are answered from
+  // as it is built, rather than compiling the level again on every selection.
+  level?(): CompiledLevel;
   // Sculpt mode on this formation's guide (editor/sculpt.ts), where the
   // editor has it, and the formation item being sculpted now.
   sculpt?(item: EdItem): void;
@@ -420,7 +424,7 @@ export function buildFormationSection(outerHost: FormationHost, parent: HTMLElem
   }
 
   // Whether the collision is the guide: information, not a warning.
-  const matches = collisionMatchesGuide(model, unit, guide);
+  const matches = collisionMatchesGuide(model, unit, guide, host.level?.());
   parent.appendChild(div("ed-hint", matches
     ? "The collision matches the guide."
     : "The collision differs from the guide (expected after a fit). Align collision to guide before reshaping it."));
@@ -463,7 +467,7 @@ export function buildFormationSection(outerHost: FormationHost, parent: HTMLElem
       fitButton.disabled = true;
       return;
     }
-    const p = previewFit(host.model(), unit, meta.section, fitAccuracy);
+    const p = previewFit(host.model(), unit, meta.section, fitAccuracy, host.level?.());
     const polys = p.polygons.flat().length;
     count.textContent = `${p.vertices} vertices in ${polys} piece${polys === 1 ? "" : "s"}` +
       (p.classes.length > 1 ? `, ${p.classes.length} kinds of piece fitted each on its own` : "") +

@@ -32,8 +32,29 @@ const POINT_LIGHT_INFO = "getPointLightInfo( pointLight, geometryPosition, direc
 const SKIP_OWN_LIGHT = `${POINT_LIGHT_INFO}
     if ( insideOwnCap( transpose( mat3( viewMatrix ) ) * ( pointLight.position - viewMatrix[ 3 ].xyz ) ) ) directLight.color = vec3( 0.0 );`;
 
+// THE SURFACES' VERTEX DATA, by the parameters they were built from: a
+// function of the three numbers alone, and ~8 ms a mushroom to work out, which
+// every build of a level's scene paid again for every mushroom in it (~200 ms
+// of the editor's ▶ Test prebuild on `ball`, trace 2026-11-28). Each mushroom
+// still gets geometries of its own around the shared arrays, so whoever owns a
+// mushroom disposes it as before - a geometry's dispose frees its GPU buffers,
+// not its arrays - and nothing writes to them after they are built.
+interface SurfaceArrays {
+  position: Float32Array;
+  color: Float32Array;
+  normal: Float32Array;
+  index: THREE.BufferAttribute;
+}
+const surfaceCache = new Map<string, SurfaceArrays>();
+// A level holds a few distinct sizes; this only stops an editor session that
+// types many of them from growing without end.
+const SURFACE_CACHE_LIMIT = 256;
+
 /** Organic bell with rounded rim, luminous gills and fibrous stem. */
 export function proceduralMushroom(p: MushroomParameters): THREE.Group {
+  const sizeKey = `${p.width},${p.capHeight},${p.stemHeight}`;
+  // Which surface this is, in the fixed order they are built.
+  let surfaceCount = 0;
   const group = new THREE.Group();
   const selfUniforms = {
     selfFrame: { value: new THREE.Matrix4() },
@@ -74,20 +95,37 @@ export function proceduralMushroom(p: MushroomParameters): THREE.Group {
   const edgeY = (a: number) => lip*(.6*wave(a)+.16*Math.sin(13*a+phase));
   const lipAt = (a: number) => lip*(.8+.16*Math.sin(5*a+phase)+.08*Math.sin(11*a-.4));
   function surface(rows: number, sides: number, sample: (t: number, a: number) => { point: number[]; color: THREE.Color }, glow: number, reverse = false) {
-    const positions: number[] = [], colors: number[] = [], indices: number[] = [];
-    for (let j = 0; j <= rows; j++) for (let i = 0; i <= sides; i++) {
-      const s = sample(j / rows, i / sides * Math.PI * 2);
-      positions.push(...s.point); colors.push(s.color.r, s.color.g, s.color.b);
-    }
-    for (let j = 0; j < rows; j++) for (let i = 0; i < sides; i++) {
-      const k = j * (sides + 1) + i;
-      indices.push(k, k + sides + 1, k + 1, k + 1, k + sides + 1, k + sides + 2);
+    const cacheKey = `${sizeKey}#${surfaceCount++}`;
+    let arrays = surfaceCache.get(cacheKey);
+    if (!arrays) {
+      const positions: number[] = [], colors: number[] = [], indices: number[] = [];
+      for (let j = 0; j <= rows; j++) for (let i = 0; i <= sides; i++) {
+        const s = sample(j / rows, i / sides * Math.PI * 2);
+        positions.push(...s.point); colors.push(s.color.r, s.color.g, s.color.b);
+      }
+      for (let j = 0; j < rows; j++) for (let i = 0; i < sides; i++) {
+        const k = j * (sides + 1) + i;
+        indices.push(k, k + sides + 1, k + 1, k + 1, k + sides + 1, k + sides + 2);
+      }
+      const built = new THREE.BufferGeometry();
+      built.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+      built.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+      if (reverse) for (let i = 0; i < indices.length; i += 3) [indices[i], indices[i+1]] = [indices[i+1]!, indices[i]!];
+      built.setIndex(indices); built.computeVertexNormals();
+      arrays = {
+        position: built.getAttribute('position').array as Float32Array,
+        color: built.getAttribute('color').array as Float32Array,
+        normal: built.getAttribute('normal').array as Float32Array,
+        index: built.getIndex()!,
+      };
+      if (surfaceCache.size >= SURFACE_CACHE_LIMIT) surfaceCache.clear();
+      surfaceCache.set(cacheKey, arrays);
     }
     const geometry = new THREE.BufferGeometry();
-    geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-    geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
-    if (reverse) for (let i = 0; i < indices.length; i += 3) [indices[i], indices[i+1]] = [indices[i+1]!, indices[i]!];
-    geometry.setIndex(indices); geometry.computeVertexNormals();
+    geometry.setAttribute('position', new THREE.BufferAttribute(arrays.position, 3));
+    geometry.setAttribute('color', new THREE.BufferAttribute(arrays.color, 3));
+    geometry.setAttribute('normal', new THREE.BufferAttribute(arrays.normal, 3));
+    geometry.setIndex(new THREE.BufferAttribute(arrays.index.array, 1));
     const material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .58, metalness: .05, side: THREE.DoubleSide });
     material.emissive.set('#ffffff'); material.emissiveIntensity = glow;
     patch(material);

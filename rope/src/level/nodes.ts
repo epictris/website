@@ -544,6 +544,11 @@ export interface PlacedLook<T extends LookNode = LookNode> {
   world: Frame3D;
   // The nearest body node above it, or null for a look that stands on its own.
   body: string | null;
+  // ...and that body's frame, in the world: what a look carried by a body
+  // that moves is placed against (the editor's in-place move, `sceneKeyOf`).
+  // Null with no body, and under a `Node` below it, which starts again from
+  // the world and so is drawn in the world, not in the body's frame.
+  bodyWorld: Frame3D | null;
   // A decoration's rock.
   formation: string | null;
 }
@@ -557,7 +562,7 @@ export function formationDataOf(n: FormationNode): FormationData {
 
 export function lookNodes(nodes: readonly LevelNode[]): PlacedLook[] {
   const out: PlacedLook[] = [];
-  const walk = (list: readonly LevelNode[], up: Frame3D, body: string | null, rock: string | null): void => {
+  const walk = (list: readonly LevelNode[], up: Frame3D, body: string | null, bodyWorld: Frame3D | null, rock: string | null): void => {
     for (const n of list) {
       if (n.disabled) continue;
       // A depth and tilt are a 3D frame's pose; a lamp's or a model's `z` is
@@ -566,12 +571,14 @@ export function lookNodes(nodes: readonly LevelNode[]): PlacedLook[] {
       const pose = n.type === "Node3D" || n.type === "Formation3D" ? own : { x: own.x, y: own.y, rot: own.rot };
       const here = n.type === "Node" ? IDENTITY_3D : n.type === "Decoration3D" ? up : compose3D(up, frameOf(pose));
       if (n.type === "Formation3D" || n.type === "Decoration3D" || n.type === "Model3D" || n.type === "Light3D") {
-        out.push({ node: n, world: here, body, formation: n.type === "Decoration3D" ? rock : null });
+        out.push({ node: n, world: here, body, bodyWorld, formation: n.type === "Decoration3D" ? rock : null });
       }
-      if (n.children) walk(n.children, here, isBodyNode(n) ? n.id : body, n.type === "Formation3D" ? n.id : rock);
+      const isBody = isBodyNode(n);
+      const frame = isBody ? here : n.type === "Node" ? null : bodyWorld;
+      if (n.children) walk(n.children, here, isBody ? n.id : body, frame, n.type === "Formation3D" ? n.id : rock);
     }
   };
-  walk(nodes, IDENTITY_3D, null, null);
+  walk(nodes, IDENTITY_3D, null, null, null);
   return out;
 }
 

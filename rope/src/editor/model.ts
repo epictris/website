@@ -3103,6 +3103,11 @@ export function toLevelData(model: EdModel, itemOf?: Map<SceneTag, number>, keep
   return { ...compiled.data, tree: compiled.nodes, format: LEVEL_FORMAT };
 }
 
+function compiledWithItems(model: EdModel): { data: LevelData; itemOf: Map<SceneTag, number> } {
+  const itemOf = new Map<SceneTag, number>();
+  return { data: toLevelData(model, itemOf), itemOf };
+}
+
 export function modelFromDisk(pixelData: LevelSource): EdModel {
   return modelFromTree(scaleLevelTree(loadLevelTree(pixelData), PX));
 }
@@ -4277,9 +4282,13 @@ export interface SettleGhost {
   dpos: Vec2;
 }
 
-export function settledGhosts(model: EdModel): SettleGhost[] {
-  const itemOf = new Map<SceneTag, number>();
-  const data = toLevelData(model, itemOf);
+// `level` is the model already compiled (`toLevelData` with its item map),
+// for a caller that has it; compiled here otherwise.
+export function settledGhosts(
+  model: EdModel,
+  level?: { data: LevelData; itemOf: ReadonlyMap<SceneTag, number> },
+): SettleGhost[] {
+  const { data, itemOf } = level ?? compiledWithItems(model);
   const built = buildLevelBodies(new World(), data, () => {});
   const out: SettleGhost[] = [];
   for (const b of built.bodies) {

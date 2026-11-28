@@ -58,14 +58,28 @@ const encloses = (o: CollisionObjectData): boolean => o.shape.kind === "rect" ||
 export const enclosingItem = (i: EdItem): boolean =>
   i.object === "collision" && (i.shape.kind === "rect" || i.shape.kind === "circle" || i.shape.kind === "poly");
 
+// The model as compiled (`toLevelData` and which item wrote each object), when
+// the caller already has it for the model as it stands: the editor keeps one
+// per model revision (`levelDataNow`), and the inspector asks these questions
+// every time a body is selected - a compile of `ball` is ~16 ms of the click
+// (trace 2026-11-28). Only for reading: an edit that has changed the model but
+// not yet marked it dirty must leave it out and compile afresh.
+export interface CompiledLevel {
+  data: LevelData;
+  itemOf: ReadonlyMap<SceneTag, number>;
+}
+
 // The body as it would be saved: its data, and which item wrote each object.
 // A rock with no body above it has none (nothing of it is the sim's): an
 // empty body at the origin, which has no pieces to take a guide from.
-function bodyData(model: EdModel, unit: string): { body: LevelBodyData; itemOf: Map<SceneTag, number> } {
-  const itemOf = new Map<SceneTag, number>();
-  const data = toLevelData(model, itemOf);
-  const body = data.bodies.find((b) => b.node?.id === unit) ?? { kind: "static" as const, x: 0, y: 0, rot: 0, objects: [] };
-  return { body, itemOf };
+function bodyData(model: EdModel, unit: string, level?: CompiledLevel): { body: LevelBodyData; itemOf: ReadonlyMap<SceneTag, number> } {
+  let compiled = level;
+  if (!compiled) {
+    const itemOf = new Map<SceneTag, number>();
+    compiled = { data: toLevelData(model, itemOf), itemOf };
+  }
+  const body = compiled.data.bodies.find((b) => b.node?.id === unit) ?? { kind: "static" as const, x: 0, y: 0, rot: 0, objects: [] };
+  return { body, itemOf: compiled.itemOf };
 }
 
 // The body's rock's placement in the body's frame: its item's world
@@ -80,8 +94,8 @@ function rockInBody(model: EdModel, unit: string, body: LevelBodyData): Placemen
 // The body's enclosing collision pieces as a guide in the formation's frame,
 // each with the rest of its object (`GuidePiece.piece`). `subset`, when given,
 // is the indices into those pieces to take.
-export function guideFromCollision(model: EdModel, unit: string, subset?: readonly number[]): CollisionGuide {
-  const { body } = bodyData(model, unit);
+export function guideFromCollision(model: EdModel, unit: string, subset?: readonly number[], level?: CompiledLevel): CollisionGuide {
+  const { body } = bodyData(model, unit, level);
   const toFormation = inverse(rockInBody(model, unit, body));
   const pieces = body.objects.filter(isCollisionObject).filter(encloses);
   const taken = subset ? pieces.filter((_, k) => subset.includes(k)) : pieces;
@@ -97,8 +111,8 @@ export function guideFromCollision(model: EdModel, unit: string, subset?: readon
 
 // Whether the body's collision is, to a micrometre, the guide's pieces in shape
 // and placement (`subset`, if the guide has one, picks which pieces count).
-export function collisionMatchesGuide(model: EdModel, unit: string, guide: CollisionGuide): boolean {
-  const now = guideFromCollision(model, unit, guide.subset);
+export function collisionMatchesGuide(model: EdModel, unit: string, guide: CollisionGuide, level?: CompiledLevel): boolean {
+  const now = guideFromCollision(model, unit, guide.subset, level);
   if (now.pieces.length !== guide.pieces.length) return false;
   const near = (a: unknown, b: unknown): boolean => {
     if (typeof a === "number" && typeof b === "number") return Math.abs(a - b) <= 1e-6;
@@ -179,8 +193,8 @@ export interface FitClass {
   piece: Omit<CollisionObjectData, "type" | "shape" | "x" | "y" | "rot">;
 }
 
-export function fitClasses(model: EdModel, unit: string): FitClass[] {
-  const guide = guideFromCollision(model, unit);
+export function fitClasses(model: EdModel, unit: string, level?: CompiledLevel): FitClass[] {
+  const guide = guideFromCollision(model, unit, undefined, level);
   const classes = new Map<string, FitClass>();
   for (const p of guide.pieces) {
     const key = JSON.stringify(p.piece ?? {}, Object.keys(p.piece ?? {}).sort());
@@ -195,8 +209,14 @@ export function fitClasses(model: EdModel, unit: string): FitClass[] {
 
 // The fit at `accuracy` (metres) of the body's collision to `section` (the
 // formation's frame), without changing anything: for the live vertex count.
-export function previewFit(model: EdModel, unit: string, section: readonly SectionLoop[], accuracy: number): FitResult & { classes: FitClass[] } {
-  const classes = fitClasses(model, unit);
+export function previewFit(
+  model: EdModel,
+  unit: string,
+  section: readonly SectionLoop[],
+  accuracy: number,
+  level?: CompiledLevel,
+): FitResult & { classes: FitClass[] } {
+  const classes = fitClasses(model, unit, level);
   const result = fitSection(section, accuracy, classes.length ? classes.map((c) => c.polygons) : [[]]);
   return { ...result, classes };
 }

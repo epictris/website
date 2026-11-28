@@ -23,7 +23,7 @@ import type { CollisionObject2D } from "../engine/body";
 import { mushroomParameters } from "../level/mushroom";
 import { objectDepth } from "../level/buildBodies";
 import type { DecorationObjectData, LightObjectData } from "../level/levelFormat";
-import { formationDataOf, isBodyNode, type DecorationNode, type FormationNode, type LevelNode, type ModelNode, type Pose3D } from "../level/nodes";
+import { formationDataOf, isBodyNode, poseOfFrame, type DecorationNode, type Frame3D, type FormationNode, type LevelNode, type ModelNode, type Pose3D } from "../level/nodes";
 import { decorationFile, decorationLayerFile, isMaterialLayer, isTextureLayer } from "../formation/decoration";
 import { decodedFile, loadExportFile, loadModelFile, mountExport, noShadowBehindPlane } from "./exportFiles";
 import { decodedFormationFile, decorationDelta, formationFile, loadFormationFile } from "./formations";
@@ -74,6 +74,8 @@ export class TreeLook {
   // The holders the look is drawn in, hidden and shown as one (`setShown`).
   private readonly holders: THREE.Object3D[] = [];
   private readonly decorationInner = new Map<string, THREE.Group>();
+  // Each model's holder: its depth, tilts and scale (`placeModelHolder`).
+  private readonly modelHolders = new Map<string, THREE.Group>();
   private readonly mushrooms: { bounce: MushroomBounce; carrier: string }[] = [];
   private readonly carriers = new Map<string, Carrier>();
   private shown: boolean;
@@ -214,12 +216,9 @@ export class TreeLook {
     const piece = placed2D(new THREE.Group(), n);
     piece.userData["pickTag"] = n.id;
     piece.name = `model:${n.model}`;
-    const holder = new THREE.Group();
-    holder.position.z = objectDepth(n.z, 0);
-    // Ry * Rx: about the screen's horizontal axis first, then its vertical.
-    holder.rotation.set(n.rotX ?? 0, n.rotY ?? 0, 0, "YXZ");
-    holder.scale.setScalar(n.scale ?? 1);
+    const holder = placeModelHolder(new THREE.Group(), n);
     piece.add(holder);
+    this.modelHolders.set(n.id, holder);
     piece.visible = this.shown;
     parent.add(piece);
     this.holders.push(piece);
@@ -342,7 +341,41 @@ export class TreeLook {
       // as authored.
       carrier.driven,
     );
-    if (mounted) this.lights.push(mounted);
+    if (mounted) {
+      this.lights.push(mounted);
+      // Its holder is where it stands, which `moveLook` moves.
+      this.objects.set(n.id, mounted.holder);
+    }
+  }
+
+  // Move the rocks and models already mounted to where `placements` has them,
+  // without rebuilding anything: what a drag of one writes every frame (the
+  // editor's `sceneKeyOf` keeps where they stand out of what rebuilds). Each
+  // is set absolutely - in the world, or in the frame of the body that carries
+  // it - against its parent's matrix as drawn NOW, so a parent moved earlier
+  // in the same call (placements come in tree order) hands its children the
+  // frame it has now, and a body's frame, drawn where the body was at the
+  // build, is compensated for rather than assumed.
+  moveLook(placements: readonly LookPlacement[]): void {
+    for (const p of placements) {
+      const obj = this.objects.get(p.id);
+      if (!obj?.parent) continue;
+      // A body's object is its frame, or the group drawn where it was
+      // authored when it built none (`build`).
+      const ref = p.body ? this.objects.get(p.body) : this.root;
+      if (!ref) continue;
+      placeBody3d(scratchObject, poseOfFrame(p.frame));
+      // A lamp's depth is its own field, off its frame (`mountLight`).
+      if (p.light) scratchObject.translateZ(objectDepth(p.light.z, DEFAULT_LIGHT_Z));
+      scratchObject.updateMatrix();
+      ref.updateWorldMatrix(true, false);
+      scratchTarget.multiplyMatrices(ref.matrixWorld, scratchObject.matrix);
+      obj.parent.updateWorldMatrix(true, false);
+      scratchLocal.copy(obj.parent.matrixWorld).invert().multiply(scratchTarget);
+      scratchLocal.decompose(obj.position, obj.quaternion, obj.scale);
+      const holder = this.modelHolders.get(p.id);
+      if (holder && p.model) placeModelHolder(holder, p.model);
+    }
   }
 
   // Move the decorations already mounted to where `nodes` has them, without
@@ -390,6 +423,7 @@ export class TreeLook {
     this.mushrooms.length = 0;
     this.objects.clear();
     this.decorationInner.clear();
+    this.modelHolders.clear();
     this.root.removeFromParent();
     this.root.clear();
   }
@@ -404,6 +438,38 @@ function hasWakingLight(n: LevelNode): boolean {
     if (hasWakingLight(c)) return true;
   }
   return false;
+}
+
+// Where a rock, a model or a lamp stands, for `TreeLook.moveLook`: its frame
+// in the world, or in the frame of `body` when that body's drawn pose is not
+// its authored one (a pivot hangs, a mover turns); a model's own depth, tilts
+// and scale, which its holder carries; and a lamp's own depth.
+export interface LookPlacement {
+  id: string;
+  frame: Frame3D;
+  body: string | null;
+  model?: ModelHolderPose;
+  light?: { z?: number };
+}
+
+interface ModelHolderPose {
+  z?: number;
+  rotX?: number;
+  rotY?: number;
+  scale?: number;
+}
+
+const scratchObject = new THREE.Object3D();
+const scratchTarget = new THREE.Matrix4();
+const scratchLocal = new THREE.Matrix4();
+
+// A model's holder, inside its piece: its depth, its tilts (Ry * Rx: about the
+// screen's horizontal axis first, then its vertical) and its scale.
+function placeModelHolder<T extends THREE.Object3D>(holder: T, n: ModelHolderPose): T {
+  holder.position.set(0, 0, objectDepth(n.z, 0));
+  holder.rotation.set(n.rotX ?? 0, n.rotY ?? 0, 0, "YXZ");
+  holder.scale.setScalar(n.scale ?? 1);
+  return holder;
 }
 
 // A node's place in the plane, in three's axes.
