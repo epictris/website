@@ -25,7 +25,7 @@ import { objectDepth } from "../level/buildBodies";
 import type { DecorationObjectData, LightObjectData } from "../level/levelFormat";
 import { formationDataOf, isBodyNode, poseOfFrame, type DecorationNode, type Frame3D, type FormationNode, type LevelNode, type ModelNode, type Pose3D } from "../level/nodes";
 import { decorationFile, decorationLayerFile, isMaterialLayer, isTextureLayer } from "../formation/decoration";
-import { decodedFile, loadExportFile, loadModelFile, mountExport, noShadowBehindPlane } from "./exportFiles";
+import { decodedFile, loadExportFile, loadModelFile, mountExport } from "./exportFiles";
 import { decodedFormationFile, decorationDelta, formationFile, loadFormationFile } from "./formations";
 import { isWaking } from "./glow";
 import { DEFAULT_LIGHT_Z, type DrivenEmission, type LightRig, type MountedLight } from "./lights";
@@ -48,7 +48,6 @@ function decorationData(n: DecorationNode, formation: string): DecorationObjectD
 // waking light drives the glow of, and what a mushroom bounces with.
 interface Carrier {
   id: string;
-  solid: boolean;
   waking: boolean;
   driven: DrivenEmission[];
 }
@@ -57,8 +56,6 @@ export interface TreeLookOptions {
   // The frame each body node is drawn in (`BodyVisual.frame`), by node id;
   // a body with none (it builds nothing) is drawn where it was authored.
   bodyFrame: (id: string) => THREE.Object3D | null;
-  // Does this body collide (and so cast a shadow wherever its look is set back)?
-  solid: (id: string) => boolean;
   rig?: LightRig;
   shown?: boolean;
 }
@@ -97,7 +94,7 @@ export class TreeLook {
     if (!isBodyNode(n) && up) return up;
     // A body, or a top-level frame: what the latter holds is carried by
     // nothing that moves, and collides with nothing.
-    const carrier = { id: n.id, solid: isBodyNode(n) && this.opts.solid(n.id), waking: hasWakingLight(n), driven: [] };
+    const carrier = { id: n.id, waking: hasWakingLight(n), driven: [] };
     this.carriers.set(n.id, carrier);
     return carrier;
   }
@@ -201,9 +198,6 @@ export class TreeLook {
   private land(node: THREE.Object3D, holder: THREE.Object3D, carrier: Carrier, late: boolean): void {
     holder.add(node);
     node.updateWorldMatrix(true, true);
-    // What collides casts, wherever its look has been set back to; what
-    // collides with nothing is decoration and casts nothing behind the plane.
-    if (!carrier.solid) noShadowBehindPlane(node);
     this.adopt(node, carrier);
     if (late) this.modelLanded?.();
   }

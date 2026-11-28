@@ -2336,6 +2336,26 @@ def repaint_slate():
         log(f"repainted {n} painted slate material{'s' if n != 1 else ''} to the add-on's shader")
 
 
+def unframe_decoration(kept):
+    """A level editor decoration's rock stands at its frame in the scene
+    (decoration_prepare.py, the scene's `decoration_frame`), so that it grew
+    against the world as the game draws it; the game draws a decoration in its
+    rock's own frame, so everything shipped is carried back into that frame
+    here, after the growth and the bakes and before the stats and the glTF.
+    Only the roots are moved: a child follows its parent."""
+    frame = bpy.context.scene.get("decoration_frame")
+    if frame is None:
+        return
+    from mathutils import Matrix
+    back = Matrix([list(frame[i:i + 4]) for i in range(0, 16, 4)]).inverted()
+    shipped = set(kept)
+    for ob in kept:
+        if ob.parent not in shipped:
+            ob.matrix_world = back @ ob.matrix_world
+    bpy.context.view_layer.update()
+    log(f"carried {len(shipped)} shipped object{'s' if len(shipped) != 1 else ''} back into the rock's frame")
+
+
 def exported_bytes(path):
     """What the export at `path` weighs: a `.glb` is its own size, a `.gltf`
     is that of its JSON, its buffers and its images."""
@@ -2477,6 +2497,7 @@ def main():
             except RuntimeError:
                 pass
         view_layer.update()
+    unframe_decoration(kept)
     step("gltf")
     # Credited before the pictures are swapped for copies, which have neither
     # the name nor the file the credits table knows an image by.

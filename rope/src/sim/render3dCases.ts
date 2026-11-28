@@ -205,7 +205,7 @@ import { IRON_SURFACE } from "../render3d/assets";
 import { HDRI_ASSETS, hdriNames } from "../render3d/assets";
 import { PIXELS_PER_METER, PX } from "../engine/units";
 import { levelStoredFiles } from "../render3d/levelAssets";
-import { noShadowBehindPlane, seedDecodedFile } from "../render3d/exportFiles";
+import { seedDecodedFile } from "../render3d/exportFiles";
 import { modelFile } from "../render3d/models";
 import { RE_DIRECT, skipUnreachedLights } from "../render3d/lightReach";
 import {
@@ -2896,7 +2896,7 @@ function modelOnBody(): CaseResult[] {
   // The model is a node under the body (treeLook.ts), drawn under the body's
   // authored frame, which the body's visual carries.
   const bodyNode = data.bodies[0]!.node!.id;
-  const look = new TreeLook(data.tree ?? [], { bodyFrame: (id) => (id === bodyNode ? visual.frame : null), solid: () => true });
+  const look = new TreeLook(data.tree ?? [], { bodyFrame: (id) => (id === bodyNode ? visual.frame : null) });
   visual.sync(1);
   const meshes: THREE.Mesh[] = [];
   visual.root.traverse((o) => {
@@ -2938,7 +2938,7 @@ function modelOnBody(): CaseResult[] {
   const pendingBuilt = buildLevelBodies(new World(), pending, () => {}).bodies[0]!;
   const pendingVisual = new BodyVisual(pendingBuilt.body, pendingBuilt);
   const pendingBody = pending.bodies[0]!.node!.id;
-  const pendingLook = new TreeLook(pending.tree ?? [], { bodyFrame: (id) => (id === pendingBody ? pendingVisual.frame : null), solid: () => true });
+  const pendingLook = new TreeLook(pending.tree ?? [], { bodyFrame: (id) => (id === pendingBody ? pendingVisual.frame : null) });
   let pendingMeshes = 0;
   pendingVisual.root.traverse((o) => {
     if ((o as THREE.Mesh).isMesh) pendingMeshes++;
@@ -5107,7 +5107,7 @@ function glowCases(): CaseResult[] {
     // The look is the level tree's (treeLook.ts): each body is a carrier
     // whose waking lights drive the glow of what it holds.
     const metres = scaleLevelData(raw, PX);
-    const look = new TreeLook(metres.tree ?? [], { bodyFrame: () => null, solid: () => true });
+    const look = new TreeLook(metres.tree ?? [], { bodyFrame: () => null });
     const a = node();
     const b = node();
     look.adoptLook(built.bodies[0]!.data.node!.id, a.root);
@@ -5206,9 +5206,11 @@ function glowCases(): CaseResult[] {
 
 // BODY NAMES: a body's `name` crosses the format and the editor untouched.
 // (What an unnamed body is called is the node tree's to say,
-// plans/node-tree.md "Identity", so it is not asserted here.) And THE SHADOW RULE a body's look keeps
-// (`noShadowBehindPlane`, exportFiles.ts): a node behind the gameplay plane
-// casts nothing, one reaching the plane or in front of it casts as authored.
+// plans/node-tree.md "Identity", so it is not asserted here.) And SHADOWS:
+// geometry casts wherever it stands, so a model on a body that collides with
+// nothing, wholly behind the gameplay plane, keeps the shadow its file
+// authored (a grotto's roof shades its interior; until 2026-11-28 everything
+// behind the plane that did not collide was stripped of its shadow).
 function bodyNames(): CaseResult[] {
   const out: CaseResult[] = [];
   const near = (a: number, b: number, tol = 1e-6): boolean => Math.abs(a - b) < tol;
@@ -5231,22 +5233,39 @@ function bodyNames(): CaseResult[] {
     detail: `metres ${JSON.stringify(metres.bodies.map((b) => b.name))}; saved ${JSON.stringify(saved.bodies.map((b) => b.name))}`,
   });
 
-  // Each mesh is authored casting, and asked once.
-  const castsAfterRule = (z: number, depth: number): boolean => {
-    const m = new THREE.Mesh(new THREE.BoxGeometry(1, 1, depth));
-    m.position.set(0, 0, z);
-    m.castShadow = true;
-    m.updateMatrixWorld(true);
-    noShadowBehindPlane(m);
-    return m.castShadow;
-  };
-  const behind = castsAfterRule(-3, 0.5);
-  const front = castsAfterRule(0.4, 1);
-  out.push({
-    name: "look: a node wholly behind the plane casts no shadow; one reaching the plane casts as authored",
-    pass: !behind && front,
-    detail: `behind casts ${behind}, front casts ${front}`,
-  });
+  // Through the real look: a decoration-only body (no collision) holding a
+  // model 3 m behind the plane.
+  {
+    const name = "__shadow-behind-plane-case";
+    const file = new THREE.Group();
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.5, 0.5), new THREE.MeshStandardMaterial());
+    mesh.castShadow = true;
+    file.add(mesh);
+    seedDecodedFile(modelFile(name), file);
+    const data = scaleLevelData(
+      {
+        format: LEVEL_FORMAT,
+        player: { x: 0, y: -300, radius: 8 },
+        bodies: [{ kind: "static", x: 0, y: 0, rot: 0, objects: [{ type: "model", model: name, z: -300 }] }],
+      },
+      PX,
+    );
+    const look = new TreeLook(data.tree ?? [], { bodyFrame: () => null });
+    const meshes: THREE.Mesh[] = [];
+    look.root.traverse((o) => {
+      if ((o as THREE.Mesh).isMesh) meshes.push(o as THREE.Mesh);
+    });
+    const box = new THREE.Box3();
+    for (const m of meshes) box.expandByObject(m, true);
+    const behind = meshes.length === 1 && box.max.z < 0;
+    const casts = meshes.length === 1 && meshes[0]!.castShadow;
+    look.dispose();
+    out.push({
+      name: "look: a non-colliding body's model wholly behind the plane still casts its shadow",
+      pass: behind && casts,
+      detail: `${meshes.length} meshes, front z ${box.max.z.toFixed(2)} m, casts ${casts}`,
+    });
+  }
   return out;
 }
 

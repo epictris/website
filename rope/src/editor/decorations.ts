@@ -26,6 +26,7 @@ import { Vec2 } from "../engine/vec2";
 import { guideOutline } from "../formation/guide";
 import { resolvedParams } from "../formation/recipe";
 import type { DecorationAnchor, PaintStamp } from "../level/levelFormat";
+import { frameOf, type Frame3D } from "../level/nodes";
 import { formationFile, loadFormationFile, decodedFormationFile } from "../render3d/formations";
 import { threeRotation, threeY } from "../render3d/space";
 import type { EdItem } from "./model";
@@ -43,6 +44,13 @@ type V3 = [number, number, number];
 // when the body is 3D (space3d.ts).
 export function formationMatrix(f: EdItem): THREE.Matrix4 {
   return itemMatrix(f);
+}
+
+// ...and as the level's frame (its axes, y down), as `lookNodes` gives a
+// formation node's: what a decoration's request carries of where its rock
+// stands (`decorationFrame`).
+export function formationWorld(f: EdItem): Frame3D {
+  return frameOf({ x: f.pos.x, y: f.pos.y, rot: f.rot, z: f.z, tilt: [f.tilt[0], f.tilt[1]] });
 }
 
 // A world point and normal (three's) into the formation's frame.

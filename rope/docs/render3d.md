@@ -273,7 +273,8 @@ This replaced the per-body carrying code (`mountModels`, `mountFormation`, `moun
 
 The nearest body above a node, or the top-level frame a bodiless node is under, is its **carrier**: what a waking light drives the glow of and what a mushroom bounces with.
 Everything drawn under a carrier holding a waking light gets its own copies of its emissive materials for the light to drive (`TreeLook.adoptLook`), so one lamp's glow lights up nothing else.
-What a body that collides carries always casts a shadow; what collides with nothing casts only if it is not wholly behind the plane (`noShadowBehindPlane`).
+Everything drawn casts its shadow as its file authored it, wherever it stands: a backdrop's roof shades the backdrop beneath it.
+Until 2026-11-28 what collided with nothing cast nothing when wholly behind the plane (`noShadowBehindPlane`, removed), which left a grotto's interior in full sun under its own roof.
 Every drawn thing is tagged with its node's id for a pick.
 All of it hides as one (`Scene3D.setSceneShown` → `TreeLook.setShown`); a file landing late bumps the shards' collision version.
 

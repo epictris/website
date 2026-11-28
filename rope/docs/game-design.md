@@ -204,7 +204,8 @@ There is no behaviour to name, and stamping a glyph over authored artwork would 
 
 Since 2026-09-29 decoration is not in the level at all: everything the player sees of a level is its Blender scene ([blender-scenes](blender-scenes.md)), and the level holds only what the sim builds and what lights it.
 Before that it was a shape with its collision switched off, then a body with a geometry object and no collision object, and the 2D renderer drew it under every body and never stroked it (`render/decor.ts`, gone with it).
-What still keeps a backdrop from reading as a wall that isn't there is the scene's own composition - depth, fog and the shadow rule (scenery wholly behind the gameplay plane casts nothing) - rather than a rule in the renderer.
+What still keeps a backdrop from reading as a wall that isn't there is the scene's own composition - depth and fog - rather than a rule in the renderer.
+Until 2026-11-28 a shadow rule helped (scenery wholly behind the gameplay plane cast nothing); it went because a backdrop that casts nothing cannot shade itself either, and a grotto's roof left the grotto in full sun.
 A scene object bound to a moving body by name rides it, so a moving object can still look like anything.
 
 ## Convex-only polygons; compound bodies

@@ -96,7 +96,6 @@ export class CartLooks {
     const template = this.templateOf(track.node);
     const look = new TreeLook(template ? [template] : [], {
       bodyFrame: (id) => (template && id === template.id ? visual.frame : null),
-      solid: () => true,
       rig: this.opts.rig,
       shown: this.opts.shown,
     });

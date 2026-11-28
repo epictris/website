@@ -31,12 +31,13 @@ import { sha256Bytes, sha256Hex } from "../src/formation/sha256";
 import type { FormationMeta } from "../src/formation/store";
 import { isCollisionObject, loadLevelTree, scaleLevelData, type DecorationObjectData, type FormationData, type LevelData, type PaintStamp, type RawLevelData } from "../src/level/levelFormat";
 import { MaterialMask, MASK_SIDE, rasterizePaintUv, type PaintUvMesh } from "../src/formation/materialMask";
-import { decorationRequest } from "../src/formation/decoration";
+import { decorationFrame, decorationHash, decorationRequest, type DecorationRequest } from "../src/formation/decoration";
+import { poseMatrix } from "../src/editor/space3d";
 import { readPaintUvMeshes } from "./paintUvMesh";
 import { decorationDelta } from "../src/render3d/formations";
 import { alignCollisionToGuide, collisionMatchesGuide, formationItemOf, guideFromCollision } from "../src/editor/formationEdit";
 import { modelFromDisk, modelToDisk, modelToFlatDisk } from "../src/editor/model";
-import { formationDataOf, lookNodes, poseOfFrame, scaleLevelTree, type DecorationNode, type FormationNode, type LevelTree } from "../src/level/nodes";
+import { formationDataOf, frameOf, lookNodes, poseOfFrame, scaleLevelTree, type DecorationNode, type FormationNode, type LevelTree } from "../src/level/nodes";
 import { PaintCoverage, samplesOf } from "../src/editor/paintCoverage";
 import { PaintCursor } from "../src/editor/paintCursor";
 import { isGroup, moveEntry, setMode, stackOf, treeOf } from "../src/formation/solidStack";
@@ -309,7 +310,30 @@ const level: LevelData = {
   check("a material layer's baked material crosses the disk", layerBack.built?.maps === "m" && layerBack.settings?.["material"] === "dirt", JSON.stringify(layerBack.built));
 }
 
-// 4d. A MATERIAL LAYER's mask (formation/materialMask.ts), on a unit square
+// 4d. Where a decoration's rock stands (`decorationFrame`): a rock square on
+// the plane asks what it asked before frames (its hash unchanged), one off it
+// carries its depth and its turn in three's axes - the turn the 3D view draws
+// it with - and its place in the plane never. 2026-11-28: no request carried
+// one, so a moss on Formation5 (17.5 m back) grew at full detail as a mound.
+{
+  const d = { kind: "moss" as const, seed: 1, anchor: { p: [0, 0, 0] as [number, number, number], n: [0, 0, 1] as [number, number, number] } };
+  const stroke: PaintStamp[] = [{ p: [0.1, 0.2, 0.3], n: [0, 0, 1], r: 0.25, s: 1 }];
+  const bare = decorationRequest(d, "h", stroke, 70)!;
+  const square = decorationRequest(d, "h", stroke, 70, undefined, frameOf({ x: 4, y: -2 }))!;
+  check("a rock square on the plane asks without a frame, as before frames", !("frame" in square) && decorationHash(square) === decorationHash(bare), JSON.stringify(square.frame));
+  const pose = { pos: new Vec2(4, -2), rot: 0.5236, z: -17.5, tilt: [0.3, -0.2] as [number, number] };
+  const world = frameOf({ x: pose.pos.x, y: pose.pos.y, rot: pose.rot, z: pose.z, tilt: pose.tilt });
+  const frame = decorationFrame(world)!;
+  const drawn = poseMatrix(pose).elements;
+  const worst = Math.max(...frame.m.map((v, k) => Math.abs(v - drawn[(k % 3) * 4 + Math.floor(k / 3)]!)));
+  check("a rock off the plane carries its depth and the turn it is drawn with", frame.z === -17.5 && worst < 1e-6, `z ${frame.z}, turn off by ${worst}`);
+  const moved = decorationFrame(frameOf({ x: -9, y: 30, rot: pose.rot, z: pose.z, tilt: pose.tilt }));
+  check("moving a rock across the plane leaves its frame as it was", JSON.stringify(moved) === JSON.stringify(frame), JSON.stringify(moved));
+  const layer = decorationRequest({ ...d, kind: "material", settings: { material: "dirt" } }, "h", stroke, 70, "lib", world)!;
+  check("a material layer, painted in the rock's UV, carries no frame", !("frame" in layer), JSON.stringify(layer.frame));
+}
+
+// 4e. A MATERIAL LAYER's mask (formation/materialMask.ts), on a unit square
 // laid over the whole map in two triangles (its paint UV its own x and y):
 // every texel is a point on the square at the texel's centre, a stroke lays
 // paint around its point and nowhere a face turned away from it, and a stroke
@@ -506,6 +530,35 @@ if (!process.argv.includes("--no-blender")) {
           }
           check("a material layer's mask is painted where its stroke reaches and nowhere else", painted > 1000 && stray === 0, `${painted} texels painted, ${stray} beyond the stroke's reach`);
         }
+      }
+
+      // A decoration on a rock off the plane (`frame`, decoration_prepare.py):
+      // grown against the world as the game draws it - far behind the plane
+      // the detail budget thins it - and shipped back in the rock's own frame,
+      // so it lands, and is drawn, where the same fern square on the plane is.
+      const fern = (frame?: DecorationRequest["frame"]): { landed: number[]; position: number[]; triangles: number } | string => {
+        const ask: DecorationRequest = { version: 1, host: hash, kind: "fern", seed: 5, lens: 70, at: { p: [0.4, -1.2, 0.6], n: [0, 0, 1] }, ...(frame ? { frame } : {}) };
+        const file = join(store, `fern-${frame ? "framed" : "square"}.json`);
+        writeFileSync(file, JSON.stringify(ask));
+        const run = spawnSync("bun", ["run", join(import.meta.dirname, "decoration-build.ts"), file, "--store", store], { encoding: "utf8", timeout: 60_000 });
+        const line = /DECORATION_BUILT (.*)/.exec(run.stdout)?.[1];
+        if (!line) return (run.stdout + run.stderr).split("\n").slice(-6).join("\n        ");
+        const out = JSON.parse(line) as { hash: string; landed: { p: number[] } };
+        const node = (JSON.parse(readFileSync(join(store, out.hash, "meta.json"), "utf8")) as { nodes: { position: number[]; triangles: number }[] }).nodes[0]!;
+        return { landed: out.landed.p, position: node.position, triangles: node.triangles };
+      };
+      const square = fern();
+      const framed = fern(decorationFrame(frameOf({ rot: 0.5, z: -17.5, tilt: [0.2, 0] })));
+      if (typeof square === "string" || typeof framed === "string") {
+        check("a fern grows square on the plane and off it", false, typeof square === "string" ? square : String(framed));
+      } else {
+        const apart = (a: number[], b: number[]): number => Math.hypot(...a.map((v, i) => v - b[i]!));
+        check(
+          "a fern on a rock off the plane lands and ships in the rock's frame, where it does square on the plane",
+          apart(square.landed, framed.landed) < 1e-4 && apart(square.position, framed.position) < 1e-3,
+          `landed ${square.landed} vs ${framed.landed}, shipped at ${square.position} vs ${framed.position}`,
+        );
+        check("17.5 m behind the plane the detail budget thins the fern", framed.triangles < square.triangles, `${framed.triangles} triangles there, ${square.triangles} on the plane`);
       }
     }
   } finally {

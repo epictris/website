@@ -10,6 +10,7 @@ Blender scene gets. `request.json`:
 
     {"id", "kind": "moss"|"ivy"|"fern"|"vine"|"mushroom"|"orbs"|"glow",
      "seed", "settings": {property: value}, "lens": mm,
+     "frame": {"m": [9, row-major], "z": metres}      (a rock off the plane)
      "at": {"p": [x, y, z], "n": [x, y, z]}          (a placed one)
      "stamps": [{"p", "n", "r", "s"}]}               (a painted one)
 
@@ -23,8 +24,12 @@ What the add-ons read from a scene is given to them here, explicitly:
   `formation` so the grown object is `formation.moss`, `formation.ivy`,
   `formation.fern` and the game's loader knows it by its name; hidden from the
   render, so the export grows on it and does not ship it again;
-- the DEPTH: the rock stands in its body's frame, whose y = 0 is the play
-  plane, so a stamp's depth behind the plane is its own Blender y;
+- the FRAME: the request's `frame` (decoration.ts `decorationFrame`), the
+  rock's turn and depth off the play plane, is the host's world matrix, so a
+  stamp's depth behind the plane (Blender y = 0) and what faces up are the
+  game's; absent, the rock stands square on the plane. Points stay in the
+  rock's frame, and the export ships the result back in it
+  (scene_export.unframe_decoration);
 - the LENS: `guide.camera`, which the detail budget reads its slope from
   (stampbrush/lod.py), at the level's focal length;
 - the camera's DIRECTION: the add-ons face the game's camera as Blender -y,
@@ -40,7 +45,7 @@ import sys
 from pathlib import Path
 
 import bpy
-from mathutils import Vector
+from mathutils import Matrix, Vector
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -50,6 +55,24 @@ PLANTS = {"fern": "FERN", "vine": "VINE", "mushroom": "MUSHROOM", "orbs": "ORBS"
 
 def to_blender(v):
     return Vector((v[0], -v[2], v[1]))
+
+
+# The scene property the frame is kept in for the exporter, which ships the
+# decoration back in the rock's own frame (scene_export.unframe_decoration).
+FRAME_PROP = "decoration_frame"
+
+
+def frame_matrix(frame):
+    """The request's `frame` (decoration.ts `decorationFrame`: a row-major
+    turn in the request's axes and a depth toward the camera) as a Blender
+    world matrix: P M P^T with P the request-to-Blender axes (x, -z, y), and
+    the depth along Blender -y."""
+    if not frame:
+        return Matrix.Identity(4)
+    m = frame["m"]
+    turn = Matrix((m[0:3], m[3:6], m[6:9]))
+    p = Matrix(((1.0, 0.0, 0.0), (0.0, 0.0, -1.0), (0.0, 1.0, 0.0)))
+    return Matrix.Translation((0.0, -float(frame["z"]), 0.0)) @ (p @ turn @ p.transposed()).to_4x4()
 
 
 def apply_settings(group, settings):
@@ -76,6 +99,17 @@ def main():
         curve.bend(host.data, bows)
     host.name = "formation"
     host.hide_render = True
+    # Where the rock stands in the scene: its turn and its depth off the play
+    # plane, so what the add-ons read of the world - what faces up, and how
+    # far behind the plane a stroke is for the detail budget - is what the
+    # game draws. Everything below stays in the rock's own frame (the ray of
+    # `land` and the stamps are the rock's local; a plant is rooted at a world
+    # point, carried there), and the export ships it back in it.
+    world = frame_matrix(request.get("frame"))
+    host.matrix_world = world
+    if request.get("frame"):
+        scene[FRAME_PROP] = [v for row in world for v in row]
+    bpy.context.view_layer.update()
 
     # The game camera's lens, for the detail budget.
     cam = bpy.data.cameras.new("guide.camera")
@@ -130,7 +164,7 @@ def main():
         p, n = land(to_blender(at["p"]), to_blender(at["n"]).normalized())
         landed = {"p": [p.x, p.z, -p.y], "n": [n.x, n.z, -n.y]}
         # A plant leans toward the game's camera (Blender -y) from its root.
-        ob = ops.create_plant(PLANTS[kind], host, scene, p, n, Vector((0.0, -1.0, 0.0)))
+        ob = ops.create_plant(PLANTS[kind], host, scene, world @ p, (world.to_3x3() @ n).normalized(), Vector((0.0, -1.0, 0.0)))
         apply_settings(ob.foliage, request.get("settings"))
         if request.get("seed") is not None:
             ob.foliage.seed = int(request["seed"])

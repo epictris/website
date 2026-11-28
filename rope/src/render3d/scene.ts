@@ -28,7 +28,7 @@ import type { TieChain } from "../engine/ties";
 import type { VineCord } from "../level/vines";
 import { RopeVineClamp } from "../lib/vineClamp";
 import type { LevelVisualSource } from "../level/buildBodies";
-import { isCollisionObject, type EnvironmentData, type FogRegionData, type LevelBodyData } from "../level/levelFormat";
+import type { EnvironmentData, FogRegionData, LevelBodyData } from "../level/levelFormat";
 import type { LevelNode } from "../level/nodes";
 import { TreeLook, type LookPlacement } from "./treeLook";
 import type { Camera } from "../render/camera";
@@ -472,7 +472,6 @@ export class Scene3D {
     // reconciliation below finds it already made rather than building a second,
     // authorless visual for the same body.
     const frames = new Map<string, THREE.Object3D>();
-    const solid = new Set<string>();
     level.visualSource.built.bodies.forEach((built) => {
       const visual = new BodyVisual(built.body, built, this.allDebugShown, this.rootsShown);
       slot.root.add(visual.root);
@@ -483,7 +482,6 @@ export class Scene3D {
       const node = built.data.node?.id;
       if (node) {
         frames.set(node, visual.frame);
-        if (built.data.objects.some(isCollisionObject)) solid.add(node);
         if (built.body) slot.engineOf.set(node, built.body);
       }
     });
@@ -494,7 +492,6 @@ export class Scene3D {
     // time it loads.
     slot.look = new TreeLook(level.visualSource.data.tree ?? [], {
       bodyFrame: (id) => frames.get(id) ?? null,
-      solid: (id) => solid.has(id),
       rig: slot.lights,
       shown: this.sceneShown,
     });

@@ -68,7 +68,7 @@ The gizmo's rings turn it about all three axes (the in-plane ring is `rot`, the 
 `BodyVisual.mountModels` (`render3d/bodyVisuals.ts`) puts a holder for each model object on the body's group, placed against the frame the visual is built in and carrying the depth, tilts and scale, and clones the loaded file into it.
 The file is loaded once a page through the loader every Blender export goes through (`loadModelFile` in `render3d/exportFiles.ts`), so the same rules apply to its meshes: ivy and plants cast leaf shadows, opaque meshes lay their depth first, pictures after.
 A model already decoded is mounted on the spot, so an editor rebuild never draws a frame without it.
-A model on a body that collides always casts, wherever it has been set back to, and one on a body that collides with nothing casts nothing behind the plane (`noShadowBehindPlane`).
+A model casts its shadow wherever it stands, behind the gameplay plane included (since 2026-11-28; before, one on a body that collided with nothing cast nothing behind the plane).
 A body with a waking light drives the glow of its model's emissive materials, as it drives its dressing's.
 A model answers a pick with its own object, so clicking it in the editor selects the model rather than its body.
 The editor's scene toggle hides models with the scene: both are the look.

@@ -44,11 +44,6 @@ export interface ExportNodeMeta {
   materials: string[];
 }
 
-// Toward the camera is +z; a node whose nearest point is behind this casts no
-// shadow (see `castsShadow`). A hair behind the plane rather than exactly on
-// it, so a backdrop ledge modelled flush with the plane still casts.
-const SHADOW_Z = -0.05;
-
 // A copy of a loaded export to mount: geometry and materials shared, and what
 // three's clone drops put back (a glow plant's swaying shadow, glowFlora.ts).
 export function mountExport(loaded: THREE.Object3D): THREE.Object3D {
@@ -68,27 +63,6 @@ function blenderNames(o: THREE.Object3D): string[] {
     if (n) out.push(n);
   }
   return out;
-}
-
-const box = new THREE.Box3();
-function castsShadow(node: THREE.Object3D): boolean {
-  box.setFromObject(node, true);
-  return !box.isEmpty() && box.max.z >= SHADOW_Z;
-}
-
-// The rule decoration keeps: behind the gameplay plane a node is a painted
-// distance and casts nothing - one throwing a shadow across the level in front
-// of it reads as geometry the player ought to be able to touch - and on or in
-// front of it, it is in the scene and casts like anything else. What collides
-// is exempt wherever its look has been set back to (see `mountModels`).
-export function noShadowBehindPlane(node: THREE.Object3D): void {
-  if (!castsShadow(node)) castNoShadow(node);
-}
-
-function castNoShadow(node: THREE.Object3D): void {
-  node.traverse((o) => {
-    if ((o as THREE.Mesh).isMesh) (o as THREE.Mesh).castShadow = false;
-  });
 }
 
 // One decoded file per export, shared by every mount of it on the page. A

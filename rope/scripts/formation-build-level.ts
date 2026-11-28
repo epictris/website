@@ -36,7 +36,7 @@ import { sha256Bytes } from "../src/formation/sha256";
 import { formationHash } from "../src/formation/recipe";
 import type { FormationMeta } from "../src/formation/store";
 import { scaleObject, type DecorationAnchor, type DecorationObjectData, type PaintStamp } from "../src/level/levelFormat";
-import { scaleLevelTree, walkNodes, type DecorationNode, type FormationNode, type LevelNode } from "../src/level/nodes";
+import { lookNodes, scaleLevelTree, walkNodes, type DecorationNode, type FormationNode, type LevelNode } from "../src/level/nodes";
 import { decorationsOf, formationNodes, formationOf, LEVELS_DIR, nodePaths, readLevelTree, resolveNode, writeLevelTree } from "./levelTree";
 
 const ROOT = join(import.meta.dirname, "..");
@@ -132,15 +132,17 @@ const build = async (n: FormationNode, withBake: boolean): Promise<void> => {
 await pool(formations, slots, (n) => build(n, false));
 if (bake) await pool(formations.filter((n) => n.built), 1, (n) => build(n, true));
 
-// Decorations, on the rocks just built.
+// Decorations, on the rocks just built, each told where its rock stands in
+// the scene (`decorationFrame`), as the editor tells it.
 const decorations = formations.flatMap((f) => (f.built ? decorationsOf(f).map((d) => ({ f, d })) : []));
+const worlds = new Map(lookNodes(tree.nodes).map((l) => [l.node.id, l.world]));
 await pool(decorations, slots, async ({ f, d }: { f: FormationNode; d: DecorationNode }) => {
   const host = f.built!.hash;
   const strokes = paint[d.id];
   // A material layer's material, as its library file is now.
   const libraryFile = isMaterialLayer(d) ? join(ROOT, materialLibraryFile(materialOf(d))) : null;
   const library = libraryFile && existsSync(libraryFile) ? sha256Bytes(new Uint8Array(readFileSync(libraryFile))) : null;
-  const request = decorationRequest({ ...d, onRock: d.anchor }, host, strokes, tree.camera?.focalLength, library);
+  const request = decorationRequest({ ...d, onRock: d.anchor }, host, strokes, tree.camera?.focalLength, library, worlds.get(f.id));
   const written = diskOf(d);
   if (!request) {
     failed++;

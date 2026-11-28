@@ -14,7 +14,7 @@ import { decorationHash, decorationRequest, isMaterialLayer, isPainted, material
 import { materialLabel } from "../formation/materialLayer";
 import { PAINTED_DECORATIONS, type DecorationAnchor, type DecorationKind, type PaintStamp } from "../level/levelFormat";
 import { showToast } from "../render/toast";
-import { anchorAt, formationMatrix, markPos, projectOnRock, reproject, reprojectStrokes, rockOf, toFormation, v3 } from "./decorations";
+import { anchorAt, formationMatrix, formationWorld, markPos, projectOnRock, reproject, reprojectStrokes, rockOf, toFormation, v3 } from "./decorations";
 import type { FormationJobs, JobState } from "./formationJobs";
 import { addItem, bodyMembers, newBodyId, removeItems, type EdDecoration, type EdItem, type EdModel } from "./model";
 import { DEFAULT_THRESHOLD, PaintCoverage, samplesOf } from "./paintCoverage";
@@ -200,11 +200,13 @@ export class DecorationController {
     const host = f?.formation?.built?.hash;
     if (!d.decoration || !host) return null;
     const library = isMaterialLayer(d.decoration) ? this.host.library(materialOf(d.decoration)) : null;
-    return decorationRequest(d.decoration, host, d.decoration.strokes, this.host.lens(), library);
+    return decorationRequest(d.decoration, host, d.decoration.strokes, this.host.lens(), library, formationWorld(f));
   }
 
   // Whether what is drawn is not what the decoration now asks for. A placed
-  // one is measured where it was grown and on what: it only MOVES after.
+  // one is measured where it was grown and on what: it only MOVES after. Its
+  // rock moved in depth or turned is a different budget and a different up,
+  // so that is stale.
   stale(d: EdItem): boolean {
     const dec = d.decoration;
     if (!dec) return false;
@@ -213,7 +215,8 @@ export class DecorationController {
       const r = this.request(d);
       return !r || decorationHash(r) !== dec.built.hash;
     }
-    const r = decorationRequest({ ...dec, onRock: dec.built.at }, dec.built.host, undefined, this.host.lens());
+    const f = this.formationOf(d);
+    const r = decorationRequest({ ...dec, onRock: dec.built.at }, dec.built.host, undefined, this.host.lens(), undefined, f ? formationWorld(f) : null);
     return !r || decorationHash(r) !== dec.built.hash;
   }
 
@@ -893,7 +896,7 @@ export class DecorationController {
         material && !r ? `There is no material "${materialOf(now)}" in assets-src/materials.` : "",
         material
           ? !now.built ? "Not baked for the game yet (Enter, or Bake)." : this.stale(d) ? "Stale: its paint, its material or its rock has changed. Bake it again." : "Baked."
-          : !now.built ? "Not grown yet." : this.stale(d) ? "Stale: its settings or paint have changed. Grow it again." : "Grown.",
+          : !now.built ? "Not grown yet." : this.stale(d) ? "Stale: its settings, its paint or its rock have changed. Grow it again." : "Grown.",
         running ? `${material ? "Baking" : "Growing"}: ${Math.round((job.progress ?? 0) * 100)}% ${job.step ?? ""}` : job?.state === "failed" ? `The last ${material ? "bake" : "growth"} failed: ${job.error?.split("\n").pop() ?? ""}` : "",
       ].filter(Boolean).join(" ");
       status.classList.toggle("ed-stale", !!now.lost || this.stale(d));

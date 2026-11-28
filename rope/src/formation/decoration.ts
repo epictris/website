@@ -3,6 +3,7 @@
 
 import type { DecorationAnchor, DecorationKind, DecorationObjectData, DecorationSettings, PaintStamp } from "../level/levelFormat";
 import { PAINTED_DECORATIONS } from "../level/levelFormat";
+import type { Frame3D } from "../level/nodes";
 import { canonical } from "./recipe";
 import { sha256Hex } from "./sha256";
 
@@ -28,6 +29,37 @@ export interface DecorationRequest {
   // A material layer's library file's sha256 (`materialLibraries`), so an
   // edit of the material in Blender asks for a new build.
   library?: string;
+  // Where the rock stands in the scene (`decorationFrame`): absent when it
+  // stands square on the play plane.
+  frame?: DecorationFrame;
+}
+
+// A rock's frame as its growth reads the world: the turn of its frame (row
+// major, three's axes, as the request's points are) and its depth off the play
+// plane (metres, toward the camera), its place IN the plane left out, since
+// moving a rock across the plane changes neither what is up for it nor how
+// far it stands from the camera. The add-ons read both: moss and ivy grow on
+// what faces up, and the detail budget (stampbrush/lod.py) coarsens what
+// stands behind the plane. Before 2026-11-28 the request had no frame and a
+// rock was grown as if square on the plane, so a moss painted on a rock 17 m
+// back grew at full detail as a mound.
+export interface DecorationFrame {
+  m: [number, number, number, number, number, number, number, number, number];
+  z: number;
+}
+
+// The frame of a rock at `world` (its world frame, in the level's axes), or
+// undefined when it stands square on the plane - so a request for a rock that
+// was never moved off it is the request it was before frames.
+export function decorationFrame(world: Frame3D | null | undefined): DecorationFrame | undefined {
+  if (!world) return undefined;
+  // The level's axes flip y: three's rotation is the level's conjugated by
+  // diag(1, -1, 1) (`frameOf`).
+  const f = [1, -1, 1];
+  const m = world.m.map((v, k) => v * f[Math.floor(k / 3)]! * f[k % 3]!) as DecorationFrame["m"];
+  const frame = canonical({ m, z: world.t[2] }) as DecorationFrame;
+  const square = frame.z === 0 && frame.m.every((v, k) => v === (k % 4 === 0 ? 1 : 0));
+  return square ? undefined : frame;
 }
 
 export function isPainted(kind: DecorationKind): boolean {
@@ -38,14 +70,18 @@ export function isPainted(kind: DecorationKind): boolean {
 // where it is drawn (`onRock`); a painted one from its strokes. A material
 // layer is its material (`library`: the library file's sha256; null when it is
 // not known, and then there is no request) and its strokes: it has no seed,
-// and no growth to budget by the lens.
+// and no growth to budget by the lens. `world` is the rock's world frame
+// (`decorationFrame`); a material layer, painted in the rock's own UV, has no
+// use for it.
 export function decorationRequest(
   d: Pick<DecorationObjectData, "kind" | "seed" | "settings" | "anchor" | "onRock">,
   host: string,
   strokes: readonly PaintStamp[] | undefined,
   lens?: number,
   library?: string | null,
+  world?: Frame3D | null,
 ): DecorationRequest | null {
+  const frame = isMaterialLayer(d) ? undefined : decorationFrame(world);
   const material = isMaterialLayer(d);
   if (material && !library) return null;
   return canonical({
@@ -58,6 +94,7 @@ export function decorationRequest(
     ...(isPainted(d.kind) ? { stamps: strokes ?? [] } : { at: d.onRock ?? d.anchor }),
     ...(isTextureLayer(d) ? { layer: true } : {}),
     ...(material ? { library } : {}),
+    ...(frame ? { frame } : {}),
   }) as DecorationRequest;
 }
 

@@ -63,7 +63,8 @@ A bound node answers a pick with the body's first authored object, so clicking t
 
 **Shadows.**
 A node bound to a body that collides always casts: a cage set back 20 cm so the ball reads in front of it is still the thing the ball is standing in, and without its shadow it reads as a sticker.
-A node bound to a body that collides with nothing, and every piece of scenery, keeps the decoration rule: wholly behind the gameplay plane (its front past `SHADOW_Z`) it is a painted distance and casts nothing, and on or in front of it it casts like anything else.
+A node bound to a body that collides with nothing, and every piece of scenery, kept the decoration rule: wholly behind the gameplay plane (its front past `SHADOW_Z`) it was a painted distance and cast nothing.
+The rule outlived the scenes and was removed on 2026-11-28, since it left a grotto's roof unable to shade the grotto: every node the game draws now casts wherever it stands ([render3d](render3d.md)).
 
 **Glow.**
 A body carrying a **waking light** (a light with `wake`, see [lighting-and-surfaces](lighting-and-surfaces.md)) drives the glow of its dressing, as it drove the glow of the shapes it used to carry.
