@@ -189,6 +189,9 @@ The objects with no outline of their own get a ring at the mark a click has to l
 An object's `x`/`y`/`rot°` in the inspector are **relative to its body**, because that is what the file records - a panel showing world coordinates would be showing a number the level does not contain.
 Relative means in the body's own **frame**, rotation included (`localPlacement`): the world-axis distance to the body's origin is a different number the moment the body is turned, and a body turned 15° showed an object the file records at (20, 20) as (14.1, 24.5).
 A node that is not a body (a group, a 3D frame, a placed prefab) has a panel of its own: its Node section and its world transform, `z` and tilts for a 3D one, and moving it carries everything under it.
+A node that carries an item is selected as that item, however it is picked (`setBodySelection` hands it to `setSelection`, as `selectNode` and a tree row do).
+A rock with no body is such a node, its `Formation3D` its own unit: until 2026-11-28 Add box selected it as a node (the 3D handles and no Formation panel) and a click on it afterwards as its item (the Formation panel and the in-plane handles), two selections of one thing.
+Its Formation panel's Transform is the node's world transform, `z` and tilts included, and its gizmo the frame's (`gizmoTarget`, `isFrame3D`).
 
 **The body's frame is the body's own**: its node's placement, not a member's.
 It was once read off the body's first object, which made that object secretly the body: moving it moved the frame, and every sibling's offset changed to compensate, so nudging one collision shape 10 cm wrote a body moving 10 cm and every other object in it moving 10 cm back.

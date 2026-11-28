@@ -1527,6 +1527,28 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
   // The solid guides, drawn through the scene in both workspaces.
   const solidView = scene3d ? new SolidGuideView(() => {}) : null;
   if (solidView) scene3d!.editorLayer.add(solidView.group);
+  // WHILE SCULPTING, the guides the pointer is over in front of the one
+  // sculpted are drawn as their edges alone (`SolidGuideView.sync`'s
+  // `outlined`): a guide is an opaque solid, so a guide standing inside or
+  // behind another could not otherwise be seen to be sculpted (its brush
+  // meets only its own mesh, `SculptController.hit`). In front of it means
+  // nearer along the pointer's ray than where that ray meets the sculpted
+  // mesh, or anywhere along it where it misses. Asked again only when the
+  // pointer, the view or the model has moved: a sculpted guide is a few
+  // hundred thousand triangles to cast through.
+  let sculptOutline: { key: string; ids: ReadonlySet<number> } = { key: "", ids: NO_IDS };
+  function sculptOutlined(): ReadonlySet<number> {
+    const scr = sculptCtl?.pointer ?? null;
+    if (!scr || !solidView || !scene3d || !visuals || workspace !== "formations") return NO_IDS;
+    const cam = scene3d.camera;
+    const key = `${scr.x},${scr.y}|${cam.matrixWorld.elements.join(",")}|${cam.projectionMatrix.elements.join(",")}|${modelRev}|${sculptCtl!.itemId}`;
+    if (key !== sculptOutline.key) {
+      const target = sculptCtl!.distanceAt(scr);
+      const over = solidView.pickGuides(visuals.ndc(scr), cam).filter((g) => target === null || g.distance < target);
+      sculptOutline = { key, ids: over.length ? new Set(over.map((g) => g.id)) : NO_IDS };
+    }
+    return sculptOutline.ids;
+  }
   // MATERIAL LAYERS drawn live (materialMasks.ts): the library, the bakes
   // onto each rock and each patch's mask as it is painted. What the scene
   // draws for one changing builds the scene again (its key holds it,
@@ -2632,7 +2654,19 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
   }
   // Select a BODY. Its objects are deliberately left unselected: what the
   // inspector then shows is the body's own properties and nothing else.
+  //
+  // A node that carries an item (a rock with no body: its `Formation3D` node
+  // is its own unit) is selected as that item, the rule `selectNode` and a
+  // tree row already follow. Selected as a node it was a second, different
+  // selection of the same thing: Add box left the new guide with the 3D
+  // handles and no Formation panel, and a click on it afterwards gave the
+  // panel and the in-plane handles (2026-11-28).
   function setBodySelection(id: string | null): void {
+    const item = id !== null ? (model.tree.nodes.get(id)?.item ?? null) : null;
+    if (item !== null) {
+      setSelection([item]);
+      return;
+    }
     if (
       soleBodyId() === id &&
       !selectedIds.size &&
@@ -3438,8 +3472,13 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
       // one has handles of its own on it (`DecorationController.gizmo`), and
       // a painted one none - it is moved by painting, and the object handles
       // on its mark moved nothing but the mark.
-      const dec = itemOf(id)?.decoration;
+      const it = itemOf(id);
+      const dec = it?.decoration;
       if (dec) return isPainted(dec.kind) ? null : { kind: "decoration", id };
+      // A rock with no body is a frame standing in the scene, its node its
+      // own (`isFrame3D`): the full 3D handles on that node, the same ones
+      // whichever way it was picked.
+      if (it && isFrame3D(it.node)) return { kind: "body", id: it.node };
       return { kind: "item", id };
     }
     // Whatever Delete, Duplicate and a nudge would act on (`operandItems`), so
@@ -11327,7 +11366,11 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
     );
     g.appendChild(title);
     const transform = section(g, "formation/Transform", "Transform");
-    addTransformFields(transform, groupNum(transform, items), items);
+    // A rock with no body is a frame standing in the scene: its placement is
+    // its node's, depth and tilts included, as its gizmo moves it.
+    const frame = items.length === 1 && isFrame3D(first.node) ? model.tree.nodes.get(first.node) : undefined;
+    if (frame) addNodeTransformFields(transform, frame);
+    else addTransformFields(transform, groupNum(transform, items), items);
     if (items.length === 1 && workspace === "formations") buildFormationSection(formationHost, section(g, "formation/Formation", "Formation"), first.unit);
     if (items.length === 1 && workspace === "decorations") decorations.buildList(section(g, "formation/Decorations", "Decorations"), first);
     if (items.length === 1 && workspace === "texturing") decorations.buildList(section(g, "formation/Materials", "Materials"), first, true);
@@ -11723,7 +11766,14 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
     if (n.extra["spawn"] === true) return buildPlayerGroup();
     if (n.type === "Sun") return buildSunGroup(n);
     if (n.type === "Environment") return buildEnvironmentGroup(n);
-    const t = section(inspector, "node/Transform", "Transform", true);
+    addNodeTransformFields(section(inspector, "node/Transform", "Transform", true), n);
+    if (n.instance) buildInstanceSection(n);
+  }
+
+  // A node's placement in the world, carrying everything under it
+  // (`setNodeWorld`): x, y and the turn, and a 3D node's depth and tilts.
+  // What the gizmo's frame handles move (`body3dHandlers`), field for field.
+  function addNodeTransformFields(t: HTMLElement, n: EdNode): void {
     const at = (): World3 => worldOfNode(model, n.id);
     const write = (w: Partial<World3>): void => setNodeWorld(model, n.id, { ...at(), ...w });
     numField(t, "x", () => at().pos.x * M2PX, (v) => write({ pos: at().pos.withX(v * PX) }));
@@ -11734,7 +11784,6 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
       numField(t, "tilt x°", () => deg(at().tilt[0]), (v) => write({ tilt: [rad(v), at().tilt[1]] }));
       numField(t, "tilt y°", () => deg(at().tilt[1]), (v) => write({ tilt: [at().tilt[0], rad(v)] }));
     }
-    if (n.instance) buildInstanceSection(n);
   }
 
   // A PLACED PREFAB (plans/node-tree.md "Prefabs"): which prefab, its uniform
@@ -14117,6 +14166,8 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
   // Off the canvas, the paint brush's cursor is not over anything it would paint.
   canvas.addEventListener("mouseleave", () => {
     if (!decorations.dragging) decorations.hover(null);
+    // ...nor is the sculpt brush over anything, or a guide to outline.
+    sculptCtl?.leave();
   });
   canvas.addEventListener("mousedown", (e) => {
     if (mode !== "edit") return;
@@ -14152,6 +14203,13 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
     // it (`decorations.apply`), or the start of a pan, as ever: told apart
     // when it is let go.
     brushRightPress = e.button === 2 && decorations.rightClickEnds ? pointerScreen(e) : null;
+    // The sculpt brush's other action (since 2026-11-28): a right press on
+    // the sculpted mesh strokes as Ctrl would (Draw digs, Grab smooths).
+    // Anywhere else the right button pans, as ever.
+    if (e.button === 2 && sculptCtl?.active && sculptCtl.press(pointerScreen(e), e, true)) {
+      e.preventDefault();
+      return;
+    }
     if (visuals?.active && (e.button === 1 || e.button === 2)) {
       // A swing to a cube face in flight gives way to the hand.
       viewSwing++;
@@ -15006,8 +15064,9 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
       return;
     }
     // A sculpt stroke, a cut being drawn, a radius being set; the brush's
-    // cursor follows the pointer either way.
-    if (sculptCtl?.move(scr, e)) return;
+    // cursor follows the pointer over the view (over a panel it is over
+    // nothing it could sculpt, or outline).
+    if (sculptCtl && (e.target === canvas || sculptCtl.busy) && sculptCtl.move(scr, e)) return;
     // The paint brush's cursor follows the pointer over the canvas, and a
     // stroke goes on wherever the pointer is.
     if (decorations.busy || decorations.dragging) {
@@ -15462,9 +15521,9 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
   }
 
   window.addEventListener("mouseup", (e) => {
-    // A sculpt stroke ends with the left button (a view drag with another
-    // button may end meanwhile and leave the stroke going).
-    if (e.button === 0) sculptCtl?.release();
+    // A sculpt stroke ends with the button that began it (a view drag with
+    // another button may end meanwhile and leave the stroke going).
+    sculptCtl?.release(e.button);
     // A right-click with a placed kind armed (a press the pointer did not pan
     // away from) ends it.
     if (e.button === 2 && brushRightPress) {
@@ -15595,6 +15654,12 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
     if (mode !== "edit") return;
     e.preventDefault();
     const scr = pointerScreen(e);
+    // Sculpting, the wheel sizes the brush (since 2026-11-28); Ctrl + wheel,
+    // which is also what a trackpad pinch sends, still dollies the view.
+    if (sculptCtl?.active && !sculptCtl.cutting && !e.ctrlKey) {
+      sculptCtl.wheel(e.deltaY);
+      return;
+    }
     // The one 3D view dollies toward what is under the pointer.
     if (visuals?.active) {
       viewSwing++;
@@ -16165,6 +16230,7 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
             ...(combine?.picks ?? []),
           ]),
           guideHex,
+          sculptOutlined(),
         );
         materialMasks.sync();
         decorations.syncPreview();

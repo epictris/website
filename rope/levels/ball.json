@@ -10595,38 +10595,6 @@
     },
     {
       "type": "Formation3D",
-      "id": "hlpnm6yg",
-      "name": "backdrop.roof",
-      "generator": "solid",
-      "variant": "faceted",
-      "params": {
-        "seed": 63571,
-        "stoneSize": 0.5,
-        "facets": 0.55,
-        "chisel": 0.25,
-        "knub": 0.3,
-        "curveTurn": 60,
-        "floor": 2.6954,
-        "fixedScale": 2.5,
-        "facetFalloff": 1
-      },
-      "guide": {
-        "kind": "solid",
-        "tree": {
-          "prim": "mesh",
-          "file": "2757ac6dea835f976713f8a9178579c30792303f4d289481dbac9c5ef4228688"
-        }
-      },
-      "built": {
-        "hash": "b1e6487791636954ab6e70e178742fbe31b937b4165719ae467e9dafeeeec2bc",
-        "front": -7.9572,
-        "generatorHash": "10b6db4bfcf5894d911b942efdbb32598fe98eb5f72ddfec753279f421544c86",
-        "recipeVersion": 2,
-        "tiers": []
-      }
-    },
-    {
-      "type": "Formation3D",
       "id": "l49zfef0",
       "name": "backdrop.waterfall-cliff",
       "generator": "solid",
@@ -18895,13 +18863,13 @@
     },
     {
       "type": "Formation3D",
-      "id": "fxoc68rn",
+      "id": "h7lrjfuh",
       "name": "Formation3",
       "generator": "solid",
-      "variant": "boulder",
+      "variant": "faceted",
       "params": {
         "seed": 31,
-        "stoneSize": 1,
+        "stoneSize": 0.5,
         "knub": 0.3,
         "curveTurn": 60,
         "floor": 0,
@@ -18914,34 +18882,32 @@
           "op": "union",
           "of": [
             {
-              "prim": "box",
-              "size": [
-                200,
-                200,
-                200
-              ],
-              "pos": [
-                0,
-                0,
-                0
-              ]
+              "prim": "mesh",
+              "file": "6ab7cd2bcfa1f893fea27b5a3e1d59500db561ae6bc2690d99c8058835265c0f.bin"
             }
           ]
         }
       },
-      "x": 1582.8306773110608,
-      "y": 793.9688678672409,
-      "z": -1376.920379014255
+      "built": {
+        "hash": "d9e133ecd170c650f7337d8ab094396a02c5b9032deb13e6eea1ca19e75f6857",
+        "front": 1.1415,
+        "generatorHash": "8ce38427cc732c579447af125408eadcc59a851e8e96a6ca08ae3735083e0d2a",
+        "recipeVersion": 2,
+        "tiers": []
+      },
+      "x": 1946.3900615572925,
+      "y": 805.3022380195267,
+      "z": -1522.60769409402
     },
     {
       "type": "Formation3D",
-      "id": "4bqfgvdp",
+      "id": "1rhptvtp",
       "name": "Formation4",
       "generator": "solid",
-      "variant": "boulder",
+      "variant": "faceted",
       "params": {
         "seed": 31,
-        "stoneSize": 1,
+        "stoneSize": 0.5,
         "knub": 0.3,
         "curveTurn": 60,
         "floor": 0,
@@ -18954,34 +18920,91 @@
           "op": "union",
           "of": [
             {
-              "prim": "box",
-              "size": [
-                200,
-                200,
-                200
-              ],
+              "prim": "mesh",
+              "file": "6ab7cd2bcfa1f893fea27b5a3e1d59500db561ae6bc2690d99c8058835265c0f.bin",
               "pos": [
-                0,
-                0,
-                0
+                -9.352217041360621,
+                18.604969832002823,
+                -17.11259223688687
+              ],
+              "scale": [
+                1.1941258887724033,
+                1.8105542998462585,
+                1.8105542998462585
               ]
             }
           ]
         }
       },
-      "x": 2163.852762699722,
-      "y": 760.3209509941533,
-      "z": -1341.1671691022987
+      "built": {
+        "hash": "04ad685b1219eff7bdad200b8253112d0b14c63d0ef7fbb9cd3a3a2d38b4e8d8",
+        "front": 1.7427,
+        "generatorHash": "8ce38427cc732c579447af125408eadcc59a851e8e96a6ca08ae3735083e0d2a",
+        "recipeVersion": 2,
+        "tiers": []
+      },
+      "x": 1844.8171508706814,
+      "y": 775.475992014466,
+      "z": -1647.8415630599109
     },
     {
       "type": "Formation3D",
-      "id": "kn1sus65",
+      "id": "5ebmd1qb",
       "name": "Formation5",
+      "children": [
+        {
+          "type": "Decoration3D",
+          "id": "moss-2e2rb",
+          "name": "Moss",
+          "kind": "moss",
+          "anchor": {
+            "p": [
+              -34.65947206097205,
+              143.8699128685124,
+              141.4080938384983
+            ],
+            "n": [
+              0.16501119433042355,
+              0.9807019485644218,
+              0.10485701611047779
+            ]
+          },
+          "onRock": {
+            "p": [
+              -33.34623697703609,
+              151.67479065856242,
+              142.2425942668594
+            ],
+            "n": [
+              -0.02241370152274825,
+              0.921180360645023,
+              0.38848985719829876
+            ]
+          },
+          "seed": 62033,
+          "built": {
+            "hash": "b6504a2a7c898665ddc6a7cbc3692aca8367da357d76d18d32aa6337dd33b8cf",
+            "host": "66b853b0c487c58db67e06f24bcf8b3e41273a44d5bb6ec08f44777a235bae11",
+            "at": {
+              "p": [
+                -33.34623697703609,
+                151.67479065856242,
+                142.2425942668594
+              ],
+              "n": [
+                -0.02241370152274825,
+                0.921180360645023,
+                0.38848985719829876
+              ]
+            }
+          }
+        }
+      ],
       "generator": "solid",
-      "variant": "boulder",
+      "variant": "faceted",
       "params": {
         "seed": 31,
-        "stoneSize": 1,
+        "stoneSize": 0.5,
         "knub": 0.3,
         "curveTurn": 60,
         "floor": 0,
@@ -18994,34 +19017,32 @@
           "op": "union",
           "of": [
             {
-              "prim": "box",
-              "size": [
-                200,
-                200,
-                200
-              ],
-              "pos": [
-                0,
-                0,
-                0
-              ]
+              "prim": "mesh",
+              "file": "7f7bf7f277a32fd4943cafc8d4b32b5b5a891da336e821da6e87d2ab00a75609.bin"
             }
           ]
         }
       },
-      "x": 2050.625987426802,
-      "y": 838.1618405447493,
-      "z": -1124.5611549641524
+      "built": {
+        "hash": "66b853b0c487c58db67e06f24bcf8b3e41273a44d5bb6ec08f44777a235bae11",
+        "front": 2.2924,
+        "generatorHash": "8ce38427cc732c579447af125408eadcc59a851e8e96a6ca08ae3735083e0d2a",
+        "recipeVersion": 2,
+        "tiers": []
+      },
+      "x": 2003.100473963396,
+      "y": 655.2141931573622,
+      "z": -1752.6715648700044
     },
     {
       "type": "Formation3D",
-      "id": "uydbzq0r",
+      "id": "gqth6483",
       "name": "Formation6",
       "generator": "solid",
-      "variant": "boulder",
+      "variant": "faceted",
       "params": {
         "seed": 31,
-        "stoneSize": 1,
+        "stoneSize": 0.5,
         "knub": 0.3,
         "curveTurn": 60,
         "floor": 0,
@@ -19034,34 +19055,42 @@
           "op": "union",
           "of": [
             {
-              "prim": "box",
-              "size": [
-                200,
-                200,
-                200
-              ],
+              "prim": "mesh",
+              "file": "6ab7cd2bcfa1f893fea27b5a3e1d59500db561ae6bc2690d99c8058835265c0f.bin",
               "pos": [
-                0,
-                0,
-                0
+                -28.835706562686482,
+                11.14691469291333,
+                -10.252776949472453
+              ],
+              "scale": [
+                1.5985486684938217,
+                1.4856325872035936,
+                1.4856325872035936
               ]
             }
           ]
         }
       },
-      "x": 1960.3977780535836,
-      "y": 830.1130032480264,
-      "z": -2551.788480932017
+      "built": {
+        "hash": "24969f81a1a91bc7f8fc72db29af8219b8ca56bfdb316bda4a426d78b3a978d9",
+        "front": 1.7902,
+        "generatorHash": "8ce38427cc732c579447af125408eadcc59a851e8e96a6ca08ae3735083e0d2a",
+        "recipeVersion": 2,
+        "tiers": []
+      },
+      "x": 2001.9864893527206,
+      "y": 387.73003956943626,
+      "z": -1795.1285115684034
     },
     {
       "type": "Formation3D",
-      "id": "agxn1uhv",
+      "id": "8f26ob1p",
       "name": "Formation7",
       "generator": "solid",
-      "variant": "boulder",
+      "variant": "faceted",
       "params": {
         "seed": 31,
-        "stoneSize": 1,
+        "stoneSize": 0.5,
         "knub": 0.3,
         "curveTurn": 60,
         "floor": 0,
@@ -19074,24 +19103,60 @@
           "op": "union",
           "of": [
             {
-              "prim": "box",
-              "size": [
-                200,
-                200,
-                200
-              ],
-              "pos": [
-                0,
-                0,
-                0
-              ]
+              "prim": "mesh",
+              "file": "3fb1bcbbfd992db105778a5b310c471c9b9e30839294521e0c76223f092503fb.bin"
             }
           ]
         }
       },
-      "x": 2293.116364995732,
-      "y": 949.9999998509887,
-      "z": -1954.0902351476127
+      "built": {
+        "hash": "10de812af69ada42702b95a3f9a3f100e6e3e54c629871e1e313c14009841fcf",
+        "front": 2.3589,
+        "generatorHash": "8ce38427cc732c579447af125408eadcc59a851e8e96a6ca08ae3735083e0d2a",
+        "recipeVersion": 2,
+        "tiers": []
+      },
+      "x": 1724.792250956612,
+      "y": 504.0826290247885,
+      "z": -1833.0439244770912
+    },
+    {
+      "type": "Formation3D",
+      "id": "xwvvuwg0",
+      "name": "Formation8",
+      "generator": "solid",
+      "variant": "faceted",
+      "params": {
+        "seed": 31,
+        "stoneSize": 0.5,
+        "knub": 0.3,
+        "curveTurn": 60,
+        "floor": 0,
+        "fixedScale": 0,
+        "fractureDensity": 4
+      },
+      "guide": {
+        "kind": "solid",
+        "tree": {
+          "op": "union",
+          "of": [
+            {
+              "prim": "mesh",
+              "file": "638207b5a02602427104e7b7a478ee02cf2101ab89fb4b527764f82a3ca9bfa1.bin"
+            }
+          ]
+        }
+      },
+      "built": {
+        "hash": "ccf3546accd15c54c143516f929732d8b9a61187480713ab3bc04a4c07c8b69f",
+        "front": 3.4445,
+        "generatorHash": "8ce38427cc732c579447af125408eadcc59a851e8e96a6ca08ae3735083e0d2a",
+        "recipeVersion": 2,
+        "tiers": []
+      },
+      "x": 1075.4185641525605,
+      "y": 603.6686038321334,
+      "z": -1906.9710708114908
     }
   ]
 }

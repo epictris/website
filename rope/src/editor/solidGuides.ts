@@ -1,8 +1,10 @@
 // Solid guides in the editor's 3D view (docs/formations.md, "Background
 // guides"): each formation whose guide is a boolean tree, meshed live
-// (`formation/solid.ts`) and drawn as a wireframe through whatever stands in
-// front of it, in the editor only (the game never draws a guide). The node
-// selected in the Formation panel is drawn in the warm accent.
+// (`formation/solid.ts`) and drawn as an opaque solid, in the editor only
+// (the game never draws a guide). The node selected in the Formation panel is
+// drawn in the warm accent. While sculpting, a guide the pointer is over in
+// front of the sculpted one is drawn as its edges alone (`outlined`), so what
+// it hides can be seen and sculpted.
 //
 // Rebuilt only when what it draws changes: the guides, their placements, the
 // selection, or a mesh leaf that has just loaded.
@@ -158,9 +160,15 @@ export function frameBetween(from: EdItem, into: EdItem): THREE.Matrix4 {
 interface GuideMaterials {
   line: THREE.LineBasicMaterial;
   faint: THREE.LineBasicMaterial;
+  outline: THREE.LineBasicMaterial;
   volume: THREE.MeshLambertMaterial;
   active: THREE.MeshLambertMaterial;
 }
+
+// A guide's faces are pushed this far back in depth (three's polygon offset),
+// so its own edges, drawn depth-tested at the same depth, are not half
+// swallowed by the faces they bound.
+const FACE_OFFSET = { polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 } as const;
 
 export class SolidGuideView {
   readonly group = new THREE.Group();
@@ -195,34 +203,27 @@ export class SolidGuideView {
   private materials(color: number): GuideMaterials {
     let m = this.palette.get(color);
     if (m) return m;
+    // Edges a shade darker than the faces, so a facet's border reads on its
+    // own lit colour.
+    const dark = new THREE.Color(color).multiplyScalar(0.55);
     m = {
-      // The selected guide's edges, drawn in front with its volume.
-      line: new THREE.LineBasicMaterial({ color, transparent: true, opacity: 0.9, depthTest: false }),
-      // An unselected guide's edges sit in the scene, hidden by what stands
-      // in front of them, as its volume is.
-      faint: new THREE.LineBasicMaterial({ color, transparent: true, opacity: 0.45 }),
-      // A guide's volume: its colour, lit so its faces read as a form,
-      // see-through so what is behind and inside it stays visible. An
-      // unselected guide is depth-tested, so the scene in front of it hides
-      // it, lit by the scene alone and faint, because a level holds many
-      // guides one behind another and their layers add up - 25 river
-      // backdrops at 22% and self-lit fogged the whole view white
-      // (2026-11-22).
-      volume: new THREE.MeshLambertMaterial({ color, transparent: true, opacity: 0.1, depthWrite: false, flatShading: true }),
-      // The guide being edited is drawn IN FRONT (Blender's "In Front"),
-      // stronger and a little self-lit, with its edges, its cuts and the
-      // gizmo, so it is never lost behind the foreground while it is worked
-      // on.
-      active: new THREE.MeshLambertMaterial({
-        color,
-        emissive: color,
-        emissiveIntensity: 0.3,
-        transparent: true,
-        opacity: 0.3,
-        depthWrite: false,
-        depthTest: false,
-        flatShading: true,
-      }),
+      // The selected guide's edges: its full colour, so the selection reads
+      // against the others' darker ones.
+      line: new THREE.LineBasicMaterial({ color }),
+      // An unselected guide's edges.
+      faint: new THREE.LineBasicMaterial({ color: dark }),
+      // A guide drawn as its edges alone (`outlined`): its colour, so it is
+      // still plainly there while the sculpt behind it is worked on.
+      outline: new THREE.LineBasicMaterial({ color, transparent: true, opacity: 0.9 }),
+      // A guide's volume: an opaque solid in its colour, lit and flat shaded
+      // so its faces read as a form, and depth-tested like any object, so a
+      // guide in front hides what is behind and inside it. (Until 2026-11-28
+      // a see-through shell at 10%, the selected one 30% and in front: it
+      // read as a wireframe, not as the solid it makes.)
+      volume: new THREE.MeshLambertMaterial({ color, flatShading: true, ...FACE_OFFSET }),
+      // The guide being edited: the same solid, a little self-lit so it
+      // stands out from the rest.
+      active: new THREE.MeshLambertMaterial({ color, emissive: color, emissiveIntensity: 0.25, flatShading: true, ...FACE_OFFSET }),
     };
     this.palette.set(color, m);
     return m;
@@ -231,13 +232,23 @@ export class SolidGuideView {
   // `items`: the formations whose guides are to be drawn (the editor's
   // "show guides" and per-formation view decide which). `active`: the
   // formation items selected or in a selected body, whose guides are drawn
-  // at full strength and in front. `colorOf`: each guide's colour.
-  sync(items: readonly EdItem[], sel: SolidSel | null, active: ReadonlySet<number>, colorOf: (item: EdItem) => number = () => GUIDE): void {
+  // self-lit with their edges in full colour. `colorOf`: each guide's colour.
+  // `outlined`: the guides drawn as their edges alone, their faces left
+  // invisible but still what `pickGuides` meets, so the pointer that outlined
+  // one still finds it there.
+  sync(
+    items: readonly EdItem[],
+    sel: SolidSel | null,
+    active: ReadonlySet<number>,
+    colorOf: (item: EdItem) => number = () => GUIDE,
+    outlined: ReadonlySet<number> = new Set(),
+  ): void {
     const solids = items.filter((i) => i.object === "formation" && i.formation?.guide.kind === "solid");
     const key = JSON.stringify([
       this.revision,
       sel,
       [...active].filter((id) => solids.some((s) => s.id === id)),
+      [...outlined].filter((id) => solids.some((s) => s.id === id)),
       // Each one's whole 3D frame, which a 3D body's depth and tilt move with
       // no item changing, and its colour.
       solids.map((i) => [i.id, itemMatrix(i).elements, i.formation!.guide, colorOf(i)]),
@@ -259,18 +270,15 @@ export class SolidGuideView {
       const whole = this.shapeOf(tree);
       const look = this.materials(colorOf(item));
       if (whole) {
-        holder.add(this.lines(whole.edges, active.has(item.id) ? look.line : look.faint));
-        // The guide's VOLUME: a translucent, lit, faceted shell (flat shaded
-        // by its material), so the form reads as a solid and not as a tangle
-        // of lines - and the surface a click on it lands on, selecting its
-        // formation as a click on a mesh does (`pickGuides`). Every guide
+        const outline = outlined.has(item.id);
+        holder.add(this.lines(whole.edges, outline ? look.outline : active.has(item.id) ? look.line : look.faint));
+        // The guide's VOLUME: an opaque, lit, faceted solid (flat shaded by
+        // its material) - and the surface a click on it lands on, selecting
+        // its formation as a click on a mesh does (`pickGuides`). Every guide
         // handed in is shown: whether a generated rock's guide is drawn over
         // it is the editor's "show guides" (until 2026-11-23 it showed only
-        // while selected).
-        const surface = new THREE.Mesh(whole.surface, active.has(item.id) ? look.active : look.volume);
-        // The selected guide's, drawn in front, after everything the scene
-        // draws (water included); the others among the scene's own.
-        surface.renderOrder = active.has(item.id) ? 25 : 9;
+        // while selected). An outlined guide keeps the surface, unseen.
+        const surface = new THREE.Mesh(whole.surface, outline ? this.pickMaterial : active.has(item.id) ? look.active : look.volume);
         surface.userData.solidItem = item.id;
         this.guideTargets.push(surface);
         holder.add(surface);
@@ -351,7 +359,8 @@ export class SolidGuideView {
 
   private lines(edges: THREE.EdgesGeometry, material: THREE.LineBasicMaterial): THREE.LineSegments {
     const lines = new THREE.LineSegments(edges, material);
-    // Over the volumes, the selected one's included.
+    // After the volumes (the faces are pushed back by `FACE_OFFSET`, so the
+    // edges they bound win the depth test).
     lines.renderOrder = 30;
     // A guide is never what a click lands on: the rock is, or the panel.
     lines.raycast = () => {};
@@ -377,12 +386,9 @@ export class SolidGuideView {
     this.group.updateWorldMatrix(true, true);
     this.raycaster.setFromCamera(new THREE.Vector2(ndc.x, ndc.y), camera);
     const out: { id: number; distance: number }[] = [];
+    // Every guide handed to `sync`, an outlined one included: its faces are
+    // unseen only while the pointer is over them.
     for (const hit of this.raycaster.intersectObjects(this.guideTargets, false)) {
-      // Only a guide that is DRAWN: a generated rock's guide is an invisible
-      // shell (unless it is selected), and the rock is what is on screen and
-      // what a click on it means - the shell can stand proud of the rock, in
-      // front of another one, and must not take a click aimed at that.
-      if ((hit.object as THREE.Mesh).material === this.pickMaterial) continue;
       const id = hit.object.userData.solidItem as number | undefined;
       if (id === undefined || out.some((o) => o.id === id)) continue;
       out.push({ id, distance: hit.distance });

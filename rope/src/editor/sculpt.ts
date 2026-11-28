@@ -53,6 +53,22 @@ export interface SculptSettings {
 }
 
 const DEFAULTS: SculptSettings = { tool: "draw", radiusPx: 50, strength: 0.5, dyntopo: true, detail: 0.02 };
+// The brush radius's bounds, CSS pixels (F's drag and the wheel alike), and
+// the wheel's rate: a notch (deltaY 100) sizes it by e^0.1, about 10%.
+const MIN_RADIUS_PX = 2;
+const MAX_RADIUS_PX = 1500;
+const WHEEL_RADIUS_RATE = 0.001;
+
+// What a stroke does at a dab. Each tool has its own action and an OTHER
+// one, taken by holding Ctrl or by stroking with the right button (`alt`):
+// Draw raises and digs, Grab moves and smooths. Shift smooths on any tool.
+type SculptAction = "draw" | "dig" | "grab" | "smooth";
+function actionOf(tool: SculptTool, e: { ctrlKey: boolean; shiftKey: boolean }, alt: boolean): SculptAction {
+  if (e.shiftKey) return "smooth";
+  const other = e.ctrlKey || alt;
+  if (tool === "grab") return other ? "smooth" : "grab";
+  return other ? "dig" : "draw";
+}
 const SETTINGS_KEY = "rope.editor.sculpt";
 // After a stroke, the mesh is committed once nothing has happened for this
 // long, so a reload loses little.
@@ -124,6 +140,9 @@ interface Session {
 
 interface Stroke {
   kind: SculptTool;
+  // Begun with the right button: the tool's other action throughout, as if
+  // Ctrl were held (`actionOf`), and ended by that button's release.
+  alt: boolean;
   last: Vec2;
   carry: { left: number };
   // Grab: the vertices taken, the plane the pointer moves them in (world)
@@ -187,6 +206,23 @@ export class SculptController {
   get cutting(): boolean {
     return this.cut !== null;
   }
+  // Where the pointer is over the canvas while sculpting (null off it, or out
+  // of the mode): what the editor outlines the guides in front of.
+  get pointer(): Vec2 | null {
+    return this.session ? this.hover : null;
+  }
+  // How far along the pointer's ray (from the camera) the working mesh is
+  // met at a screen point, or null where the ray misses it.
+  distanceAt(scr: Vec2): number | null {
+    const hit = this.hit(scr);
+    return hit ? hit.world.distanceTo(this.ray.ray.origin) : null;
+  }
+  // The pointer left the canvas: no cursor, and nothing under it.
+  leave(): void {
+    if (this.busy) return;
+    this.hover = null;
+    this.cursor.visible = false;
+  }
   // Whether the pointer belongs to the mode right now (a stroke, a cut, an
   // adjustment): the editor's own handlers stand aside.
   get busy(): boolean {
@@ -238,7 +274,7 @@ export class SculptController {
     this.uploadAll();
     this.host.changed();
     this.dockRefresh();
-    this.host.notice("Sculpt: D draw, G grab, C cut, F radius, Shift+F strength; Ctrl digs (Draw) or smooths (Grab), Shift smooths. Esc leaves.");
+    this.host.notice("Sculpt: D draw, G grab, C cut, F or the wheel radius, Shift+F strength; Ctrl or the right button digs (Draw) or smooths (Grab), Shift smooths. Esc leaves.");
     return true;
   }
 
@@ -422,8 +458,12 @@ export class SculptController {
 
   // --- the pointer ------------------------------------------------------------
 
-  // A left press. True when the mode took it.
-  press(scr: Vec2, e: MouseEvent): boolean {
+  // A left press, or with `alt` a right one: a stroke of the tool's other
+  // action (Draw digs, Grab smooths). True when the mode took it. A right
+  // press is the mode's only on the working mesh, and not while a radius,
+  // a strength or a cut is being set: elsewhere it is the view's, as ever.
+  press(scr: Vec2, e: MouseEvent, alt = false): boolean {
+    if (alt && (this.adjust || this.cut || this.stroke)) return false;
     if (this.adjust) {
       this.adjust = null;
       this.saveSettings();
@@ -440,14 +480,32 @@ export class SculptController {
     const s = this.session;
     if (!s) return false;
     const hit = this.hit(scr);
-    if (!hit) return true;
+    if (!hit) return !alt;
     s.mesh.beginStep();
     const tool = this.settings.tool;
-    this.stroke = { kind: tool, last: scr, carry: { left: 0 }, grab: null, smoothing: false };
-    if (tool === "grab" && !(e.ctrlKey || e.shiftKey)) this.takeGrab(hit);
+    this.stroke = { kind: tool, alt, last: scr, carry: { left: 0 }, grab: null, smoothing: false };
+    const act = actionOf(tool, e, alt);
+    if (act === "grab") this.takeGrab(hit);
     else this.dab(hit, e);
-    this.stroke.smoothing = tool === "grab" && (e.ctrlKey || e.shiftKey);
+    this.stroke.smoothing = tool === "grab" && act === "smooth";
     return true;
+  }
+
+  // The wheel while sculpting: the brush's radius, by a factor per notch
+  // (up grows it), within the bounds F's drag keeps to. Whole pixels, as the
+  // dock's field reads it, and at least a pixel a notch, which a small brush
+  // would otherwise round straight back to.
+  wheel(deltaY: number): void {
+    if (deltaY === 0) return;
+    const s = this.settings;
+    let next = Math.round(s.radiusPx * Math.exp(-deltaY * WHEEL_RADIUS_RATE));
+    if (next === Math.round(s.radiusPx)) next += deltaY < 0 ? 1 : -1;
+    s.radiusPx = Math.max(MIN_RADIUS_PX, Math.min(MAX_RADIUS_PX, next));
+    this.saveSettings();
+    this.dockRefresh();
+    if (this.hover && this.session && !this.cut && !this.adjust) {
+      this.placeCursor(this.hover, { ctrlKey: false, shiftKey: false } as MouseEvent);
+    }
   }
 
   // The pointer moved. True when the mode used it (a stroke, a cut, an
@@ -456,7 +514,7 @@ export class SculptController {
     this.hover = scr;
     if (this.adjust) {
       const a = this.adjust;
-      if (a.kind === "radius") this.settings.radiusPx = Math.max(2, Math.min(1500, scr.distanceTo(a.centre)));
+      if (a.kind === "radius") this.settings.radiusPx = Math.max(MIN_RADIUS_PX, Math.min(MAX_RADIUS_PX, scr.distanceTo(a.centre)));
       else this.settings.strength = Math.max(0, Math.min(1, a.before + (scr.x - a.start.x) / 300));
       if (a.kind === "strength") this.host.notice(`Strength ${this.settings.strength.toFixed(2)} (click to set, Esc to keep ${a.before.toFixed(2)})`);
       this.drawOverlay();
@@ -475,13 +533,15 @@ export class SculptController {
     return st !== null;
   }
 
-  release(): void {
-    if (this.stroke) this.endStroke();
+  // A button let go: the stroke ends with the one that began it (0 left,
+  // 2 right).
+  release(button: number): void {
+    if (this.stroke && button === (this.stroke.alt ? 2 : 0)) this.endStroke();
   }
 
   private continueStroke(st: Stroke, scr: Vec2, e: MouseEvent): void {
     const s = this.session!;
-    const smoothing = st.kind === "grab" && (e.ctrlKey || e.shiftKey);
+    const smoothing = st.kind === "grab" && actionOf(st.kind, e, st.alt) === "smooth";
     if (st.kind === "grab" && !smoothing) {
       // Ctrl (or Shift) let go: take up the vertices under the brush where
       // it is now, from where they are now.
@@ -519,14 +579,13 @@ export class SculptController {
   }
 
   // One dab where the brush meets the surface: Dyntopo first (if on), then
-  // the brush - Smooth with Shift on any tool or Ctrl on Grab, Draw (Ctrl
-  // digs) otherwise.
+  // the brush, as `actionOf` reads the stroke.
   private dab(hit: Hit, e: MouseEvent): void {
     const s = this.session!;
     if (this.settings.dyntopo) dyntopo(s.mesh, hit.local, hit.r, this.settings.detail);
-    const smooth = e.shiftKey || (this.settings.tool === "grab" && e.ctrlKey);
-    if (smooth) smoothDab(s.mesh, hit.local, hit.r, this.settings.strength);
-    else drawDab(s.mesh, hit.local, hit.r, this.settings.strength, e.ctrlKey ? -1 : 1);
+    const act = actionOf(this.stroke?.kind ?? this.settings.tool, e, this.stroke?.alt ?? false);
+    if (act === "smooth") smoothDab(s.mesh, hit.local, hit.r, this.settings.strength);
+    else drawDab(s.mesh, hit.local, hit.r, this.settings.strength, act === "dig" ? -1 : 1);
   }
 
   private takeGrab(hit: Hit): void {
@@ -601,9 +660,8 @@ export class SculptController {
     this.cursor.position.copy(hit.world);
     this.cursor.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), hit.normal.normalize());
     this.cursor.scale.setScalar(hit.r);
-    const smooth = e.shiftKey || (this.settings.tool === "grab" && e.ctrlKey);
-    const dig = !smooth && e.ctrlKey;
-    (this.cursor.material as THREE.LineBasicMaterial).color.setHex(smooth ? 0xf3dd8c : dig ? 0x8cc8f3 : 0xffffff);
+    const act = actionOf(this.stroke?.kind ?? this.settings.tool, e, this.stroke?.alt ?? false);
+    (this.cursor.material as THREE.LineBasicMaterial).color.setHex(act === "smooth" ? 0xf3dd8c : act === "dig" ? 0x8cc8f3 : 0xffffff);
   }
 
   // --- the cut ----------------------------------------------------------------
@@ -900,8 +958,8 @@ export class SculptController {
     // settings.
     const tools = new Map<SculptTool, HTMLButtonElement>();
     for (const [tool, label, icon, key, tip] of [
-      ["draw", "Draw", "sculptDraw", "D", "Build the surface up under the brush; Ctrl digs in, Shift smooths"],
-      ["grab", "Grab", "sculptGrab", "G", "Pull the surface under the brush with the pointer; Ctrl or Shift smooths"],
+      ["draw", "Draw", "sculptDraw", "D", "Build the surface up under the brush; Ctrl or the right button digs in, Shift smooths"],
+      ["grab", "Grab", "sculptGrab", "G", "Pull the surface under the brush with the pointer; Ctrl, Shift or the right button smooths"],
     ] as const) {
       const b = toolize(button("", () => this.setTool(tool)), label, icon);
       b.dataset["shortcut"] = key;
@@ -951,7 +1009,7 @@ export class SculptController {
     const done = button("Done", () => this.exit());
     done.title = "Leave Sculpt (Esc): the sculpt is saved to the guide";
     const hint = el("span", "ed-hint ed-toolhead-hint");
-    hint.textContent = "F radius · Shift+F strength · Ctrl+Z undoes a stroke · Esc leaves";
+    hint.textContent = "Wheel or F radius · Shift+F strength · right button: other action · Ctrl+Z undoes a stroke · Esc leaves";
     dock.append(toolGroup("Sculpt"), radius.wrap, strength.wrap, detail.wrap, dyn, remesh, hint, done);
     this.dockRefresh = () => {
       for (const [tool, b] of tools) {

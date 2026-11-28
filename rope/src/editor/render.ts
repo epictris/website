@@ -311,6 +311,10 @@ export function computeHandles(cam: Camera, body: EdItem): Handles {
   // turned and sized by its own 3D gizmo (`DecorationController.gizmo`) or
   // dragged over the rock; a painted one by painting.
   if (body.object === "decoration") return { ...none, body };
+  // A formation is sized by its guide and placed by its 3D gizmo and its
+  // Transform fields: its rect is the mark a click lands on, so corner boxes
+  // sized nothing the rock has, and the knob stood on the gizmo's y arrow.
+  if (body.object === "formation") return { ...none, body };
   // Knob sits above the shape's top edge, along the body's own up axis.
   const up = new Vec2(0, -1).rotated(body.rot).normalized();
   if (body.shape.kind === "circle") {

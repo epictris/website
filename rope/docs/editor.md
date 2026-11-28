@@ -461,7 +461,7 @@ All of it is in [formations](formations.md#sculpting).
 **Combining guides**: with a solid guide selected, **Union**, **Subtract** or **Intersect**, then a click on each other guide to fold in (in the view or its scene tree row; again to leave it out), **Enter** (or Apply) to apply, **Esc** to drop it.
 Each picked guide is carried into the selected guide's frame (`carryTree` with `frameBetween` in `solidGuides.ts`: the two body frames are rigid, so each leaf's pose re-decomposes exactly over its own scale) and appended to its stack in that mode (`appendEntry`); a guide that is one shape becomes one row, a larger one a group row.
 It is destructive and one undo step: the picked guides leave the level, with the decorations tied to them, and the notice says how many.
-The picked guides are drawn in front and tinted (`COMBINE_PICK`) while it is chosen; selecting anything else ends it.
+The picked guides are drawn as the selected one is (self-lit, their edges in full colour) and their rocks tinted (`COMBINE_PICK`) while it is chosen; selecting anything else ends it.
 
 **Grab, Rotate, Scale** (**G**, **R**, **S**, any workspace, 2026-11-23, Blender's modal transforms): what the gizmo would move, turn or size follows the pointer - a body, a rock or frame standing in 3D, a guide's picked shape, a multi-selection - through the gizmo's own handlers (`handlersFor`), so each does exactly what the matching handle drag would, as one undo step (`startTransform` and friends in editor.ts).
 A click or **Enter** places; **Esc** or a right click puts it back and takes the undo step away again; **X**, **Y**, **Z** hold it to that axis, and **Shift+X**, **Y**, **Z** to the plane of the other two (the same key again frees it; a turn held to a plane turns about the axis left out, as Blender's does).
@@ -641,6 +641,8 @@ The two features are a pair - orbit to see the depth, drag the blue arrow to aut
 A rock with nothing that collides under it has no centre of mass to agree with, and its placement points are not where it is: a solid guide is a mesh standing anywhere in its frame, and the backdrops migrated from the river's Blender scene kept the scene's coordinates with their frame at the level's origin (or on a decoration's anchor), so until 2026-11-23 their handles stood at the top-left of the level, at z 0, metres in front of a rock 18 m deep.
 The middle is each guide's own box centre carried by its placement, a point OF the solid, so it turns with the rock and the handles do not hop at the end of a turn as they would on a box measured in the world.
 A rock standing in 3D (no body above it) does the same through `pivoted` (they stand at the middle, the handlers are handed the pose of the frame, and a turn swings the frame round the handles), and so does a single formation picked inside one, whose handles are also carried into the body's 3D frame (`lifted`) rather than drawn where it would be on an untilted plane.
+The rock's item picked is the rock: `gizmoTarget` gives it its frame's full handles, so a click on it offers what Add box did (before 2026-11-28 it fell back to the in-plane object handles).
+A formation has no 2D handles on the canvas (`computeHandles`), as a decoration has none: its rect is only the mark a click lands on, so its corner boxes sized nothing, and its knob stood on the gizmo's y arrow.
 
 **A handle is offered only where the format has somewhere to put its answer** (`GizmoHandlers.axes`), so what is on screen is the level's real degrees of freedom rather than three of everything:
 
