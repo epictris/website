@@ -19,8 +19,9 @@
 // - a stroke's undo puts every slot back exactly, and its redo too;
 // - a commit round trip (working mesh, stored, loaded, meshed by `solidMesh`)
 //   gives back the same vertices and faces;
-// - the hand-over to the generator opens a pinch (two sheets touching at a
-//   point) so Blender's weld cannot close it;
+// - the hand-over to the generator keeps a pinch (two sheets touching) as
+//   manifold-3d made it, one vertex per sheet, closed by its indices (Blender
+//   builds it without a weld: tools/blender/test_solid_pinch.py);
 // - a level holding a retired orthographic leaf (`RETIRED_SOLID_PRIMS`) is
 //   refused on load, naming the leaf. (The one-off migration that meshed
 //   them, and its cases, went once no level held one: plans/node-tree.md,
@@ -250,7 +251,7 @@ const sphere = (r: number, segments = 48): SolidMesh => {
   );
 }
 
-// 6. A pinch is opened for the generator.
+// 6. A pinch reaches the generator as manifold-3d made it.
 {
   // Two cubes touching at one corner: one solid, a pinch at the corner.
   const a = manifold.Manifold.cube([1, 1, 1]);
@@ -260,18 +261,22 @@ const sphere = (r: number, segments = 48): SolidMesh => {
   [a, b, both].forEach((m) => m.delete());
   const name = "pinch.bin";
   const w = solidWorkerRecipe({ generator: "solid", variant: "boulder", params: {}, guide: { kind: "solid", tree: meshLeafTree(name) } }, new Map([[name, mesh]])) as {
-    guide: { verts: [number, number, number][] };
+    guide: { verts: [number, number, number][]; faces: number[][] };
   };
-  const near = (i: number, j: number): boolean => Math.hypot(...w.guide.verts[i]!.map((c, k) => c - w.guide.verts[j]![k]!)) < 1e-5;
-  let pairs = 0;
-  for (let i = 0; i < w.guide.verts.length; i++) for (let j = i + 1; j < w.guide.verts.length; j++) if (near(i, j)) pairs++;
+  const { verts, faces } = w.guide;
   let coincide = 0;
-  for (let i = 0; i < mesh.positions.length / 3; i++) {
-    for (let j = i + 1; j < mesh.positions.length / 3; j++) {
-      if ([0, 1, 2].every((k) => mesh.positions[i * 3 + k] === mesh.positions[j * 3 + k])) coincide++;
-    }
+  for (let i = 0; i < verts.length; i++) {
+    for (let j = i + 1; j < verts.length; j++) if (verts[i]!.every((c, k) => c === verts[j]![k])) coincide++;
   }
-  check(`a pinch (${coincide} coincident vertex pair${coincide === 1 ? "" : "s"} from manifold-3d) reaches the generator opened past its 10 um weld`, coincide > 0 && pairs === 0, `${pairs} pairs still within 10 um`);
+  // Closed by its indices: every edge run once each way.
+  const runs = new Map<string, number>();
+  for (const f of faces) for (let k = 0; k < 3; k++) runs.set(`${f[k]},${f[(k + 1) % 3]}`, (runs.get(`${f[k]},${f[(k + 1) % 3]}`) ?? 0) + 1);
+  let open = 0;
+  for (const [e, n] of runs) {
+    const [a, b] = e.split(",");
+    if (n !== 1 || runs.get(`${b},${a}`) !== 1) open++;
+  }
+  check(`a pinch reaches the generator as manifold-3d made it (${coincide} coincident vertex pair${coincide === 1 ? "" : "s"}, closed by its indices)`, coincide > 0 && open === 0, `${open} edges not run once each way`);
 }
 
 // 7. The refusal of a retired leaf, in either form of level.

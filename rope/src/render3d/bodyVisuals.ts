@@ -61,7 +61,7 @@ import { RootSkeleton, skinRootGeometry, skinToBone } from "./rootSkin";
 import { acquireRootMeshes, releaseRootMeshes, type RootMeshSet } from "./rootBake";
 import { rootMeshKey } from "./rootKey";
 import { beltLoopOf } from "../render/beltTread";
-import { orientTo, placeAt, threeY } from "./space";
+import { ANCHOR_Z, orientTo, placeAt, threeY } from "./space";
 
 // The floor an authored colour's brightness is lifted to before it tints a
 // generated surface. A belt's `color` was authored for a flat 2D renderer, where
@@ -77,13 +77,6 @@ const TINT_FLOOR = 0.6;
 // the sim spawned, which carries no authored fill. White, so it is lit rather
 // than black, and visibly undressed rather than pretending to be a choice.
 const DEFAULT_SOLID_COLOR = "#ffffff";
-
-// How far behind the gameplay plane hook-only scenery sits by default: far
-// enough to read as background, near enough to still read as part of the level
-// it decorates. In 3D this setback is the WHOLE cue - the 2D grate lattice is
-// drawn only in 2D mode (see `render/renderer.ts`), so nothing else here says
-// the player passes through it.
-const ANCHOR_Z = -0.25;
 
 // Scratch for the conversion below: `tintFor` runs at build time rather than per
 // frame, but it runs once per body and there is no reason for it to allocate.

@@ -360,14 +360,17 @@ export class ChainLayer {
         // in front of it, and the chain runs STRAIGHT from there to the plane:
         // over the anchor's span, so it is back on the plane at the first
         // corner it wraps (a corner of solid geometry, which is on the plane)
-        // or at the ball. Render-side only: the sim's chain is in the plane.
+        // or at the ball's loop, where the laid chain ends (on the ball's rim,
+        // which is on the plane; measured to the ball's centre it was a ball
+        // radius short, and the last link hung 2.6 cm behind the plane in
+        // `root-cuff`). Render-side only: the sim's chain is in the plane.
         const anchoredTo = ball.anchoredTo;
         this.anchorDepth = anchoredTo ? depthOf(anchoredTo) : 0;
         if (this.anchorDepth !== 0) {
           const nodes = chain.path();
           const hinge = this.path[0]!;
           const wrap = nodes.length >= 3 ? nodes[nodes.length - 2]!.contact.renderGlobalPosition(alpha) : null;
-          this.anchorReach = Math.max(CHAIN_LINK_LEN, hinge.distanceTo(wrap ?? ball.renderPosition(alpha)));
+          this.anchorReach = Math.max(CHAIN_LINK_LEN, hinge.distanceTo(wrap ?? this.path[this.path.length - 1]!));
         }
         this.lay(this.path, this.anchorDepth !== 0, layout.pitch, layout.count);
 

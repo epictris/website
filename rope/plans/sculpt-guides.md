@@ -17,7 +17,7 @@ Where the build left this plan, and why:
   "Every edge within [4/5, 4/3]" is not what the algorithm reaches: those are when it acts (an edge just over 4/3 splits into halves of 2/3, which a collapse may not undo).
   The test holds the upper bound, the topology and a settled region instead (`scripts/test-sculpt.ts`).
 - **Remesh's sign is the winding number, not parity**: a fold reads as the union of its overlaps.
-- **Two hand-over fixes the plan did not foresee**: pinches opened past Blender's weld, and samples kept off zero in the remesh (docs/formations.md).
+- **Two hand-over fixes the plan did not foresee**: pinches kept as manifold-3d makes them, Blender's weld by distance removed (since 2026-11-29; until then they were nudged apart past it), and samples kept off zero in the remesh (docs/formations.md).
 - **Ctrl+Tab** is kept by Chrome in a normal window; the Sculpt buttons are the way in there.
 - **The open question** (is `solidfit.py`'s projection along the start camera's rays part of the route?) was taken as the plan assumed: no, it stays.
 

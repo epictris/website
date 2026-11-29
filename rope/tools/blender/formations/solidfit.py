@@ -1371,7 +1371,11 @@ def build_from_recipe(recipe, collection):
     me.from_pydata([tuple(v) for v in guide["verts"]], [], [tuple(f) for f in guide["faces"]])
     bm = bmesh.new()
     bm.from_mesh(me)
-    bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=1e-5)
+    # No weld by distance: the guide is manifold-3d's mesh (`solidWorkerRecipe`
+    # in src/formation/solid.ts), closed by its indices, and a point where two
+    # sheets of it touch is one vertex per sheet at the same spot. A weld
+    # fused those into one vertex and opened the guide there ("not a closed
+    # mesh (1 non-manifold edges)", 2026-11-29, a sculpted boulder).
     bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
     if bm.calc_volume(signed=True) < 0:
         bmesh.ops.reverse_faces(bm, faces=bm.faces)

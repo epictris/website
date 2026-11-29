@@ -62,8 +62,8 @@ export const SLIME_CAPACITY = 96;
 const CAPACITY = SLIME_CAPACITY;
 
 export class VineSlime {
-  // Three's frame (x right, y UP, z toward the camera), on the gameplay
-  // plane's depth, where the vines are drawn.
+  // Three's frame (x right, y UP, z toward the camera), z measured from the
+  // vines' own depth (the 3D layer sets it back with them, `VineSlimeLayer`).
   readonly x = new Float32Array(CAPACITY);
   readonly y = new Float32Array(CAPACITY);
   readonly z = new Float32Array(CAPACITY);

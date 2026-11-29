@@ -897,6 +897,29 @@ function caseRing(): RootResult {
 }
 
 // ---------------------------------------------------------------------------
+// rim-held - the end of a root's ring the chain leaves over is the one it
+// threaded on toward, and a ball swung over the branch to its far side does
+// not turn the cuff end for end (an authored rail's ring does: `rail-rim`).
+// ---------------------------------------------------------------------------
+function caseRimHeld(): RootResult {
+  const c = claims();
+  const { clamp } = runRing(ringScript({ x: -0.8, y: -2.3 }, { x: 0, y: -1 }, true, false));
+  c.check("the hook threads a ring onto the trunk", clamp?.curve.root != null);
+  if (!clamp) return { name: "root-rim-held", passed: false, details: c.details };
+  const rimOf = () => (clamp.rimLocal().dot(clamp.hangLocal()) > 0 ? 1 : -1);
+  const before = rimOf();
+  const hang = clamp.hangLocal().rotated(clamp.body.globalRotation);
+  const t = clamp.tangent()!;
+  // Pulls from the branch's far side, frozen (dt 0) so each is read against
+  // the one hang: straight across it, and leaning along it either way.
+  for (const along of [0, 0.3, -0.3]) {
+    clamp.seat(clamp.contact.globalPosition.add(hang.mul(-1).add(t.mul(along))), 0, true);
+  }
+  c.check(`pulled from the far side of the branch, the chain stays on the end it threaded on toward (rim ${before} -> ${rimOf()})`, rimOf() === before);
+  return { name: "root-rim-held - a root's ring keeps the end it threaded on toward; the cuff does not flip", passed: c.passed(), details: c.details };
+}
+
+// ---------------------------------------------------------------------------
 // collide - a moving root is stopped by the static scenery, and not by the
 // rock it is rooted in.
 // ---------------------------------------------------------------------------
@@ -1427,7 +1450,7 @@ function caseOnCollision(): RootResult {
 
 export async function runRootCases(): Promise<RootResult[]> {
   await rootBuildReady;
-  return [caseStroke(), caseFold(), caseFormat(), caseHookOnly(), caseSpring(), caseTree(), caseLint(), caseMesh(), caseBark(), caseOrganicFork(), caseOnCollision(), caseWallsCulled(), caseRing(),caseCollide(), caseBend(), caseBendDraw(), await caseBendCrease(), caseCuffOpen(), caseCuffDepth(), caseBarkHighlight(),
+  return [caseStroke(), caseFold(), caseFormat(), caseHookOnly(), caseSpring(), caseTree(), caseLint(), caseMesh(), caseBark(), caseOrganicFork(), caseOnCollision(), caseWallsCulled(), caseRing(),caseRimHeld(), caseCollide(), caseBend(), caseBendDraw(), await caseBendCrease(), caseCuffOpen(), caseCuffDepth(), caseBarkHighlight(),
     caseSimplify(), caseKey(), await caseBake(), caseRestyle(), caseHidden()];
 }
 

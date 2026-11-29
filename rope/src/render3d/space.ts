@@ -40,6 +40,16 @@ import type { LevelCameraData } from "../level/levelFormat";
 // mote eight times its size. `Scene3D.render` writes the viewport's.
 export const POINT_VIEW_HALF_HEIGHT = { value: 540 };
 
+// How far behind the gameplay plane what the player passes through sits:
+// hook-only scenery (`BodyVisual.depth`) and vines (`VineLayer`). Far enough to
+// read as background, near enough to still read as part of the level it
+// decorates. In 3D this setback is the WHOLE cue - the 2D grate lattice is
+// drawn only in 2D mode (see `render/renderer.ts`), so nothing else says the
+// player passes through it. One depth for both, so a vine hung from a root
+// grows out of it rather than in front of it, and the ball's cuff is drawn at
+// it when it bites either (`ChainLayer.sync`).
+export const ANCHOR_Z = -0.25;
+
 // Vertical field of view, degrees. Deliberately narrow: at ~34 deg the gameplay
 // plane reads almost orthographic - a wall at the top of the frame is barely
 // foreshortened, so the collision outline the level was authored against is

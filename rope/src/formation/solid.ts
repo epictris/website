@@ -182,70 +182,6 @@ export function meshFiles(tree: SolidNode): string[] {
 const DECIMATE_ABOVE = 50_000;
 // Of the guide's bounding-box diagonal: 9 mm on a 2 m rock.
 const DECIMATE_TOLERANCE = 0.0025;
-// The generator welds vertices nearer than this (`remove_doubles` in
-// formations/solidfit.py, for meshes imported unwelded).
-const BLENDER_WELD = 1e-5;
-// How far a pinch's vertices are moved apart (`separatePinches`).
-const PINCH_NUDGE = 3e-5;
-
-// A mesh's positions with every PINCH opened a hair: manifold-3d keeps a
-// point where two sheets of surface touch (a voxel remesh's saddle, a cut
-// through touching geometry) as one vertex per sheet at the same spot, which
-// is a valid solid - but Blender welds them, and the guide opens there
-// ("not a closed mesh (2 non-manifold edges)", 2026-11-23, a remeshed
-// sculpt). Each vertex within the weld distance of another is moved
-// PINCH_NUDGE toward its own neighbours' mean, into its own sheet, so the
-// copies part. A mesh with none is returned as it is.
-function separatePinches(mesh: SolidMesh): Float32Array {
-  const P = mesh.positions;
-  const cell = BLENDER_WELD;
-  const cells = new Map<string, number[]>();
-  const pinched = new Set<number>();
-  for (let i = 0; i < P.length / 3; i++) {
-    const k = [0, 1, 2].map((a) => Math.floor(P[i * 3 + a]! / cell));
-    for (let dx = -1; dx <= 1; dx++) {
-      for (let dy = -1; dy <= 1; dy++) {
-        for (let dz = -1; dz <= 1; dz++) {
-          for (const j of cells.get(`${k[0]! + dx},${k[1]! + dy},${k[2]! + dz}`) ?? []) {
-            if (Math.hypot(P[i * 3]! - P[j * 3]!, P[i * 3 + 1]! - P[j * 3 + 1]!, P[i * 3 + 2]! - P[j * 3 + 2]!) < BLENDER_WELD) {
-              pinched.add(i);
-              pinched.add(j);
-            }
-          }
-        }
-      }
-    }
-    const key = k.join(",");
-    const list = cells.get(key);
-    if (list) list.push(i);
-    else cells.set(key, [i]);
-  }
-  if (!pinched.size) return P;
-  const sum = new Map<number, [number, number, number, number]>();
-  const I = mesh.indices;
-  for (let t = 0; t < I.length; t += 3) {
-    for (let k = 0; k < 3; k++) {
-      const v = I[t + k]!;
-      if (!pinched.has(v)) continue;
-      const s = sum.get(v) ?? [0, 0, 0, 0];
-      for (const w of [I[t + ((k + 1) % 3)]!, I[t + ((k + 2) % 3)]!]) {
-        s[0] += P[w * 3]!;
-        s[1] += P[w * 3 + 1]!;
-        s[2] += P[w * 3 + 2]!;
-        s[3]++;
-      }
-      sum.set(v, s);
-    }
-  }
-  const out = P.slice();
-  for (const [v, s] of sum) {
-    const d = [s[0] / s[3] - P[v * 3]!, s[1] / s[3] - P[v * 3 + 1]!, s[2] / s[3] - P[v * 3 + 2]!];
-    const l = Math.hypot(d[0]!, d[1]!, d[2]!);
-    if (!(l > 0)) continue;
-    for (let a = 0; a < 3; a++) out[v * 3 + a] = P[v * 3 + a]! + (d[a]! / l) * PINCH_NUDGE;
-  }
-  return out;
-}
 
 // What `formations/worker.py` is given for a solid formation: the guide mesh
 // in Blender's frame, its variant and every parameter resolved. Throws with
@@ -275,8 +211,14 @@ export function solidWorkerRecipe(
   } finally {
     made.solid.delete();
   }
-  const { indices } = handed;
-  const positions = separatePinches(handed);
+  // Handed over by its indices as manifold-3d made it: a point where two
+  // sheets of surface touch (a voxel remesh's saddle, a cut through touching
+  // geometry, a sculpt pressed into itself) is one vertex per sheet at the
+  // same spot, a valid solid that Blender takes as it is (no weld by
+  // distance, formations/solidfit.py `build_from_recipe`). Until 2026-11-29
+  // such copies were nudged 30 um apart to outlast a 10 um weld there, and a
+  // pair whose two sheets leaned the same way stayed within it.
+  const { indices, positions } = handed;
   const verts: [number, number, number][] = [];
   const round = (v: number): number => Math.round(v * 1e6) / 1e6 || 0;
   for (let i = 0; i < positions.length; i += 3) verts.push([round(positions[i]!), round(-positions[i + 2]!), round(positions[i + 1]!)]);

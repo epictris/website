@@ -645,6 +645,13 @@ extrude like scenery, which draws a vine as a stack of brown spheres with the
 cord painted down the middle of them. That one was found by running the editor's
 ▶ Test and is invisible to everything else here.
 
+**A vine is drawn at `ANCHOR_Z`** (25 cm behind the plane, `render3d/space.ts`), the depth hook-only scenery stands at, since the player passes through a vine as through a root (Tris, 2026-11-29: "vines should be at the same z position as roots").
+On the plane, a vine hung from a root grew out of the air 25 cm in front of it.
+`VineLayer` draws its cords, braids, ropes and leaves under one group set back to that depth, and the slime a vine sheds is set back with them (`VineSlimeLayer`).
+A berry vine keeps its own depths (the cord at `BERRY_CORD_DEPTH`, the berries in the plane, [Berry vines](#berry-vines)).
+The ball's ring threaded on a vine is drawn there too: Scene3D's `depthOf` answers `ANCHOR_Z` for a `VineLink`, so `ChainLayer.sync` puts the cuff on the vine and runs the chain from it to the plane, as it does for a cuff bitten into a root ([roots](roots.md#the-look)).
+It is a look only: the sim's vine and ring are in the plane, and the 2D renderer is unchanged.
+
 The editor draws vines in its 3D scene too, and it is the reason `Scene3DLevel`
 takes `VineCord`s rather than `Vine`s: the editor's scene is built by
 `buildLevelBodies`, which spawns no links, so what it hands over is the

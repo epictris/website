@@ -3254,6 +3254,143 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
     };
   }
 
+  // SEVERAL 3D FRAMES AT ONCE - rocks standing in the scene, `Node3D`s - as
+  // one arrangement in space: the full handles one of them has (move along x,
+  // y and z, turn about all three), standing at the middle of the lot, plus a
+  // size. It is `selectionHandlers` lifted out of the plane: an arrangement of
+  // the plane has a place and an angle in it, and one of frames that already
+  // stand and tilt anywhere has a place and an orientation in space, so a
+  // plane-only turn about z was the only thing the in-plane handles could say
+  // to a pair of tilted rocks, and it said nothing at all about depth.
+  //
+  // Each frame is written as its own single gizmo writes it (`setNodeWorld`,
+  // everything under it carried), from the pose it had at the press: a move
+  // displaces every frame by the drag; a turn swings every frame round the
+  // handles and turns it by the same rotation, which is the whole arrangement
+  // turned rigidly; a size spreads the frames' middles out from the handles
+  // and sizes each one's solid guide about its own middle by the same factor
+  // (`scaleTree`, as **S** on one rock does), which is the arrangement sized
+  // as a whole.
+  //
+  // THE SIZE IS EVEN, whichever box is dragged (the axis furthest from 1, as a
+  // model's one-number scale reads). Sizing an arrangement of turned and
+  // tilted rocks along one world axis would size each along a direction that
+  // is not one of its own, which is a shear, and a guide has nowhere to record
+  // one. It is offered only when every frame IS a rock with a solid guide: a
+  // `Node3D`'s contents stand at offsets in it, and spreading the frame while
+  // its contents stayed put inside it would size nothing as a whole.
+  //
+  // The handles stand at the MEAN of the frames' own pivots (the middle of a
+  // rock's solid, `solidCentre`, else the frame's origin), the point each one's
+  // own gizmo stands on, for the reason `selectionCentre` gives: a mean turned
+  // about itself stays put, so the handles do not hop when a turn is let go.
+  function framesHandlers(ids: readonly string[]): GizmoHandlers {
+    const live = (): string[] => ids.filter((id) => model.tree.nodes.has(id));
+    // The rock a frame is, when it is one: the item at its node, with a solid
+    // guide.
+    const rockOf = (id: string): EdItem | null => {
+      const it = model.items.find((i) => i.node === id);
+      return it?.object === "formation" && it.formation?.guide.kind === "solid" ? it : null;
+    };
+    const centreOf = (id: string): THREE.Vector3 => {
+      const at = solidCentre(bodyMembers(model.items, id));
+      if (at) return at;
+      const w = worldOfNode(model, id);
+      return new THREE.Vector3(w.pos.x, threeY(w.pos.y), w.z);
+    };
+    const middle = (list: readonly string[]): THREE.Vector3 =>
+      list.reduce((s, id) => s.add(centreOf(id)), new THREE.Vector3()).divideScalar(Math.max(1, list.length));
+    // A world placement from a 3D matrix: the inverse of `poseMatrix`, read
+    // back in the order it is built in (`placeBody3d`'s "ZYX").
+    const worldOfMatrix = (m: THREE.Matrix4): World3 => {
+      const p = new THREE.Vector3();
+      const q = new THREE.Quaternion();
+      m.decompose(p, q, new THREE.Vector3());
+      const e = new THREE.Euler().setFromQuaternion(q, "ZYX");
+      return { pos: new Vec2(p.x, threeY(p.y)), rot: threeRotation(e.z), z: p.z, tilt: [e.x, e.y] };
+    };
+    let base: {
+      pivot: THREE.Vector3;
+      frames: {
+        id: string;
+        world: World3;
+        matrix: THREE.Matrix4;
+        centre: THREE.Vector3;
+        // The rock's guide at the press, and its middle in its own frame.
+        guide: { item: EdItem; tree: SolidNode; centre: [number, number, number] } | null;
+      }[];
+    } | null = null;
+    return {
+      pose() {
+        return { pos: middle(live()), quat: new THREE.Quaternion() };
+      },
+      axes(mode): GizmoAxes {
+        const list = live();
+        if (list.length < 2) return null;
+        if (mode === "scale" && !list.every((id) => rockOf(id) !== null)) return null;
+        return { x: true, y: true, z: true };
+      },
+      begin() {
+        gizmoBegin();
+        const list = live();
+        base = {
+          pivot: middle(list),
+          frames: list.map((id) => {
+            const world = worldOfNode(model, id);
+            const rock = rockOf(id);
+            const tree = rock?.formation?.guide.kind === "solid" ? rock.formation.guide.tree : null;
+            return {
+              id,
+              world,
+              matrix: poseMatrix(world),
+              centre: centreOf(id),
+              guide: rock && tree ? { item: rock, tree, centre: guideCentre(tree) } : null,
+            };
+          }),
+        };
+      },
+      apply(mode, pos, quat, scale) {
+        if (!base) return;
+        const b = base;
+        if (mode === "translate") {
+          // The displacement is what snaps, so the frames keep their places
+          // relative to each other on the grid or off it.
+          const d = pos.clone().sub(b.pivot);
+          const move = snapVec(new Vec2(d.x, threeY(d.y)));
+          const dz = snap(d.z);
+          for (const f of b.frames) setNodeWorld(model, f.id, { ...f.world, pos: f.world.pos.add(move), z: f.world.z + dz });
+        } else if (mode === "rotate") {
+          // About the handles: T(pivot) R T(-pivot), then each frame's own
+          // placement. The ring returns to the identity between drags
+          // (`pose`), so `quat` is the turn this drag has made.
+          const about = new THREE.Matrix4()
+            .makeTranslation(b.pivot.x, b.pivot.y, b.pivot.z)
+            .multiply(new THREE.Matrix4().makeRotationFromQuaternion(quat))
+            .multiply(new THREE.Matrix4().makeTranslation(-b.pivot.x, -b.pivot.y, -b.pivot.z));
+          for (const f of b.frames) setNodeWorld(model, f.id, worldOfMatrix(about.clone().multiply(f.matrix)));
+        } else {
+          const k = Math.max(MIN_SCALE_FACTOR, [scale.x, scale.y, scale.z].reduce((a, v) => (Math.abs(v - 1) > Math.abs(a - 1) ? v : a), 1));
+          for (const f of b.frames) {
+            // The frame carries its middle out from the handles by the factor;
+            // the guide, sized about that middle, leaves the middle where the
+            // frame put it.
+            const d = f.centre.clone().sub(b.pivot).multiplyScalar(k - 1);
+            setNodeWorld(model, f.id, { ...f.world, pos: f.world.pos.add(new Vec2(d.x, threeY(d.y))), z: f.world.z + d.z });
+            if (f.guide) {
+              const g = f.guide;
+              g.item.formation = { ...g.item.formation!, guide: { kind: "solid", tree: scaleTree(g.tree, g.centre, k) } };
+            }
+          }
+        }
+        gizmoTouched();
+      },
+      end() {
+        base = null;
+        rebuildInspector();
+      },
+    };
+  }
+
   function bodyHandlers(id: string): GizmoHandlers {
     const members = (): EdItem[] => bodyMembers(model.items, id);
     let base: {
@@ -3334,6 +3471,7 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
     | { kind: "item" | "decoration"; id: number }
     | { kind: "body"; id: string }
     | { kind: "selection"; ids: number[] }
+    | { kind: "frames"; ids: string[] }
     | { kind: "berry"; vineId: number; index: number }
     | { kind: "solid"; key: string };
 
@@ -3481,6 +3619,9 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
       if (it && isFrame3D(it.node)) return { kind: "body", id: it.node };
       return { kind: "item", id };
     }
+    // Several frames standing in 3D: the full handles, on the lot of them.
+    const frames = selectedFrames3D();
+    if (frames) return { kind: "frames", ids: frames };
     // Whatever Delete, Duplicate and a nudge would act on (`operandItems`), so
     // the gizmo and the keyboard move the same things: selected BODIES mean
     // every object in them, and selected objects mean themselves.
@@ -3496,17 +3637,24 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
   // its kind: a selection that gains or loses a member is a different target
   // with different members to move, and a key that said only "selection" would
   // leave the handles writing the set that was selected before.
-  const gizmoKeyOf = (t: GizmoTarget | null): string =>
-    t === null
-      ? ""
-      : t.kind === "selection"
-        ? `selection:${t.ids.join(",")}`
-        : t.kind === "berry"
-          ? `berry:${t.vineId}:${t.index}`
-          : t.kind === "solid"
-            ? `solid:${t.key}`
-            : // A body made 3D (or 2D), or a frame, is a different set of handles.
-              `${t.kind}:${t.id}${t.kind === "body" ? (isFrame3D(t.id) ? ":3d" : isFramePlane(t.id) ? ":frame" : "") : ""}`;
+  function gizmoKeyOf(t: GizmoTarget | null): string {
+    if (t === null) return "";
+    switch (t.kind) {
+      case "selection":
+      case "frames":
+        return `${t.kind}:${t.ids.join(",")}`;
+      case "berry":
+        return `berry:${t.vineId}:${t.index}`;
+      case "solid":
+        return `solid:${t.key}`;
+      case "body":
+        // A body made 3D (or 2D), or a frame, is a different set of handles.
+        return `body:${t.id}${isFrame3D(t.id) ? ":3d" : isFramePlane(t.id) ? ":frame" : ""}`;
+      case "item":
+      case "decoration":
+        return `${t.kind}:${t.id}`;
+    }
+  }
 
   // The class a node is to these rules: a placed prefab takes its root's
   // (`rootType`), as everywhere else (level/nodes.ts `classOf`).
@@ -3523,6 +3671,27 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
     return type === "Node3D" || (type === "Formation3D" && bodyAbove(model.tree, id) === null);
   }
 
+  // THE SELECTION AS 3D FRAMES, when that is all it is: two or more, each a
+  // frame standing in the scene (`isFrame3D`), picked as a unit (a body
+  // selected) or as its own item (a rock's item is the rock). Null when
+  // anything else is in it - an object of a body, a light, a chain - since
+  // what is shared by a mixed selection is the plane's arrangement
+  // (`selectionHandlers`), not space's. A frame inside another selected one is
+  // carried by it, so only the outermost are returned: moving both would move
+  // the inner one twice.
+  function selectedFrames3D(): string[] | null {
+    if (selectedChainIds.size || selectedVineIds.size) return null;
+    const units = new Set<string>(selectedBodyIds);
+    for (const id of selectedIds) {
+      const it = itemOf(id);
+      if (!it) return null;
+      units.add(it.node);
+    }
+    if (![...units].every(isFrame3D)) return null;
+    const outer = [...units].filter((id) => !ancestors(model.tree, id).some((a) => units.has(a.id)));
+    return outer.length > 1 ? outer : null;
+  }
+
   // Is this unit a frame of the plane - a `Node2D`, or a prefab placed with
   // one at its root - and so moved as a node, everything under it riding
   // (`setNodeWorld`)? It has no items of its own: as a body it was given the
@@ -3536,21 +3705,26 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
   // What moves a target, for the gizmo's handles and for **G** alike, so the
   // two move the same thing the same way, in one undo step each.
   function handlersFor(spec: GizmoTarget): GizmoHandlers {
-    return spec.kind === "selection"
-      ? selectionHandlers(spec.ids)
-      : spec.kind === "berry"
-        ? berryHandlers(spec.vineId, spec.index)
-        : spec.kind === "solid"
-          ? solidHandlers()
-          : spec.kind === "decoration"
-            ? (decorations.gizmo(spec.id) ?? objectHandlers(spec.id))
-            : spec.kind === "body"
-            ? isFrame3D(spec.id)
-              ? pivoted(body3dHandlers(spec.id), () => solidCentre(bodyMembers(model.items, spec.id)))
-              : isFramePlane(spec.id)
-                ? body3dHandlers(spec.id, true)
-                : bodyHandlers(spec.id)
-            : objectHandlers(spec.id);
+    switch (spec.kind) {
+      case "selection":
+        return selectionHandlers(spec.ids);
+      case "frames":
+        return framesHandlers(spec.ids);
+      case "berry":
+        return berryHandlers(spec.vineId, spec.index);
+      case "solid":
+        return solidHandlers();
+      case "decoration":
+        return decorations.gizmo(spec.id) ?? objectHandlers(spec.id);
+      case "body":
+        return isFrame3D(spec.id)
+          ? pivoted(body3dHandlers(spec.id), () => solidCentre(bodyMembers(model.items, spec.id)))
+          : isFramePlane(spec.id)
+            ? body3dHandlers(spec.id, true)
+            : bodyHandlers(spec.id);
+      case "item":
+        return objectHandlers(spec.id);
+    }
   }
 
   // THE MODAL TRANSFORMS (Blender's **G**, **R** and **S**): what the gizmo
@@ -3609,9 +3783,10 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
     axis: XformAxis | null;
     // With `axis`: held to the plane of the other two instead (Shift).
     planeLock: boolean;
-    // A guide sized as a whole whose shapes are turned off its axes
-    // (`guideScaleHandlers`): evenly only.
-    uniform: boolean;
+    // Sized evenly only, and why, said when an axis is asked for: a guide
+    // sized as a whole whose shapes are turned off its axes
+    // (`guideScaleHandlers`), or several rocks sized as one (`framesHandlers`).
+    uniform: string | null;
     // The numbers typed, one per field (`fieldCount`): each one's digits and
     // sign, the field being typed into, and whether Tab has been pressed (a
     // size's first number then stops sizing every axis).
@@ -3788,7 +3963,12 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
       turn: 0,
       axis: null,
       planeLock: false,
-      uniform: guideScale !== null && !guideScale.perAxis,
+      uniform:
+        guideScale !== null && !guideScale.perAxis
+          ? "This guide has shapes turned off its axes, so it sizes evenly; to size one shape along an axis, pick it in the guide's stack first"
+          : kind === "scale" && spec.kind === "frames"
+            ? "Several rocks size evenly, as one arrangement; to size one along an axis, select it alone"
+            : null,
       typed: ["", "", ""],
       neg: [false, false, false],
       field: 0,
@@ -3921,7 +4101,7 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
     if (!g) return;
     const A = axis.toUpperCase();
     if (g.uniform) {
-      xformWarn("This guide has shapes turned off its axes, so it sizes evenly; to size one shape along an axis, pick it in the guide's stack first");
+      xformWarn(g.uniform);
       return;
     }
     const verb = g.kind === "translate" ? "move along" : g.kind === "rotate" ? "turn about" : "size along";
@@ -16252,9 +16432,13 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
       // Scene only: the overlay draws nothing at all, so what is on screen is
       // the level as it will be played. Selection chrome goes with it, which is
       // the point - this mode is for looking, and "3D + overlay" is for editing.
-      // Sculpt mode draws no overlay either: its marks are its own cursor and
-      // the sculpt itself, as Blender's sculpt mode hides the overlays.
-      if (viewMode === "3d" || sculptCtl?.active) {
+      // Sculpt mode KEEPS the overlay (since 2026-11-29, Tris asked): until
+      // then it was hidden as Blender's sculpt mode hides its overlays, which
+      // took the gameplay plane - the collision, the regions - away while a
+      // rock was being shaped against it. Only the drawing changes: the brush
+      // takes every press first (`sculptCtl.press`), so nothing the overlay
+      // draws can be grabbed out from under a stroke.
+      if (viewMode === "3d") {
         attachProjector(camera, null);
         ctx.setTransform(1, 0, 0, 1, 0, 0);
         ctx.clearRect(0, 0, canvas.width, canvas.height);

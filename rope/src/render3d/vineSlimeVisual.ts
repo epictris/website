@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { SLIME_CAPACITY, type VineSlime } from "../render/vineSlime";
+import { ANCHOR_Z } from "./space";
 
 // The globs of slime off a vine (render/vineSlime.ts): small wet drops, glossy
 // enough that the scene's lights catch them, which is most of what makes a
@@ -37,6 +38,8 @@ export class VineSlimeLayer {
     this.mesh.receiveShadow = true;
     this.mesh.frustumCulled = false;
     this.mesh.count = 0;
+    // The slime's frame is the vines' (`VineLayer`), set back as they are.
+    this.mesh.position.z = ANCHOR_Z;
     scene.add(this.mesh);
   }
 

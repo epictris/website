@@ -390,6 +390,9 @@ export class RopeClamp extends RopeAttachment {
   // a ring stays where it is until the pull carries it round to the other end,
   // and a slack chain moves it nowhere.
   private rimSign: 1 | -1 = 1;
+  // `rimSign` is held where it is: set on a root's ring once it has threaded
+  // on (see `seat`).
+  private rimHeld = false;
   // The furthest the ring may tilt before the bar's thickness jams it: a ring
   // of inner radius `R` tilted by `a` presents an aperture of `R·cos a` across
   // the bar, so `cos a_max = h/R`. Zero for a push fit, which never tilts.
@@ -447,6 +450,7 @@ export class RopeClamp extends RopeAttachment {
     clamp.side = bite >= 0 ? -1 : 1;
     clamp.setParam(s);
     clamp.seat(toward, Infinity);
+    clamp.rimHeld = curve.root !== null;
     clamp.range = clamp.measureRange(ignore);
     return clamp;
   }
@@ -685,8 +689,7 @@ export class RopeClamp extends RopeAttachment {
   seat(toward: Vec2, dt: number, pulling = true): boolean {
     if (this.curve.total <= 0) return false;
     // A push fit has no hang to swing, but it is still a ring the chain leaves
-    // over one end of - a root's ring with the ball swung over the branch to
-    // its other side - so the rim is decided for every ring, and only the tilt
+    // over one end of, so the rim is decided for every ring, and only the tilt
     // waits on there being room to tilt in. An authored rail only ever was a
     // push fit at a bar as wide as the bore.
     if (this.tiltMax <= 0 && this.curve.root === null) return false;
@@ -702,7 +705,14 @@ export class RopeClamp extends RopeAttachment {
     // it re-hooks over the other end only once the pull has committed to it
     // (`RIM_FLIP_LEAN`): a pull anywhere near square to the ring's axis leaves
     // the chain on the end it was on, whichever side of square it is.
-    if (pulling) {
+    //
+    // On a ROOT it re-hooks never: the end is the one the first seat chose, as
+    // the cuff threaded on (`at`), toward the ball, and the ball swung over the
+    // branch to its other side leaves the cuff facing the way it bit and the
+    // chain running round from it (Tris, 2026-11-29: "when the hook attaches
+    // to roots, it shouldn't flip from one side to the other when the player
+    // moves to the other side"). A vine's ring still does (`RopeVineClamp`).
+    if (pulling && !this.rimHeld) {
       const lean = this.hangLocal().dot(p);
       if (lean * this.rimSign < -RIM_FLIP_LEAN) this.rimSign = -this.rimSign as 1 | -1;
     }

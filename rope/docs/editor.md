@@ -652,6 +652,7 @@ A formation has no 2D handles on the canvas (`computeHandles`), as a decoration 
 | light | x, y, z | z (its aim) | - (its reach is the 2D radius handle) |
 | body | x, y | z, as a delta about the centre of mass | - (a body has no size; its objects do) |
 | several of either | x, y, z (what has a z) | z, as a delta about the selection's centre | - (each member's own handles) |
+| several 3D frames (rocks standing in the scene, `Node3D`s) | x, y, z | x, y, z, as a delta about the frames' middle | even, about the frames' middle (rocks only) |
 
 **Several things move as one arrangement.** Selecting a handful of objects (or a handful of bodies, which means every object in them - the same set `operandItems` hands Delete, Duplicate and a nudge) puts the handles at their middle, and a drag moves or turns the lot about that point: a run of pillars, a stack of crates, a doorway and its lamp.
 It is the one gesture the plane could never offer, the overlay having handles on one shape and a rotate knob on one body, so laying out an arrangement meant turning every piece about its own centre and dragging each of them back into formation.
@@ -669,6 +670,18 @@ The stricter reading (no depth handle unless every member could move) was reject
 Each member keeps its own depth and moves by the displacement, so two lamps 50 cm apart through z stay 50 cm apart.
 
 **Size is deliberately absent from a selection.** Every member has its own, in its own units - an outline, a light's reach - and one handle over the lot would have to invent a rule for each; the members' own handles say it exactly.
+
+**Several 3D frames are an arrangement in space** (`framesHandlers`, since 2026-11-29): when everything selected is a frame standing in the scene (`isFrame3D`: a rock with no body above it, a `Node3D`), picked as units or as the rocks' own items, the gizmo is the one a single frame has, lifted to the lot.
+The in-plane arrangement above could only move them along x and y and turn them about z, which says nothing about depth and nothing about tilt, and those are what rocks standing in 3D are placed by.
+The handles stand at the mean of the frames' own pivots (a rock's solid middle, `solidCentre`, else the frame's origin), which a turn about itself leaves where it was.
+Each frame is written as its single gizmo writes it (`setNodeWorld`, everything under it carried), from the pose it had at the press.
+A move displaces every frame by the drag, and with snap on it is the displacement that snaps, so the frames keep their places relative to each other.
+A turn swings every frame round the handles and turns it by the same rotation, in world axes, so the arrangement turns rigidly.
+A size spreads the frames' middles out from the handles and sizes each rock's solid guide about its own middle by the same factor (`scaleTree`, as **S** on one rock does), so the arrangement is sized as a whole.
+The size is even whichever box is dragged (the axis furthest from 1, as a model's one-number scale reads), and **S** with an axis says so: sizing turned and tilted rocks along one world axis is a shear, which a guide has nowhere to record.
+It is offered only when every frame is a rock with a solid guide, since a `Node3D`'s contents stand at offsets the frame alone cannot spread.
+A frame nested inside another selected one is carried by it rather than moved twice (`selectedFrames3D`), and a selection that holds anything else - an object of a body, a light, a chain - keeps the in-plane arrangement.
+What it does not size: a sized rock's placed decorations ride its frame but keep their own size and their place in that frame, as they do for **S** on one rock.
 
 One consequence worth knowing before reaching for it: **an axis pointing at the camera cannot be dragged**, which head on is z for a move and the ring for a turn: `TransformControls` hides a handle within a few degrees of the view direction, and maps a ring drag onto the screen direction perpendicular to both the axis and the view, which degenerates as the two line up.
 Turning about z head on is therefore the 2D rotate knob's job, and moving through z head on is the **depth handle** below.

@@ -30,7 +30,7 @@ import { vineRandom } from "../render/vineGrowth";
 import { VINE_LEAF_TONES, forEachVineLeaf } from "../render/vineLeaves";
 import { braidLeafAttachment } from "../render/vineBraid";
 import { ROPE_COLOR } from "../render/ropeLay";
-import { threeY } from "./space";
+import { ANCHOR_Z, threeY } from "./space";
 import { StarberryLayer } from "./starberryVisual";
 
 // White: the instance colour MULTIPLIES the shared material, so the default has
@@ -111,10 +111,21 @@ export class VineLayer {
   private readonly foldBasis = new THREE.Matrix4();
   private readonly curving = new THREE.Vector3();
 
+  // What the cords, braids, ropes and their leaves are drawn under: set back
+  // to `ANCHOR_Z`, where hook-only scenery stands, since a vine is something
+  // the player passes through too, and is most often hung from a root. The
+  // sim's vine is in the plane; the setback is a look only. A berry vine keeps
+  // its own depths (`StarberryLayer`: the cord further back, the berries in
+  // the plane).
+  private readonly group = new THREE.Group();
+
   // `scene` is what the vines are drawn under: the level's own group
   // (`LevelScene.root`), so they are put up and taken down with it.
   constructor(private readonly scene: THREE.Object3D) {
     this.starberries = new StarberryLayer(scene);
+    this.group.name = "vines";
+    this.group.position.z = ANCHOR_Z;
+    scene.add(this.group);
     // A unit-length capsule: the per-instance y scale is then the segment's own
     // length, and nothing has to rebuild geometry as a vine bends.
     this.geometry = new THREE.CapsuleGeometry(VINE_VISUAL_RADIUS, 1, 3, 8);
@@ -129,9 +140,9 @@ export class VineLayer {
     this.leafDistanceMaterial = makeVineLeafShadowMaterial(true);
     this.mesh = this.makeMesh(this.capacity);
     this.leafMesh = this.makeMesh(this.leafCapacity, this.leafGeometry, this.leafMaterial);
-    scene.add(this.mesh);
+    this.group.add(this.mesh);
     this.leafMesh.name = "vine-leaves";
-    scene.add(this.leafMesh);
+    this.group.add(this.leafMesh);
   }
 
   private makeMesh(capacity: number, geometry = this.geometry, material = this.material): THREE.InstancedMesh {
@@ -160,11 +171,11 @@ export class VineLayer {
   private grow(needed: number): void {
     let capacity = this.capacity;
     while (capacity < needed) capacity *= 2;
-    this.scene.remove(this.mesh);
+    this.group.remove(this.mesh);
     this.mesh.dispose();
     this.capacity = capacity;
     this.mesh = this.makeMesh(capacity);
-    this.scene.add(this.mesh);
+    this.group.add(this.mesh);
   }
 
   // Every vine on the level, laid this frame. `ring` is the ball's ring when it
@@ -191,7 +202,7 @@ export class VineLayer {
       if (vine.braidSeed === null) this.lay(this.path);
       else {
         let tube = this.braids.get(vine);
-        if (!tube) { tube = new VineTube(vine.rope ?? false); this.braids.set(vine, tube); this.scene.add(tube.mesh); }
+        if (!tube) { tube = new VineTube(vine.rope ?? false); this.braids.set(vine, tube); this.group.add(tube.mesh); }
         const restLength = vine.restLength ?? tube.restLengthFor(this.path);
         sampleVineCurve(this.path, this.curve, this.curveStorage, restLength);
         if (this.curve.length < 2) continue;
@@ -207,11 +218,11 @@ export class VineLayer {
     if (this.leafCount > this.leafCapacity) {
       resized = true;
       while (this.leafCapacity < this.leafCount) this.leafCapacity *= 2;
-      this.scene.remove(this.leafMesh);
+      this.group.remove(this.leafMesh);
       this.leafMesh.dispose();
       this.leafMesh = this.makeMesh(this.leafCapacity, this.leafGeometry, this.leafMaterial);
       this.leafMesh.name = "vine-leaves";
-      this.scene.add(this.leafMesh);
+      this.group.add(this.leafMesh);
     }
     if (resized) { this.sync(vines, alpha, time, ring); return; }
     this.mesh.count = Math.min(this.count, this.capacity);
@@ -402,11 +413,10 @@ export class VineLayer {
 
   dispose(): void {
     this.starberries.dispose();
-    this.scene.remove(this.mesh);
+    this.scene.remove(this.group);
     this.mesh.dispose();
     for (const tube of this.braids.values()) tube.dispose();
     this.braids.clear();
-    this.scene.remove(this.leafMesh);
     this.leafMesh.dispose();
     this.geometry.dispose();
     this.leafGeometry.dispose();

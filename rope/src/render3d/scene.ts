@@ -50,6 +50,7 @@ import { bakeGlassWear } from "./glassWear";
 import { BALL_GLOW, BALL_GLOW_INTENSITY, BALL_GLOW_RANGE, glassWearShown } from "./glassMaterial";
 import { configureRenderer, Environment } from "./environment";
 import {
+  ANCHOR_Z,
   applyPose,
   CAMERA_FAR,
   FOV_Y_DEG,
@@ -1139,11 +1140,14 @@ export class Scene3D {
   // A body the world holds that the level did not author: a spawned rock, the
   // hook. It extrudes what it collides as and has no objects of its own, which
   // is why it is built with no `BuiltBody` behind it.
-  // How far off the gameplay plane `body` is drawn (`BodyVisual.depth`): the
-  // plane for anything this scene does not draw as a body (a vine link, the
-  // avatar), which is drawn on it.
+  // How far off the gameplay plane `body` is drawn (`BodyVisual.depth`): a
+  // vine link where its vine is drawn (`VineLayer`, set back as a root is), so
+  // a cuff threaded on a vine is drawn on it; the plane for anything else this
+  // scene does not draw as a body (the avatar).
   private readonly depthOf = (body: CollisionObject2D): number =>
-    (this.current?.bodies.get(body) ?? this.current?.segments.get(body))?.depth ?? 0;
+    body instanceof VineLink
+      ? ANCHOR_Z
+      : ((this.current?.bodies.get(body) ?? this.current?.segments.get(body))?.depth ?? 0);
 
   // The minecarts that left their lines on a step (`BallLevel.trackExits`),
   // drained per step by the host as the sparks are, and the step's time for
