@@ -46,6 +46,7 @@ The types are in `src/level/nodes.ts`; a file is a `LevelTree`:
 | `format` | 4 (`TREE_FORMAT`, the same number as `LEVEL_FORMAT`: one revision line for both forms) |
 | `meta`, `camera` | the level-wide blocks, as in the flat form (below) |
 | `background` | what is behind everything (the flat form's `environment.backgroundColor`) |
+| `bakedLight` | `{hash}`: the level's baked emission, the store folder the editor's Bake light made ([lighting-and-surfaces](lighting-and-surfaces.md#baked-emission)); carried into the flat form as is, render-only |
 | `layers` | the editor's data layers by name ([editor-model](editor-model.md#data-layers)); the game ignores them |
 | `nodes` | the top-level nodes |
 

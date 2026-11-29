@@ -105,6 +105,9 @@ def save(directory, key, objects, maps, field):
         if images:
             bpy.data.libraries.write(str(stage / 'images.blend'), images, fake_user=True)
         np.savez(stage / 'uv.npz', **arrays)
+        # `bake_field`'s coefficients are an array; JSON wants a list.
+        if field is not None:
+            field = {**field, 'coefficients': np.asarray(field['coefficients'], np.float64).tolist()}
         meta = {'key': key, 'receivers': entries, 'field': field,
                 'files': {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in stage.iterdir()}}
         (stage / 'meta.json').write_text(json.dumps(meta))

@@ -1,5 +1,6 @@
 // WHAT THIS BROWSER REMEMBERS OF THE EDITOR: the toolbar's view toggles (snap,
-// edge clamp, all debug, reflections, shadows, water, roots and scene), which
+// edge clamp, all debug, reflections, shadows, water, roots, scene, baked
+// light and glow lights), which
 // layers are hidden or locked, the root widths and the level last open. They are how the author likes to work rather than anything about
 // a level, so they are kept in `localStorage` and never written into a file.
 //
@@ -28,6 +29,11 @@ export interface EditorViewSettings {
   // Preview settings' "fog": the fog regions' fog drawn in the editor's view
   // as well as in ▶ Test.
   fog: boolean;
+  // "baked light": the level's baked light (its lightmaps and probe field)
+  // drawn; "glow lights": each glowing piece's point-light stand-in drawn
+  // (render3d/glowLights.ts), the quick preview.
+  bakedLight: boolean;
+  glowLights: boolean;
 }
 
 export const VIEW_SETTINGS_KEY = "rope.editor.view";
@@ -45,6 +51,8 @@ const DEFAULTS: EditorViewSettings = {
   rocks: true,
   collision: false,
   fog: false,
+  bakedLight: true,
+  glowLights: false,
 };
 
 export function readViewSettings(): EditorViewSettings {

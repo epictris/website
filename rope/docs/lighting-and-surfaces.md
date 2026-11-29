@@ -66,8 +66,9 @@ A light object in the same body as the fitting is a **child of the group that bo
 Cycles Rendered shading was the Blender reference, and until 2026-11-26 `just scene` baked emission onto static scenery and into a lighting field for the player, roots and vines.
 There were no generated point-light proxies or independent spill multipliers.
 See [Blender scenes](blender-scenes.md#emissive-lighting) for that authoring, the export format and its limitations.
-`just scene` was retired with the Blender scenes on 2026-11-26 ([blender-scenes](blender-scenes.md)), and no current build runs the emission bake: `tools/blender/scene_export.py` keeps it behind `SCENE_EXPORT_EMISSION`, which only the retired scene export set, so a model, a formation or a decoration ships its emissive surfaces glowing but lighting nothing.
-Three.js has no runtime mesh-emission GI, so light around a glowing surface is an editor light: lights remain the way to light rocks, roots, vines and the player, and to wake, flicker and cast authored shadows.
+`just scene` was retired with the Blender scenes on 2026-11-26 ([blender-scenes](blender-scenes.md)); from then to 2026-11-29 nothing ran the emission bake, and glowing decorations lit nothing.
+The level-wide bake that replaces it is [Baked emission](#baked-emission), below.
+`tools/blender/scene_export.py` still keeps its own per-export bake behind `SCENE_EXPORT_EMISSION`, which nothing sets: a model, a formation or a decoration ships its emissive surfaces glowing, and the level's bake lights what they glow onto.
 
 Two things follow for authoring, and both are the light's own fields rather than a second spelling of them.
 A **spot** is what a wall fitting wants: it has a real **distance**, so `range` is a hard edge and the light ends where the author says the room does (an area light has no cutoff at all, and a point light's is a sphere in every direction, including back through the wall the lamp is bolted to), and its shadow is **one render** where a point light's is a cube of six - which is why a lamp can occlude at all.
@@ -439,6 +440,47 @@ Measured on the river (`--frames 100..580 --every 6 --3d --probe all` over a run
 
 `cli render3d` holds the law (the phases against time, the cancelled delay, the hysteresis, the re-entry, the clamp), the scaling (`wake` like `range`, the times untouched), the pool's assignment and size, and the editor's fields and `+ Glow` body; none of the spacing, reach or brightness has a case, because those are the play's to decide.
 The river (`levels/ball.json`) carries four `+ Glow` bodies along the route from the spawn, unplayed.
+
+## Baked emission
+
+The light a level's glowing decorations and models throw - a patch of mushrooms on a ledge, bioluminescent moss, an emissive model - is baked in Cycles, for the whole level at once, by the editor's **Bake light** (Decorations workspace, beside Grow), since 2026-11-29.
+Three.js has no mesh-emission GI, so a glow lights nothing at runtime unless it is baked or stood in for by a light.
+
+**What is baked is what is drawn.**
+`lightBakeManifest` (`src/formation/lightBake.ts`) lists every formation, decoration and file model of the level that stands still, each as the one file the renderer loads and the matrix `TreeLook` draws it at; its hash names the bake, and the level records only that hash (`LevelTree.bakedLight`).
+A level whose manifest has changed since - a rock moved, a decoration grown again, a model added - shows **Bake light (out of date)**; it still draws its last bake.
+Out of date rocks and decorations do not block a bake (it lights them as they are drawn, and the tooltip says how many), but one that is building does: the button waits for the jobs to finish.
+Left out of the scene: anything a moving body carries (a rigid body, a mover, a breakable), whose light would stay where it was baked.
+A bouncy mushroom has no file - the renderer builds it from its parameters - so the bake builds it the same way (`scripts/mushroomGlb.ts`, [bouncy-mushrooms](bouncy-mushrooms.md#its-light)).
+Glow a **waking light** drives stays in the scene as an occluder but casts nothing: it is dark until the ball comes near and lights through its light.
+
+**The job** (`scripts/light-bake.ts`, kind `light` in the job runner, one GPU job at a time with rock and material bakes): the drawn files are unpacked into plain GLBs Blender's importer reads (`light-bake-prep.mjs`: meshopt decoded, dequantised, maps to PNG); `tools/blender/light_bake.py` builds the scene from them and runs `emission_bake.py` over it, the same bake the retired scene export used: a black world, every lamp hidden, every emitter at the cast gain (`tools/blender/emission_gain.json`, 50x what it shows), `LIGHT_BAKE_SAMPLES` adaptive samples, OIDN's lightmap denoiser.
+It makes:
+
+- **A lightmap per lit rock, in its paint UV.** The paint UV (`formation_export.py` `paint_unwrap`) is the first UV map of the iteration mesh and of every tier, so one map lights the rock whichever look it draws, as texture layers do; it is packed at the paint map's own side (`FormationMeta.paintMap`, or asked of the stored rock for one built before it was recorded), so its island gaps are the lightmap's.
+  Only rocks within 8 m of an emitter are baked; one the light does not reach gets no map.
+  Maps are 8-bit PNG in `lightmap_encoding.py`'s log encoding, decoded by `bakedLighting.ts` `wearLightmap`, with the ball's baked contact shadow over them.
+  A rock generated before the paint UV has nowhere to lay a map: the bake warns, and it takes the probe field.
+- **A probe field** (`bakedLighting.ts`), which lights every standard material without a lightmap - the ball, its chain, vines, plants, models: nine SH coefficients per probe on a grid 3 m round the emitters in every direction, 0.3 m apart (wider only past 32768 probes, `light_bake.py` `FIELD_*`), each probe 48 tiny diffuse cards baked together and projected.
+  A probe inside a rock (more than a quarter of 32 rays from it meet the back of a rock's face, DDGI's test, `emission_bake.py` `probes_inside`) is not baked: it would read black and darken everything interpolated from it, so it is filled from its outside neighbours (`dilate`).
+  The coefficients are their own file, `field.bin` (little-endian float32).
+  A material authored to glow (an emissive colour or map, at any intensity) does not take the field (`bakedLighting.ts` `glows`): the probes round it read its own glow as near half their sky, and lit by that a bouncy mushroom's cap washed out white; it is lit by its emission and by lamps.
+  The first version (the scene export's: 2 m apart over a fixed slab round the plane, at most 4096 probes, nothing done about probes in rock) put nothing on the ball: under a glowing ledge in the river its rock read E 40 and the ball E 0.011, 71% of it interpolated from a probe inside the ledge (2026-11-29).
+
+Everything lands in `public/generated/<hash>/` (`light.json`, `lightmap-<node id>.png`, `field.bin`), whole or not at all.
+`render3d/levelLight.ts` loads it once per page; `TreeLook` puts each map on its rock as the rock lands (a copy of the rock's materials, per mount, matched by node id AND build hash, since a rock generated again has a different paint UV), and `Scene3D` hands the field to `useBakedLighting` every frame.
+The editor's **baked light** toggle (Preview settings) hides both, to compare.
+
+Measured 2026-11-29 on a slice of the river (11 rocks in reach of 7 glowing mushroom patches, 2048 maps, RTX 4070 SUPER): 72 s at 64 samples, but OIDN turned that little light into wormy green blotches on a ledge's underside, seen at close range in the editor; 256 samples (`LIGHT_BAKE_SAMPLES`, bake version 2) is smooth there, at 108 s and 6.8 MB of maps.
+
+**Glow lights, the quick preview.**
+The **glow lights** toggle (Preview settings) stands a point light in for each glowing decoration and model, with no bake (`render3d/glowLights.ts`).
+The light is derived from the piece's own emission: at the emission's power-weighted middle; coloured as its power; and as bright as an outward-glowing surface of radiance L and area A is when its power pi L A is spread over every direction, L A / 4 candela summed over its triangles, at the bake's cast gain, so the two agree on how bright the spill is.
+Its reach is the bake's 8 m.
+It is not the bake: a patch along a ledge is one point, it casts no shadow (it lights through the rock it grows on), and a light that close to a surface makes a hotspot the bake does not.
+It is an editor setting only, never written into a level and never drawn by the game.
+
+**Not yet published.** The build ships only each formation's drawn file (`vite.config.ts`), and neither decorations nor a light bake are in the release bundles yet: a published level draws neither, and asks for its bake and warns once (`levelLight.ts`).
 
 ## Fireflies (removed)
 

@@ -78,6 +78,11 @@ export interface FormationMeta {
   // camera), metres.
   bounds: { min: [number, number, number]; max: [number, number, number] };
   area: number;
+  // The paint UV's map side (formation_export.py `paint_unwrap`): what a
+  // texture layer is painted at and a baked lightmap is laid at
+  // (formation/lightBake.ts). Absent on a rock built before 2026-11-29; the
+  // light bake then asks the stored rock (light_bake.py `paint_side`).
+  paintMap?: number;
   // Where the rock meets the play plane, at full detail, for "Fit collision
   // to geometry".
   section: SectionLoop[];

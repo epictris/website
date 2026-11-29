@@ -8,6 +8,7 @@
 
 import type { JobEvent, JobKind, JobResult, JobState } from "../server/formations";
 import type { FormationData } from "../level/levelFormat";
+import type { LightBakeManifest } from "../formation/lightBake";
 import { meshesStored } from "./solidGuides";
 
 export type { JobResult, JobState };
@@ -82,6 +83,21 @@ export class FormationJobs {
     return body.id;
   }
 
+  // Bake a level's light from its manifest (formation/lightBake.ts): the
+  // job's id. Every file a piece names is in the store by the time it is
+  // asked (the editor bakes only a level with nothing building).
+  async askLight(manifest: LightBakeManifest, label: string): Promise<string> {
+    this.connect();
+    const res = await fetch("/api/jobs", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ kind: "light", manifest, label }),
+    });
+    const body = (await res.json()) as { id?: string; error?: string };
+    if (!res.ok || !body.id) throw new Error(body.error ?? `the job runner answered ${res.status}`);
+    return body.id;
+  }
+
   cancel(id: string): void {
     void fetch(`/api/jobs/${id}`, { method: "DELETE" });
   }
@@ -137,7 +153,7 @@ export function jobRow(job: JobState, jobs: FormationJobs): HTMLElement {
   top.className = "ed-job-top";
   const name = document.createElement("span");
   name.className = "ed-job-name";
-  const verb = job.verb ?? { geometry: "Generate", bake: "Bake", asset: "Accept", decoration: "Grow", material: "Bake material" }[job.kind];
+  const verb = job.verb ?? { geometry: "Generate", bake: "Bake", asset: "Accept", decoration: "Grow", material: "Bake material", light: "Bake light of" }[job.kind];
   name.textContent = `${verb} ${job.label}`;
   const state = document.createElement("span");
   state.className = "ed-job-state";

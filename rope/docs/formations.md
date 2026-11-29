@@ -78,16 +78,16 @@ A cold Blender start is 0.3 s, so a warm Blender would save about 0.6 s of a geo
 
 `src/server/formations.ts`, in the dev server:
 
-- `POST /api/jobs` with `{kind: geometry|bake, formation}` (a `Formation3D` node or a compiled `FormationData`; the guide's `subset` is dropped, as the hash drops it), `{kind: decoration, request}` or `{kind: material, material}` answers a job id;
+- `POST /api/jobs` with `{kind: geometry|bake, formation}` (a `Formation3D` node or a compiled `FormationData`; the guide's `subset` is dropped, as the hash drops it), `{kind: decoration, request}`, `{kind: material, material}` or `{kind: light, manifest}` (a level's light bake, [lighting-and-surfaces](lighting-and-surfaces.md#baked-emission)) answers a job id;
 - `GET /api/jobs?client=<id>` is a server-sent stream of every job's state;
 - `DELETE /api/jobs/<id>` cancels (the process group is killed);
 - `GET /api/jobs/<id>/log` is a job's whole output;
 - `POST /api/jobs/hold` holds the GPU jobs while an editor's ▶ Test runs (released when its stream closes).
 
 A job is keyed by the hash it will produce: asking for one that is running joins it, and one the store holds is answered done at once.
-Geometry and decorations run three at a time; a bake holds the GPU, so a bake or a material bake starts only while no bake runs.
+Geometry and decorations run three at a time; a bake holds the GPU, so a rock's, a material's or a level's light bake starts only while none of them runs (until 2026-11-29 only a rock's bake was counted, so a material bake could start beside one).
 Progress is the scripts' own `<tag> step i/n: label` lines.
-A failure carries the last lines of the output and the path of the log.
+A failure carries the script's own verdict first (its `<tag> why` on stderr), then the last lines of the output, and the path of the log.
 The editor's Jobs panel (`src/editor/formationJobs.ts`) shows every job from every tab, in the canvas's bottom-right corner while there are any.
 
 ## In the editor

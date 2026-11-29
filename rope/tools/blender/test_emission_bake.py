@@ -200,7 +200,7 @@ sampling_before = (scene.cycles.use_adaptive_sampling, scene.cycles.adaptive_thr
                    scene.cycles.adaptive_min_samples, scene.cycles.time_limit,
                    scene.view_layers[0].samples)
 original_field_bake = emission_bake.bake_field
-def interrupted_field(objects, scene):
+def interrupted_field(objects, scene, solids=None, log=print):
     assert scene.render.use_simplify
     assert scene.cycles.texture_limit_render == '2048'
     assert scene.cycles.use_adaptive_sampling
@@ -224,7 +224,7 @@ finally:
     emission_bake.bake_field = original_field_bake
 print('EMISSION_INPUT_LIMIT_OK restored after interrupted bake')
 
-def fixed_field(objects, scene):
+def fixed_field(objects, scene, solids=None, log=print):
     assert not scene.cycles.use_adaptive_sampling
     return None
 emission_bake.bake_field = fixed_field
@@ -287,3 +287,20 @@ with tempfile.TemporaryDirectory() as folder:
     marked(json.loads(data[20:20 + length]))
     assert data[20 + length:] == struct.pack('<II', 8, 0x004e4942) + payload
 print('EMISSION_EMBED_OK metadata lands in a .glb and in a .gltf beside its buffer')
+
+# A probe inside a closed rock is found, and filled from the probes outside
+# it rather than left black (emission_bake.py `probes_inside`, `dilate`).
+bpy.ops.mesh.primitive_cube_add(size=2, location=(0, 0, 0))
+solid = bpy.context.active_object
+# Game space (x, y up, z toward the camera); the cube spans -1..1 in all three.
+positions = np.array([(0, 0, 0), (0.5, 0.2, -0.3), (3, 0, 0), (0, 3, 0), (0, 0, -3)], float)
+inside = emission_bake.probes_inside([solid], positions)
+assert inside.tolist() == [True, True, False, False, False], inside
+# A 3x1x1 row: dark middle probe inside, lit ends outside.
+coefficients = np.zeros((3, 27))
+coefficients[0, :] = 1
+coefficients[2, :] = 3
+filled = emission_bake.dilate(coefficients, np.array([True, False, True]), [3, 1, 1])
+assert np.allclose(filled[1], 2) and np.allclose(filled[0], 1) and np.allclose(filled[2], 3), filled
+bpy.data.objects.remove(solid, do_unlink=True)
+print('EMISSION_PROBE_VALIDITY_OK a probe inside rock is found and filled from outside')

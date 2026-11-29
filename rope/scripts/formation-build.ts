@@ -257,7 +257,7 @@ async function buildGeometry(): Promise<void> {
     progress.finish();
 
     const stats = JSON.parse(readFileSync(join(scratch, "stats.json"), "utf8")) as {
-      triangles: number; geometryTriangles: number; facet: boolean; area: number; warnings: string[];
+      triangles: number; geometryTriangles: number; facet: boolean; area: number; paintMap: number; warnings: string[];
       bounds: { min: [number, number, number]; max: [number, number, number] };
     };
     const warnings = [...stats.warnings];
@@ -277,6 +277,7 @@ async function buildGeometry(): Promise<void> {
       geometryTriangles: stats.geometryTriangles,
       bounds: { min: [bmin[0], bmin[2], -bmax[1]], max: [bmax[0], bmax[2], -bmin[1]] },
       area: stats.area,
+      paintMap: stats.paintMap,
       section: section.loops.map((l): SectionLoop => ({ closed: l.closed, points: l.points.map(([x, z]) => fromRock(x, z)) })),
       tiers: [],
       times,

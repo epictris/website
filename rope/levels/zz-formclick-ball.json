@@ -6644,21 +6644,6 @@
             "stemHeight": 0.55
           },
           "scale": 0.9030010950688058
-        },
-        {
-          "type": "Light3D",
-          "id": "n5kqc7ou",
-          "name": "Light",
-          "x": 0,
-          "y": -11.301194154950364,
-          "z": 0,
-          "color": "#9cbbff",
-          "intensity": 5,
-          "range": 225.75027376720143,
-          "wake": 600,
-          "wakeDelay": 0,
-          "wakeRise": 0.2,
-          "wakeFall": 1
         }
       ],
       "grouped": true,
@@ -7051,21 +7036,6 @@
             "stemHeight": 0.55
           },
           "scale": 0.9030010950688058
-        },
-        {
-          "type": "Light3D",
-          "id": "vdssjw78",
-          "name": "Light",
-          "x": 0,
-          "y": -11.301194154950364,
-          "z": 0,
-          "color": "#9cbbff",
-          "intensity": 5,
-          "range": 225.75027376720143,
-          "wake": 600,
-          "wakeDelay": 0,
-          "wakeRise": 0.2,
-          "wakeFall": 1
         }
       ],
       "grouped": true,
@@ -7435,21 +7405,6 @@
             "stemHeight": 0.55
           },
           "scale": 0.9030010950688058
-        },
-        {
-          "type": "Light3D",
-          "id": "rt0ikqcz",
-          "name": "Light",
-          "x": 0,
-          "y": -11.301194154950364,
-          "z": 0,
-          "color": "#9cbbff",
-          "intensity": 5,
-          "range": 225.75027376720143,
-          "wake": 600,
-          "wakeDelay": 0,
-          "wakeRise": 0.2,
-          "wakeFall": 1
         }
       ],
       "grouped": true,
@@ -7565,21 +7520,6 @@
             "stemHeight": 0.55
           },
           "scale": 0.9030010950688058
-        },
-        {
-          "type": "Light3D",
-          "id": "jydlmqoy",
-          "name": "Light",
-          "x": 0,
-          "y": -11.301194154950364,
-          "z": 0,
-          "color": "#9cbbff",
-          "intensity": 5,
-          "range": 225.75027376720143,
-          "wake": 600,
-          "wakeDelay": 0,
-          "wakeRise": 0.2,
-          "wakeFall": 1
         }
       ],
       "grouped": true,
@@ -7695,21 +7635,6 @@
             "stemHeight": 0.55
           },
           "scale": 0.9030010950688058
-        },
-        {
-          "type": "Light3D",
-          "id": "xnvx07oz",
-          "name": "Light",
-          "x": 0,
-          "y": -11.301194154950364,
-          "z": 0,
-          "color": "#9cbbff",
-          "intensity": 5,
-          "range": 225.75027376720143,
-          "wake": 600,
-          "wakeDelay": 0,
-          "wakeRise": 0.2,
-          "wakeFall": 1
         }
       ],
       "grouped": true,
@@ -7826,21 +7751,6 @@
           },
           "z": -1.666666666666665,
           "scale": 0.9030010950688058
-        },
-        {
-          "type": "Light3D",
-          "id": "5dfqp8j5",
-          "name": "Light",
-          "x": 0,
-          "y": -11.301194154950364,
-          "z": -1.666666666666665,
-          "color": "#9cbbff",
-          "intensity": 5,
-          "range": 225.75027376720143,
-          "wake": 600,
-          "wakeDelay": 0,
-          "wakeRise": 0.2,
-          "wakeFall": 1
         }
       ],
       "grouped": true,
@@ -7957,21 +7867,6 @@
           },
           "z": -2.777777777777775,
           "scale": 0.9030010950688058
-        },
-        {
-          "type": "Light3D",
-          "id": "1zn33ras",
-          "name": "Light",
-          "x": 0,
-          "y": -11.301194154950364,
-          "z": -2.777777777777775,
-          "color": "#9cbbff",
-          "intensity": 5,
-          "range": 225.75027376720143,
-          "wake": 600,
-          "wakeDelay": 0,
-          "wakeRise": 0.2,
-          "wakeFall": 1
         }
       ],
       "grouped": true,
@@ -8088,21 +7983,6 @@
           },
           "z": -1.1111111111111098,
           "scale": 0.9030010950688058
-        },
-        {
-          "type": "Light3D",
-          "id": "s9cz9lks",
-          "name": "Light",
-          "x": 0,
-          "y": -11.301194154950364,
-          "z": -1.1111111111111098,
-          "color": "#9cbbff",
-          "intensity": 5,
-          "range": 225.75027376720143,
-          "wake": 600,
-          "wakeDelay": 0,
-          "wakeRise": 0.2,
-          "wakeFall": 1
         }
       ],
       "grouped": true,
@@ -8219,21 +8099,6 @@
           },
           "z": -1.666666666666665,
           "scale": 0.9030010950688058
-        },
-        {
-          "type": "Light3D",
-          "id": "j46m55fg",
-          "name": "Light",
-          "x": -2.0435042547006788e-13,
-          "y": -11.301194154950354,
-          "z": -1.666666666666665,
-          "color": "#9cbbff",
-          "intensity": 5,
-          "range": 225.75027376720143,
-          "wake": 600,
-          "wakeDelay": 0,
-          "wakeRise": 0.2,
-          "wakeFall": 1
         }
       ],
       "grouped": true,
@@ -16250,21 +16115,6 @@
             "stemHeight": 0.8
           },
           "scale": 0.9030010950688058
-        },
-        {
-          "type": "Light3D",
-          "id": "shyjlsws",
-          "name": "Light",
-          "x": 0,
-          "y": -11.301194154950364,
-          "z": 0,
-          "color": "#9cbbff",
-          "intensity": 5,
-          "range": 225.75027376720143,
-          "wake": 600,
-          "wakeDelay": 0,
-          "wakeRise": 0.2,
-          "wakeFall": 1
         }
       ],
       "grouped": true,
@@ -16379,21 +16229,6 @@
             "stemHeight": 0.55
           },
           "scale": 0.9030010950688058
-        },
-        {
-          "type": "Light3D",
-          "id": "i9cd5pu2",
-          "name": "Light",
-          "x": 0,
-          "y": -11.301194154950364,
-          "z": 0,
-          "color": "#9cbbff",
-          "intensity": 5,
-          "range": 225.75027376720143,
-          "wake": 600,
-          "wakeDelay": 0,
-          "wakeRise": 0.2,
-          "wakeFall": 1
         }
       ],
       "grouped": true,
@@ -16510,21 +16345,6 @@
           },
           "z": -1.1111111111111098,
           "scale": 0.9030010950688058
-        },
-        {
-          "type": "Light3D",
-          "id": "e2pmkk9e",
-          "name": "Light",
-          "x": 0,
-          "y": -11.301194154950364,
-          "z": -1.1111111111111098,
-          "color": "#9cbbff",
-          "intensity": 5,
-          "range": 225.75027376720143,
-          "wake": 600,
-          "wakeDelay": 0,
-          "wakeRise": 0.2,
-          "wakeFall": 1
         }
       ],
       "grouped": true,
@@ -16725,21 +16545,6 @@
           },
           "z": -1.666666666666665,
           "scale": 0.9030010950688058
-        },
-        {
-          "type": "Light3D",
-          "id": "mgy45gnv",
-          "name": "Light",
-          "x": -1.9290125052862095e-13,
-          "y": -11.301194154950398,
-          "z": -1.666666666666665,
-          "color": "#9cbbff",
-          "intensity": 5,
-          "range": 225.75027376720143,
-          "wake": 600,
-          "wakeDelay": 0,
-          "wakeRise": 0.2,
-          "wakeFall": 1
         }
       ],
       "grouped": true,
@@ -16855,21 +16660,6 @@
             "stemHeight": 0.55
           },
           "scale": 0.9030010950688058
-        },
-        {
-          "type": "Light3D",
-          "id": "7z4cldsl",
-          "name": "Light",
-          "x": -4.996003610813204e-13,
-          "y": -11.301194154949815,
-          "z": 0,
-          "color": "#9cbbff",
-          "intensity": 5,
-          "range": 225.75027376720143,
-          "wake": 600,
-          "wakeDelay": 0,
-          "wakeRise": 0.2,
-          "wakeFall": 1
         }
       ],
       "grouped": true,
@@ -17029,21 +16819,6 @@
             "stemHeight": 0.55
           },
           "scale": 0.9030010950688058
-        },
-        {
-          "type": "Light3D",
-          "id": "y5ze99u2",
-          "name": "Light",
-          "x": -2.921274333544943e-13,
-          "y": -11.301194154949656,
-          "z": 0,
-          "color": "#9cbbff",
-          "intensity": 5,
-          "range": 225.75027376720143,
-          "wake": 600,
-          "wakeDelay": 0,
-          "wakeRise": 0.2,
-          "wakeFall": 1
         }
       ],
       "grouped": true,
@@ -17159,21 +16934,6 @@
             "stemHeight": 0.55
           },
           "scale": 0.9030010950688058
-        },
-        {
-          "type": "Light3D",
-          "id": "sgcs331u",
-          "name": "Light",
-          "x": -1.4148120485419079e-12,
-          "y": -11.301194154950345,
-          "z": 0,
-          "color": "#9cbbff",
-          "intensity": 5,
-          "range": 225.75027376720143,
-          "wake": 600,
-          "wakeDelay": 0,
-          "wakeRise": 0.2,
-          "wakeFall": 1
         }
       ],
       "grouped": true,
@@ -17289,21 +17049,6 @@
             "stemHeight": 0.55
           },
           "scale": 0.9030010950688058
-        },
-        {
-          "type": "Light3D",
-          "id": "dm2742qm",
-          "name": "Light",
-          "x": 3.219646771412954e-13,
-          "y": -11.301194154949547,
-          "z": 0,
-          "color": "#9cbbff",
-          "intensity": 5,
-          "range": 225.75027376720143,
-          "wake": 600,
-          "wakeDelay": 0,
-          "wakeRise": 0.2,
-          "wakeFall": 1
         }
       ],
       "grouped": true,
@@ -17419,21 +17164,6 @@
             "stemHeight": 0.55
           },
           "scale": 0.9030010950688058
-        },
-        {
-          "type": "Light3D",
-          "id": "ocvwgtrs",
-          "name": "Light",
-          "x": 2.491062911502695e-13,
-          "y": -11.301194154949565,
-          "z": 0,
-          "color": "#9cbbff",
-          "intensity": 5,
-          "range": 225.75027376720143,
-          "wake": 600,
-          "wakeDelay": 0,
-          "wakeRise": 0.2,
-          "wakeFall": 1
         }
       ],
       "grouped": true,

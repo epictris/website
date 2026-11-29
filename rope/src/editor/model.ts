@@ -140,6 +140,7 @@ import {
   isModelObject,
   type ModelObjectData,
   type CheckpointData,
+  type BakedLightRef,
   type LevelCameraData,
   type NoteData,
   type ShapeData,
@@ -968,6 +969,9 @@ export interface EdModel {
   // 750 ms: a block it does not write back is a block it deletes the moment
   // the level is opened.
   camera: LevelCameraData | undefined;
+  // The level's baked light (`LevelTree.bakedLight`), written by "Bake light"
+  // (editor/lightBakePanel.ts) when its job lands; carried for the same reason.
+  bakedLight: BakedLightRef | undefined;
   // What the level select shows (see `LevelMetaData`): the title, and whether
   // this level is the introduction or off the list entirely. No longer edited
   // here (there is one main level), but carried for the camera's reason: a
@@ -1870,6 +1874,7 @@ export function modelFromTree(source: LevelTree): EdModel {
     dataLayers: [...(tree.layers ?? [])],
     background: tree.background,
     camera: tree.camera ? { ...tree.camera } : undefined,
+    bakedLight: tree.bakedLight ? { ...tree.bakedLight } : undefined,
     meta: { ...tree.meta },
   };
   relink(model);
@@ -2417,6 +2422,7 @@ export function toTree(model: EdModel, keep?: (id: string) => boolean): LevelTre
     ...(Object.keys(metaOf(model)).length ? { meta: metaOf(model) } : {}),
     ...(model.background !== undefined ? { background: model.background } : {}),
     ...(model.camera ? { camera: { ...model.camera } } : {}),
+    ...(model.bakedLight ? { bakedLight: { ...model.bakedLight } } : {}),
     ...(model.dataLayers.length && !keep ? { layers: [...model.dataLayers] } : {}),
     // The editor works in metres; its instances expand at that scale.
     lengthScale: PX,
@@ -5019,7 +5025,10 @@ export function emptyModel(): EdModel {
 }
 
 /** A complete reusable bounce mushroom. Randomness is editor-only; the saved
- * model, scale and collision preserve the chosen variation exactly. */
+ * model, scale and collision preserve the chosen variation exactly. It glows
+ * by its own emission, always, and lights what is around it through the
+ * level's light bake (docs/bouncy-mushrooms.md); until 2026-11-29 it carried
+ * a waking light in its cap, which the bake replaced. */
 export function mushroomBody(pos: Vec2, variant = 0, scale = 1): LevelBodyData {
   const spec = mushroomVariants[Math.abs(variant) % mushroomVariants.length]!;
   const params = mushroomParameters(spec.model)!;
@@ -5029,9 +5038,6 @@ export function mushroomBody(pos: Vec2, variant = 0, scale = 1): LevelBodyData {
     objects: [
       { type: "collision", debug: { on: false }, shape: { kind: "poly", verts: mushroomOutline(params, scale) } },
       { type: "model", model: spec.model, scale, mushroom: params },
-      // In the cap (`mushroomCapCentre`), at the model's depth.
-      { type: "light", ...mushroomCapCentre(params, scale), z: 0, color: "#9cbbff", intensity: 5, range: 2.5*scale,
-        wake: 6, wakeDelay: 0, wakeRise: .2, wakeFall: 1 },
     ],
   };
 }

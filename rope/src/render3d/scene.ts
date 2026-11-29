@@ -235,6 +235,8 @@ export class Scene3D {
   // Whether the bodies' look is drawn (`setSceneShown`), applied to every
   // visual as it is built.
   private sceneShown = true;
+  private bakedLightShown = true;
+  private glowLightsShown = false;
   // Whether EVERY piece's debug geometry is drawn, switched on or not
   // (`setAllDebugShown`). Held here for the same reason.
   private allDebugShown = false;
@@ -434,6 +436,22 @@ export class Scene3D {
     if (this.current) this.applyShown(this.current);
   }
 
+  // Off, the level's baked light (its rocks' lightmaps and the probe field,
+  // levelLight.ts) is not drawn: the editor's "baked light" toggle, to judge
+  // it against the level without it.
+  setBakedLightShown(on: boolean): void {
+    this.bakedLightShown = on;
+    this.current?.look?.setBakedLightShown(on);
+  }
+
+  // On, every glowing decoration and model lights its surroundings through a
+  // point light derived from its emission (glowLights.ts): the editor's
+  // "glow lights", a quick look at the spill without a bake.
+  setGlowLightsShown(on: boolean): void {
+    this.glowLightsShown = on;
+    this.current?.look?.setGlowLightsShown(on);
+  }
+
   // Hides every pool's water, for measuring what drawing it costs (the shot
   // bench's `benchpools`).
   setPoolsShown(on: boolean): void {
@@ -495,7 +513,10 @@ export class Scene3D {
       bodyFrame: (id) => frames.get(id) ?? null,
       rig: slot.lights,
       shown: this.sceneShown,
+      ...(level.visualSource.data.bakedLight ? { bakedLight: level.visualSource.data.bakedLight } : {}),
     });
+    slot.look.setBakedLightShown(this.bakedLightShown);
+    slot.look.setGlowLightsShown(this.glowLightsShown);
     // A file landing late changes what is drawn, which the shards collide
     // with (`ShardCollision.bodyMeshes`).
     slot.look.modelLanded = () => {
@@ -1645,10 +1666,10 @@ export class Scene3D {
     try {
       this.env.follow(this.camera);
 
-      // No level carries a baked probe field since the Blender scenes were
-      // retired (the field rode in a scene's file, bakedLighting.ts), so this
-      // only keeps the field's uniforms off.
-      useBakedLighting(this.scene, null,
+      // The level's baked light's probe field (levelLight.ts), which lights
+      // whatever has no lightmap - the ball, its chain, vines, plants, models
+      // - and is off for a level with no bake.
+      useBakedLighting(this.scene, slot.look?.bakedField() ?? null,
         this.shadowsOn && this.bakedContactShadows && level.ball && slot.ballVisual?.root.visible
           ? { position: slot.ballVisual.root.position, radius: level.ball.radius } : undefined);
 

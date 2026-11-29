@@ -70,6 +70,10 @@ export function proceduralMushroom(p: MushroomParameters): THREE.Group {
   // the body's waking light (inert without vertex colours, as on the cap), and
   // the mushroom is lit by every light but its own (see SELF_LIGHT_GLSL).
   const patch = (material: THREE.MeshStandardMaterial): void => {
+    // Said on the material too, for what reads its emission without its
+    // shader: the glow-light preview (glowLights.ts) and the light bake's
+    // export of it (scripts/mushroomGlb.ts). A clone carries it.
+    material.userData["emissionByVertexColor"] = true;
     material.onBeforeCompile = (shader) => {
       shader.fragmentShader = shader.fragmentShader.replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n#ifdef USE_COLOR\n totalEmissiveRadiance *= vColor.rgb;\n#endif');
       Object.assign(shader.uniforms, selfUniforms);

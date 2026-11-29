@@ -19,6 +19,7 @@
 
 import * as THREE from "three";
 import { Vec2 } from "../engine/vec2";
+import { lightBakeCases } from "./lightBakeCases";
 import { findNode, formationDataOf, lookNodes, poseOfFrame, scaleLevelTree, setPrefab, TREE_FORMAT, type LevelNode, type LevelTree, type LightNode, type ModelNode } from "../level/nodes";
 import { VIEW_HEIGHT, VIEW_WIDTH } from "../render/viewport";
 import { BALL_ZOOM, worldToScreen, type Camera } from "../render/camera";
@@ -6157,6 +6158,7 @@ export function runRender3dCases(): CaseResult[] {
     ...lightRoundTrip(),
     ...lightRidesBody(),
     ...modelOnBody(),
+    ...lightBakeCases(),
     ...lightAim(),
     ...lightShadowNear(),
     ...lightShadowRadius(),

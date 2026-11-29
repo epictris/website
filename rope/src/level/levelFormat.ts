@@ -2795,6 +2795,14 @@ export interface LevelMetaData {
   unlisted?: boolean;
 }
 
+// The light the level's glowing decorations and models throw, baked in Cycles
+// by the editor's "Bake light" (src/formation/lightBake.ts,
+// docs/lighting-and-surfaces.md "Baked emission"): the store folder the bake
+// is in, named by the hash of what was baked. Nothing in it is a length.
+export interface BakedLightRef {
+  hash: string;
+}
+
 export interface LevelData {
   player: SpawnData;
   bodies: LevelBodyData[];
@@ -2833,6 +2841,8 @@ export interface LevelData {
   // The 3D camera's lens and depth (see LevelCameraData). Render-only like the
   // environment, and absent means the camera every level had before it.
   camera?: LevelCameraData;
+  // The level's BAKED LIGHT (see BakedLightRef). Render-only; absent is none.
+  bakedLight?: BakedLightRef;
   // Which revision of this format the level was written in (`LEVEL_FORMAT`).
   // Absent is 1. It exists for the one migration that cannot be read off the
   // data itself (see `withDebugFromGreybox`), and `normalizeLevelData` always
@@ -4045,6 +4055,7 @@ export function scaleNormalized(data: LevelData, factor: number): LevelData {
     // is copied rather than scaled - but copied, not shared, since everything
     // else here hands the caller a fresh object.
     ...(data.environment ? { environment: { ...data.environment } } : {}),
+    ...(data.bakedLight ? { bakedLight: { ...data.bakedLight } } : {}),
     // The focal length is a lens property in millimetres and crosses untouched;
     // the offset is a length in the level and scales like one.
     ...(data.camera

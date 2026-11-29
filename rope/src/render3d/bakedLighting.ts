@@ -10,18 +10,24 @@ export interface BakedFieldData {
   max: [number, number, number];
   size: [number, number, number];
   // x fastest, then y, then z; nine RGB SH coefficients at each grid point.
-  coefficients: number[];
+  // A level's bake reads them from its binary file (levelLight.ts).
+  coefficients: ArrayLike<number>;
 }
+
+// The most probes a field may hold: the level bake's cap
+// (light_bake.py FIELD_CAP), with room; the texture is size x (9 size z).
+export const MAX_FIELD_PROBES = 65536;
 
 export function validateBakedField(value: unknown): BakedFieldData {
   const d = value as BakedFieldData;
+  const c = d?.coefficients;
   if (!d || d.version !== 1 || !Array.isArray(d.size) || d.size.length !== 3 ||
       !d.size.every((n) => Number.isInteger(n) && n >= 2) ||
-      d.size.reduce((a, b) => a * b, 1) > 4096 ||
+      d.size.reduce((a, b) => a * b, 1) > MAX_FIELD_PROBES ||
       !Array.isArray(d.min) || !Array.isArray(d.max) || d.min.length !== 3 || d.max.length !== 3 ||
       !d.min.every((n, i) => Number.isFinite(n) && Number.isFinite(d.max[i]) && d.max[i]! > n) ||
-      !Array.isArray(d.coefficients) || d.coefficients.length !== d.size[0] * d.size[1] * d.size[2] * 27 ||
-      !d.coefficients.every(Number.isFinite)) throw new Error("Invalid baked lighting field");
+      !c || typeof c.length !== "number" || c.length !== d.size[0] * d.size[1] * d.size[2] * 27) throw new Error("Invalid baked lighting field");
+  for (let i = 0; i < c.length; i++) if (!Number.isFinite(c[i]!)) throw new Error("Invalid baked lighting field: a coefficient is not finite");
   return d;
 }
 
@@ -73,13 +79,32 @@ export function restoreLightmap(material: THREE.Material): void {
   if (!mat.isMeshStandardMaterial || !mat.userData[KEY] || mat.lightMap) return;
   // The optimiser folds a constant (often completely black) image into the
   // emission factor. It is still a baked receiver, not a field receiver.
-  if (mat.emissiveMap) mat.lightMap = mat.emissiveMap;
+  let map: THREE.Texture;
+  if (mat.emissiveMap) map = mat.emissiveMap;
   else {
     const c = mat.emissive;
-    mat.lightMap = new THREE.DataTexture(new Float32Array([c.r,c.g,c.b,1]), 1, 1, THREE.RGBAFormat, THREE.FloatType);
-    mat.lightMap.needsUpdate = true;
+    map = new THREE.DataTexture(new Float32Array([c.r,c.g,c.b,1]), 1, 1, THREE.RGBAFormat, THREE.FloatType);
+    map.needsUpdate = true;
   }
-  const encoding = mat.userData[KEY] as { encoding?: string; range?: number };
+  wearLightmap(mat, map, mat.userData[KEY] as LightmapEncoding);
+  mat.emissiveMap = null;
+  mat.emissive.setRGB(0, 0, 0);
+  mat.emissiveIntensity = 0;
+  mat.needsUpdate = true;
+}
+
+// How a baked lightmap's texels are written (tools/blender/emission_bake.py):
+// `log1p` over `range` (lightmap_encoding.py), or linear.
+export interface LightmapEncoding {
+  encoding?: string;
+  range?: number;
+}
+
+/** Wear `map` as `mat`'s lightmap, decoded as `encoding` says, with the
+ * ball's contact shadow over it (bakedContactShadow.ts). The map's own
+ * `channel` picks the UV it is laid in. */
+export function wearLightmap(mat: THREE.MeshStandardMaterial, map: THREE.Texture, encoding: LightmapEncoding): void {
+  mat.lightMap = map;
   if (encoding.encoding === "log1p") {
     const range = encoding.range;
     if (typeof range !== "number" || !Number.isFinite(range) || range < 1) throw new Error("Invalid logarithmic lightmap range");
@@ -109,9 +134,6 @@ export function restoreLightmap(material: THREE.Material): void {
     patchBakedContactShadow(shader);
   };
   mat.customProgramCacheKey = () => `${key}|baked-contact-shadow-1`;
-  mat.emissiveMap = null;
-  mat.emissive.setRGB(0, 0, 0);
-  mat.emissiveIntensity = 0;
   mat.needsUpdate = true;
 }
 
@@ -156,9 +178,20 @@ vec3 bakedIrradiance(vec3 worldNormal) {
 }`;
 
 const patched = new WeakMap<THREE.Material, THREE.Material["onBeforeCompile"]>();
+// A material authored to glow - an emissive colour or an emission map, at
+// whatever intensity it stands now (a waking light drives it from 0) - does
+// not take the field: the probes round it read its own glow, near half their
+// sky, and a convex glowing surface lit by that washed out white (a bouncy
+// mushroom's cap, 2026-11-29). It is lit by its emission and by lamps, as the
+// mushroom's own waking light used to leave it out.
+function glows(mat: THREE.MeshStandardMaterial): boolean {
+  return !!mat.emissiveMap || mat.emissive.r + mat.emissive.g + mat.emissive.b > 0;
+}
+
 function wearField(mat: THREE.Material): void {
   if (mat.userData.gameBakedLightingReceiver === false) return;
   if (!(mat as THREE.MeshStandardMaterial).isMeshStandardMaterial || (mat as THREE.MeshStandardMaterial).lightMap) return;
+  if (glows(mat as THREE.MeshStandardMaterial)) return;
   if (patched.get(mat) === mat.onBeforeCompile) return;
   const previous = mat.onBeforeCompile;
   const key = mat.customProgramCacheKey();

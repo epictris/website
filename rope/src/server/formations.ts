@@ -39,6 +39,7 @@ import { canonical, formationHash } from "../formation/recipe";
 import { decorationHash, type DecorationRequest } from "../formation/decoration";
 import { MATERIAL_LAYER_FILES, MATERIAL_LIBRARY_DIR, MATERIAL_NAME, MATERIALS_API, materialLayerHash, materialLibraryFile, type MaterialLayerRequest, type MaterialLibraryEntry } from "../formation/materialLayer";
 import { sha256Hex } from "../formation/sha256";
+import { LIGHT_BAKE_VERSION, LIGHT_FILE, lightBakeHash, type LightBakeManifest, type LightBakeResult } from "../formation/lightBake";
 import { decodeMeshBin, type StoredMesh } from "../formation/meshBin";
 import { FORMATION_HASH, FORMATION_STORE, GEOMETRY_FILE, MESHES, MESHES_API, META_FILE, PAINT_API, ROCK_FILE, tierFileName, type FormationMeta } from "../formation/store";
 import type { FormationData, FormationTier } from "../level/levelFormat";
@@ -49,7 +50,12 @@ import type { NodeFormationGuide } from "../level/nodes";
 // "material" bakes one library material onto one rock
 // (scripts/material-layer-build.ts), what the editor lays a material layer's
 // live mask over while it is painted: its key is `materialLayerHash`.
-export type JobKind = "geometry" | "bake" | "decoration" | "material";
+// "light" bakes a level's light (scripts/light-bake.ts) from the manifest the
+// editor sends: its key is `lightBakeHash`.
+export type JobKind = "geometry" | "bake" | "decoration" | "material" | "light";
+
+// The kinds that hold the GPU (Cycles): one of them at a time.
+const GPU_KINDS: ReadonlySet<JobKind> = new Set(["bake", "material", "light"]);
 export type JobStateName = "queued" | "running" | "done" | "failed" | "cancelled";
 
 // What a finished job hands the editor: a level's `formation.built`.
@@ -63,6 +69,8 @@ export interface JobResult {
   warnings: string[];
   // A material layer's: its baked material (`built.maps`).
   maps?: string;
+  // A light bake's: how many rocks it lit (its hash is `hash`).
+  lightmaps?: number;
 }
 
 export interface JobState {
@@ -95,8 +103,9 @@ const GEOMETRY_SLOTS = 3;
 const KEEP_FINISHED = 40;
 
 // A material layer's mask, and its material's maps
-// (scripts/material-layer-build.ts), are the last four.
-const STORE_FILES = /^(geometry\.glb|meta\.json|tier-\d+\.glb|decoration\.glb|layer\.png|mask\.png|color\.png|surface\.png|normal\.png)$/;
+// (scripts/material-layer-build.ts), are the next four; a level's baked light
+// (scripts/light-bake.ts) its record and its rocks' maps.
+const STORE_FILES = /^(geometry\.glb|meta\.json|tier-\d+\.glb|decoration\.glb|layer\.png|mask\.png|color\.png|surface\.png|normal\.png|light\.json|field\.bin|lightmap-[A-Za-z0-9_.-]+\.png)$/;
 
 export function formationService(): Plugin {
   return {
@@ -229,7 +238,14 @@ export function formationService(): Plugin {
         if (req.method === "POST" && path === "") {
           return readJson(req).then(
             (body) => {
-              const b = body as { kind?: JobKind; formation?: JobFormation; label?: string; request?: DecorationRequest; material?: MaterialLayerRequest };
+              const b = body as { kind?: JobKind; formation?: JobFormation; label?: string; request?: DecorationRequest; material?: MaterialLayerRequest; manifest?: LightBakeManifest };
+              if (b.kind === "light") {
+                const m = b.manifest;
+                if (m?.version !== LIGHT_BAKE_VERSION || !Array.isArray(m.pieces)) {
+                  return json(res, 400, { error: `a light job is {kind: light, manifest: {version: ${LIGHT_BAKE_VERSION}, pieces}}` });
+                }
+                return json(res, 200, { id: runner.askLight(m, b.label ?? "level").id });
+              }
               if (b.kind === "material") {
                 const m = b.material;
                 if (!m?.host || !FORMATION_HASH.test(m.host) || !MATERIAL_NAME.test(m.material ?? "") || !m.library) {
@@ -331,6 +347,8 @@ interface Job {
   request?: DecorationRequest;
   // A material bake's.
   material?: MaterialLayerRequest;
+  // A light bake's.
+  manifest?: LightBakeManifest;
   child?: ChildProcess;
   output: string;
 }
@@ -353,6 +371,18 @@ function materialLibrary(root: string): MaterialLibraryEntry[] {
 // a share of the whole job: a geometry build is its three steps; a bake is
 // the exporter's seven steps, its encode's "k of n maps", and the tiers last.
 function progressOf(kind: JobKind, line: string): { progress: number; step: string } | null {
+  if (kind === "light") {
+    // scripts/light-bake.ts: its five steps, the third (the bake) most of the
+    // time, and inside it each batch of lightmaps.
+    const step = /^\[light\] step (\d+)\/(\d+): (.*)$/.exec(line);
+    if (step) {
+      const at = Number(step[1]);
+      return { progress: at <= 2 ? 0.05 * (at - 1) : at === 3 ? 0.1 : 0.9 + 0.05 * (at - 4), step: step[3]! };
+    }
+    const batch = /^\[light\] baked (\d+) of (\d+) lightmaps$/.exec(line);
+    if (batch) return { progress: 0.1 + 0.8 * (Number(batch[1]) / Math.max(1, Number(batch[2]))), step: `bake the light (${batch[1]} of ${batch[2]} rocks)` };
+    return null;
+  }
   const m = /^\[(formation|formation-bake|model|decoration|decoration-export)\] step (\d+)\/(\d+): (.*)$/.exec(line);
   if (m) {
     const [, tag, i, n, label] = m;
@@ -462,8 +492,40 @@ class JobRunner {
     return state;
   }
 
+  // Bake a level's light, or join the bake on its way, or answer at once from
+  // the store.
+  askLight(manifest: LightBakeManifest, label: string): JobState {
+    const hash = lightBakeHash(manifest);
+    for (const j of this.jobs.values()) {
+      if (j.state.hash === hash && (j.state.state === "queued" || j.state.state === "running")) return j.state;
+    }
+    const id = `j${Date.now().toString(36)}${(this.next++).toString(36)}`;
+    const state: JobState = { id, kind: "light", hash, label, state: "queued", log: "", queuedAt: Date.now() };
+    const job: Job = { state, formation: null, manifest, output: "" };
+    this.jobs.set(id, job);
+    const done = this.result(hash, "light");
+    if (done) {
+      state.state = "done";
+      state.progress = 1;
+      state.step = "in the store";
+      state.result = done;
+      state.endedAt = Date.now();
+    }
+    this.publish(job);
+    this.pump();
+    return state;
+  }
+
   private result(hash: string, kind: JobKind): JobResult | null {
     const none = { hash, front: 0, generatorHash: "", recipeVersion: 0, tiers: [], warnings: [] };
+    if (kind === "light") {
+      try {
+        const r = JSON.parse(readFileSync(join(this.store, hash, LIGHT_FILE), "utf8")) as LightBakeResult;
+        return { ...none, warnings: r.warnings ?? [], lightmaps: r.lightmaps.length };
+      } catch {
+        return null;
+      }
+    }
     if (kind === "material") return MATERIAL_LAYER_FILES.every((f) => existsSync(join(this.store, hash, f))) ? { ...none, maps: hash } : null;
     if (kind === "decoration") {
       // A material layer's mask, which names the material it lays
@@ -597,8 +659,10 @@ class JobRunner {
       const cpu = job.state.kind === "geometry" || job.state.kind === "decoration";
       if (cpu && this.running("geometry") + this.running("decoration") < GEOMETRY_SLOTS) this.start(job);
       else if (cpu) continue;
-      // A bake holds the GPU: one at a time.
-      else if (job.state.kind !== "geometry" && this.running("bake") === 0) {
+      // A bake - a rock's, a material's, a level's light - holds the GPU: one
+      // at a time, whichever kind. (Until 2026-11-29 only a rock's bake was
+      // counted, so a material bake could start beside one.)
+      else if (GPU_KINDS.has(job.state.kind) && [...GPU_KINDS].every((k) => this.running(k) === 0)) {
         if (this.holds.size) {
           if (job.state.step !== "held while ▶ Test runs") {
             job.state.step = "held while ▶ Test runs";
@@ -630,6 +694,10 @@ class JobRunner {
       argv = [join(this.root, "scripts", "decoration-build.ts"), request];
     } else if (s.kind === "material") {
       argv = [join(this.root, "scripts", "material-layer-build.ts"), job.material!.host, job.material!.material];
+    } else if (s.kind === "light") {
+      const manifest = join(dir, `${s.id}.json`);
+      writeFileSync(manifest, JSON.stringify(job.manifest));
+      argv = [join(this.root, "scripts", "light-bake.ts"), manifest];
     } else {
       const recipe = join(dir, `${s.id}.json`);
       const { generator, variant, params, guide } = job.formation!;
@@ -670,7 +738,11 @@ class JobRunner {
       }
     };
     child.stdout!.on("data", take);
-    child.stderr!.on("data", (c: Buffer) => (job.output += c.toString()));
+    let stderr = "";
+    child.stderr!.on("data", (c: Buffer) => {
+      job.output += c.toString();
+      stderr += c.toString();
+    });
     child.on("close", (status, signal) => {
       writeFileSync(join(this.root, s.log), job.output);
       if ((job as Job & { cancelled?: boolean }).cancelled) return this.finish(job, "cancelled");
@@ -679,9 +751,15 @@ class JobRunner {
         s.result = result;
         return this.finish(job, "done");
       }
+      // The build's own verdict, when it gave one: every build script fails
+      // with `<tag> why` on stderr (`fail`), and that line is the one to read
+      // first - until 2026-11-29 the panel showed the last lines of all the
+      // output, which for a decoration with no room to grow was its encode
+      // summary, the reason scrolled out of the box below it.
+      const verdict = stderr.split("\n").filter((l) => /^\[[\w-]+\] /.test(l));
       // The step list's own rows say nothing the step line has not.
       const lines = job.output.split("\n").filter((l) => l.trim() && !/^\s*([✓✗·▸-] |total )/.test(l) && !/ step \d+\/\d+: /.test(l));
-      s.error = `${signal ?? `exit ${status}`}: ${lines.slice(-8).join("\n")}`;
+      s.error = `${signal ?? `exit ${status}`}: ${[...verdict.slice(-2), ...lines.filter((l) => !verdict.includes(l)).slice(-6)].join("\n")}`;
       this.finish(job, "failed");
     });
   }

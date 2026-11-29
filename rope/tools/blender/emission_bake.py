@@ -83,9 +83,11 @@ def field_grid(objects, scene):
         lo, hi = np.array(scene["game_probe_min"], float), np.array(scene["game_probe_max"], float)
     if not np.all(np.isfinite([lo, hi])) or np.any(hi <= lo):
         raise ValueError("game_probe_min/max must define a finite, positive game-space volume")
-    spacing = max(.25, float(scene.get("game_probe_spacing", 2)))
+    spacing = max(.1, float(scene.get("game_probe_spacing", 2)))
+    # The most probes the grid may have; the spacing grows until it fits.
+    cap = int(scene.get("game_probe_cap", 4096))
     dims = np.maximum(2, np.ceil((hi-lo)/spacing).astype(int)+1)
-    while np.prod(dims) > 4096:
+    while np.prod(dims) > cap:
         spacing *= 1.2
         dims = np.maximum(2, np.ceil((hi-lo)/spacing).astype(int)+1)
     positions = np.array([(x, y, z) for z in np.linspace(lo[2], hi[2], dims[2])
@@ -350,37 +352,132 @@ def receiver_targets(ob, scene, log=print):
     return groups
 
 
-def bake_field(objects, scene):
-    grid = field_grid(objects, scene)
-    if grid is None:
-        return None
-    lo, hi, dims, positions = grid
-    count = 64
+def fibonacci_directions(count):
+    """`count` directions spread evenly over the sphere, in game space."""
     i = np.arange(count)
     y = 1 - 2*(i+.5)/count
     angle = i * math.pi * (3-math.sqrt(5))
-    directions = np.column_stack((np.sqrt(1-y*y)*np.cos(angle), y, np.sqrt(1-y*y)*np.sin(angle)))
+    return np.column_stack((np.sqrt(1-y*y)*np.cos(angle), y, np.sqrt(1-y*y)*np.sin(angle)))
+
+
+# A probe is INSIDE the solid it was put in when more than this share of the
+# rays it casts first meet the back of a face: DDGI's probe classification.
+INSIDE_BACKFACE_SHARE = .25
+VALIDITY_RAYS = 32
+
+
+def probes_inside(solids, positions):
+    """Which game-space `positions` stand inside one of the closed `solids`
+    (Blender objects; a rock is closed, a plant is not and is not asked). A
+    probe inside a rock sees only its inside, bakes black, and would darken
+    everything interpolated from it: it is not baked, and is filled from its
+    neighbours (`dilate`)."""
+    from mathutils.bvhtree import BVHTree
+    verts, tris, offset = [], [], 0
+    for ob in solids:
+        me = ob.data
+        me.calc_loop_triangles()
+        co = np.empty(len(me.vertices) * 3, np.float64)
+        me.vertices.foreach_get("co", co)
+        m = np.asarray(ob.matrix_world)
+        co = co.reshape(-1, 3) @ m[:3, :3].T + m[:3, 3]
+        t = np.empty(len(me.loop_triangles) * 3, np.int32)
+        me.loop_triangles.foreach_get("vertices", t)
+        verts.append(co)
+        tris.append(t.reshape(-1, 3) + offset)
+        offset += len(co)
+    inside = np.zeros(len(positions), bool)
+    if not verts:
+        return inside
+    bvh = BVHTree.FromPolygons(np.concatenate(verts).tolist(), np.concatenate(tris).tolist())
+    rays = [Vector((d[0], -d[2], d[1])) for d in fibonacci_directions(VALIDITY_RAYS)]
+    limit = VALIDITY_RAYS * INSIDE_BACKFACE_SHARE
+    for j, p in enumerate(positions):
+        origin = Vector((p[0], -p[2], p[1]))
+        back = 0
+        for r in rays:
+            _, normal, _, _ = bvh.ray_cast(origin, r)
+            if normal is not None and normal.dot(r) > 0:
+                back += 1
+                if back > limit:
+                    inside[j] = True
+                    break
+    return inside
+
+
+def dilate(coefficients, valid, dims, passes=8):
+    """Every probe not `valid`, the mean of its valid face neighbours, pass by
+    pass outward from the valid ones; one with none in reach stays dark."""
+    c = coefficients.reshape(dims[2], dims[1], dims[0], -1).copy()
+    v = valid.reshape(dims[2], dims[1], dims[0]).copy()
+    for _ in range(passes):
+        if v.all():
+            break
+        total = np.zeros_like(c)
+        count = np.zeros(v.shape, np.float64)
+        for axis in range(3):
+            for shift in (1, -1):
+                cs = np.roll(c, shift, axis)
+                vs = np.roll(v, shift, axis)
+                # np.roll wraps; the wrapped edge is no neighbour.
+                edge = [slice(None)] * 3
+                edge[axis] = 0 if shift == 1 else -1
+                vs[tuple(edge)] = False
+                total += cs * vs[..., None]
+                count += vs
+        fill = ~v & (count > 0)
+        c[fill] = total[fill] / count[fill][:, None]
+        v |= fill
+    return c.reshape(coefficients.shape)
+
+
+def bake_field(objects, scene, solids=None, log=print):
+    """The probe field over the emitters (`field_grid`): each probe the
+    irradiance of 48 tiny diffuse cards facing every way, projected onto nine
+    SH coefficients. With `solids` (closed meshes), a probe inside one is not
+    baked but filled from its neighbours. Its coefficients come back as a
+    float32 array (`version`, `min`, `max`, `size` beside them)."""
+    grid = field_grid(objects, scene)
+    if grid is None:
+        return None
+    lo, hi, dims, all_positions = grid
+    started = time.monotonic()
+    inside = probes_inside(solids or [], all_positions)
+    log(f"emission lighting: {math.prod(dims)} probes ({'x'.join(map(str, dims))}, "
+        f"{float(np.max((hi-lo)/(np.asarray(dims)-1))):.2f} m apart), {int(inside.sum())} inside rock, "
+        f"{time.monotonic()-started:.1f}s to sort")
+    positions = all_positions[~inside]
+    count = 48
+    directions = fibonacci_directions(count)
     total = len(positions)*count
-    width = 512
-    height = math.ceil(total/width)
-    vertices, faces, uvs = [], [], []
-    for j, pos in enumerate(positions):
-        center = Vector((pos[0], -pos[2], pos[1]))
-        for k, d in enumerate(directions):
-            n = Vector((d[0], -d[2], d[1]))
-            a = n.orthogonal().normalized() * .003
-            b = n.cross(a)
-            start = len(vertices)
-            vertices.extend(center + a*s + b*t for s, t in ((-1,-1),(1,-1),(1,1),(-1,1)))
-            faces.append(tuple(range(start, start+4)))
-            pixel = j*count+k
-            x, row = pixel % width, pixel // width
-            uvs.extend(((x/width,row/height),((x+1)/width,row/height),
-                        ((x+1)/width,(row+1)/height),(x/width,(row+1)/height)))
+    width = 1024
+    height = max(1, math.ceil(total/width))
+    # The cards, made as arrays: a dense field is a million of them, which a
+    # Python list of vertices cannot build in reasonable time.
+    centres = np.column_stack((positions[:, 0], -positions[:, 2], positions[:, 1]))
+    corners = []
+    for d in directions:
+        n = Vector((d[0], -d[2], d[1]))
+        a = n.orthogonal().normalized() * .003
+        b = n.cross(a)
+        corners.append([tuple(a*s + b*t) for s, t in ((-1,-1),(1,-1),(1,1),(-1,1))])
+    corners = np.asarray(corners)  # (count, 4, 3)
+    co = (centres[:, None, None, :] + corners[None]).reshape(-1, 3)
     mesh = bpy.data.meshes.new("game.probe-bake")
-    mesh.from_pydata(vertices, [], faces)
+    mesh.vertices.add(len(co))
+    mesh.vertices.foreach_set("co", co.astype(np.float32).ravel())
+    mesh.loops.add(len(co))
+    mesh.loops.foreach_set("vertex_index", np.arange(len(co), dtype=np.int32))
+    mesh.polygons.add(total)
+    mesh.polygons.foreach_set("loop_start", np.arange(0, len(co), 4, dtype=np.int32))
+    mesh.polygons.foreach_set("loop_total", np.full(total, 4, np.int32))
+    mesh.update(calc_edges=True)
+    pixel = np.arange(total)
+    x, row = pixel % width, pixel // width
+    corner_uv = np.array(((0, 0), (1, 0), (1, 1), (0, 1)), np.float64)
+    uvs = (np.stack((x, row), 1)[:, None, :] + corner_uv[None]) / (width, height)
     uv = mesh.uv_layers.new(name=UV)
-    uv.data.foreach_set("uv", np.asarray(uvs, dtype=np.float32).ravel())
+    uv.data.foreach_set("uv", uvs.astype(np.float32).ravel())
     ob = bpy.data.objects.new(mesh.name, mesh)
     scene.collection.objects.link(ob)
     # Cards receive rays for their bake but never occlude or bounce onto one another.
@@ -395,24 +492,42 @@ def bake_field(objects, scene):
     image = bpy.data.images.new("game.probe-bake", width, height, float_buffer=True)
     image.generated_color = (0, 0, 0, 0)
     target(mat, image)
-    # The prepared scene's textures can exhaust VRAM even for this tiny atlas.
-    # Cycles reports FINISHED on that failure and leaves the image unwritten.
-    # This small bake is inexpensive on the CPU; keep GPU capacity for surfaces.
+    # A dense field is millions of texels: the GPU, as the surfaces bake.
+    # The prepared scene's textures can exhaust VRAM, and Cycles then reports
+    # FINISHED with the image unwritten: that is retried on the CPU.
     device = scene.cycles.device
     try:
-        scene.cycles.device = "CPU"
+        from scene_export import bake_device
+        scene.cycles.device = "CPU" if bake_device() == "CPU" else "GPU"
+        started = time.monotonic()
+
+        def read():
+            values = np.empty(width * height * 4, np.float32)
+            image.pixels.foreach_get(values)
+            return values.reshape(-1, 4)[:total]
+
         diffuse_bake([ob])
-        rgba = np.asarray(image.pixels[:], dtype=np.float32).reshape(-1,4)[:total]
+        rgba = read()
+        if not np.all(rgba[:, 3] > 0) and scene.cycles.device != "CPU":
+            log("emission lighting: probe bake left samples unwritten on the GPU; again on the CPU")
+            scene.cycles.device = "CPU"
+            diffuse_bake([ob])
+            rgba = read()
         if not np.all(rgba[:, 3] > 0):
             raise RuntimeError("Probe bake left unwritten samples; refusing to export an empty lighting field")
         pixels = rgba[:, :3]
         if not np.isfinite(pixels).all():
             raise ValueError("non-finite probe bake")
+        log(f"emission timing: probe cards {time.monotonic()-started:.1f}s ({total:,} cards)")
         # Least-squares projection avoids the finite Fibonacci set's integration bias.
-        coefficients = np.einsum("kn,pnc->pkc", np.linalg.pinv(basis(directions)),
-                                 pixels.reshape(-1,count,3))
+        baked = np.einsum("kn,pnc->pkc", np.linalg.pinv(basis(directions)),
+                          pixels.reshape(-1,count,3)).reshape(len(positions), 27)
+        coefficients = np.zeros((len(all_positions), 27))
+        coefficients[~inside] = baked
+        if inside.any():
+            coefficients = dilate(coefficients, ~inside, dims)
         return {"version": 1, "min": lo.tolist(), "max": hi.tolist(), "size": dims.tolist(),
-                "coefficients": np.round(coefficients, 6).ravel().tolist()}
+                "coefficients": coefficients.astype(np.float32).ravel()}
     finally:
         scene.cycles.device = device
         bpy.data.objects.remove(ob, do_unlink=True)
@@ -421,7 +536,11 @@ def bake_field(objects, scene):
         bpy.data.images.remove(image)
 
 
-def bake(objects, dynamic_names, log=print, *, surface_only=False, prepare_receiver=None, checkpoint=None):
+def bake(objects, dynamic_names, log=print, *, surface_only=False, prepare_receiver=None, checkpoint=None, receivers=None, solids=None):
+    """`receivers`, when given, are the only objects that get a lightmap (the
+    level light bake's rocks, light_bake.py); every other object of `objects`
+    still occludes, bounces and, if it emits, lights. `solids` are the closed
+    meshes a probe can stand inside (`probes_inside`)."""
     scene = bpy.context.scene
     sources = [ob for ob in objects if not mobile(ob, dynamic_names)
                and any(emits(m) for m in getattr(ob.data, "materials", []))]
@@ -492,14 +611,17 @@ def bake(objects, dynamic_names, log=print, *, surface_only=False, prepare_recei
                         boosted.append((nt,socket,socket.default_value,None))
                         socket.default_value *= EMISSION_GAIN
         started = time.monotonic()
-        field = None if surface_only else bake_field(objects, scene)
+        field = None if surface_only else bake_field(objects, scene, solids, log)
         log(f"emission lighting: {math.prod(field['size']) if field else 0} probes")
         log(f"emission timing: probes {time.monotonic()-started:.1f}s")
         started = time.monotonic()
+        allowed = None if receivers is None else set(receivers)
         receivers = []
         images = []
         for ob in objects:
             if ob.type != "MESH" or ob in sources or mobile(ob, dynamic_names) or ob.hide_render:
+                continue
+            if allowed is not None and ob not in allowed:
                 continue
             if not ob.data.polygons or not ob.data.materials:
                 continue
@@ -667,7 +789,11 @@ def _mark(doc, maps, field):
         if mat.get("name") in maps:
             mat.setdefault("extras", {})[KEY] = maps[mat["name"]]
     if field:
-        doc["scenes"][doc.get("scene", 0)].setdefault("extras", {})[KEY] = field
+        # `bake_field` hands its coefficients over as an array; JSON wants a list.
+        out = dict(field)
+        if "coefficients" in out:
+            out["coefficients"] = np.round(np.asarray(out["coefficients"], np.float64), 6).tolist()
+        doc["scenes"][doc.get("scene", 0)].setdefault("extras", {})[KEY] = out
 
 
 def embed(path, maps, field):

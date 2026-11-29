@@ -28,6 +28,10 @@ import { decorationFile, decorationLayerFile, isMaterialLayer, isTextureLayer } 
 import { decodedFile, loadExportFile, loadModelFile, mountExport } from "./exportFiles";
 import { decodedFormationFile, decorationDelta, formationFile, loadFormationFile } from "./formations";
 import { isWaking } from "./glow";
+import type { BakedField } from "./bakedLighting";
+import { loadLevelLight, type LevelLight } from "./levelLight";
+import { approximateGlow, GLOW_LIGHT_RANGE } from "./glowLights";
+import type { BakedLightRef } from "../level/levelFormat";
 import { DEFAULT_LIGHT_Z, type DrivenEmission, type LightRig, type MountedLight } from "./lights";
 import { materialPaintLayer } from "./materialLayers";
 import { modelFile } from "./models";
@@ -58,6 +62,9 @@ export interface TreeLookOptions {
   bodyFrame: (id: string) => THREE.Object3D | null;
   rig?: LightRig;
   shown?: boolean;
+  // The level's baked light (`LevelData.bakedLight`): its rocks wear their
+  // lightmaps as they land (levelLight.ts).
+  bakedLight?: BakedLightRef;
 }
 
 export class TreeLook {
@@ -77,6 +84,18 @@ export class TreeLook {
   private readonly carriers = new Map<string, Carrier>();
   private shown: boolean;
   private disposed = false;
+  // The baked light, once loaded (null: none, or not in the store), and the
+  // rock materials wearing its maps, for `setBakedLightShown`.
+  private readonly lightLoad: Promise<LevelLight | null> | null;
+  private light: LevelLight | null = null;
+  private readonly lit: { material: THREE.MeshStandardMaterial; map: THREE.Texture }[] = [];
+  private bakedLightShown = true;
+  // Every decoration and model that has landed, for the glow-light preview
+  // (glowLights.ts): its holder, what landed in it, whether a waking light
+  // drives its glow (then it has none of its own to preview), and its light
+  // while the preview is on (null: it does not glow).
+  private readonly glowPieces: { holder: THREE.Object3D; node: THREE.Object3D; quiet: boolean; light?: THREE.PointLight | null }[] = [];
+  private glowLightsShown = false;
   // A file landing after the look was built: what is drawn changed, which the
   // glass shards' collision is built from.
   modelLanded: (() => void) | null = null;
@@ -87,7 +106,81 @@ export class TreeLook {
   ) {
     this.root.name = "tree";
     this.shown = opts.shown ?? true;
+    this.lightLoad = opts.bakedLight ? loadLevelLight(opts.bakedLight) : null;
+    void this.lightLoad?.then((l) => {
+      if (!this.disposed) this.light = l;
+    });
     for (const n of nodes) this.build(n, this.root, null);
+  }
+
+  // The probe field of the level's baked light, once it has loaded and while
+  // it is shown: what `Scene3D` lights the moving things by.
+  bakedField(): BakedField | null {
+    return this.bakedLightShown ? (this.light?.field ?? null) : null;
+  }
+
+  // Show or hide the baked light (the editor's "baked light" toggle), to judge
+  // it against the level without it.
+  setBakedLightShown(shown: boolean): void {
+    if (shown === this.bakedLightShown) return;
+    this.bakedLightShown = shown;
+    for (const l of this.lit) {
+      l.material.lightMap = shown ? l.map : null;
+      l.material.needsUpdate = true;
+    }
+  }
+
+  // The glow-light preview (the editor's "glow lights"): a point light for
+  // each glowing decoration and model, derived from its emission
+  // (glowLights.ts), to judge the spill without a bake.
+  setGlowLightsShown(shown: boolean): void {
+    if (shown === this.glowLightsShown) return;
+    this.glowLightsShown = shown;
+    for (const p of this.glowPieces) {
+      if (shown) this.mountGlowLight(p);
+      else {
+        p.light?.removeFromParent();
+        p.light?.dispose();
+        p.light = undefined;
+      }
+    }
+  }
+
+  private addGlowPiece(holder: THREE.Object3D, node: THREE.Object3D, carrier: Carrier): void {
+    const p = { holder, node, quiet: carrier.waking };
+    this.glowPieces.push(p);
+    if (this.glowLightsShown) this.mountGlowLight(p);
+  }
+
+  private mountGlowLight(p: (typeof this.glowPieces)[number]): void {
+    if (p.quiet || p.light !== undefined) return;
+    p.holder.updateWorldMatrix(true, true);
+    const glow = approximateGlow(p.node, p.holder);
+    if (!glow) {
+      p.light = null;
+      return;
+    }
+    const light = new THREE.PointLight(glow.color, glow.intensity, GLOW_LIGHT_RANGE, 2);
+    light.name = "glow-light-preview";
+    light.position.copy(glow.position);
+    p.holder.add(light);
+    p.light = light;
+  }
+
+  // A rock that has landed wears its lightmap once the bake has loaded.
+  private wearBakedLight(node: THREE.Object3D, id: string, formation: string): void {
+    void this.lightLoad?.then((light) => {
+      if (!light || this.disposed) return;
+      light.wear(node, id, formation, (m) => {
+        this.ownedMaterials.push(m);
+        const material = m as THREE.MeshStandardMaterial;
+        this.lit.push({ material, map: material.lightMap! });
+        if (!this.bakedLightShown) {
+          material.lightMap = null;
+          material.needsUpdate = true;
+        }
+      });
+    });
   }
 
   private carrierFor(n: LevelNode, up: Carrier | null): Carrier | null {
@@ -231,11 +324,14 @@ export class TreeLook {
       });
       this.mushrooms.push({ bounce: new MushroomBounce(node, params.stemHeight), carrier: carrier.id });
       this.land(node, holder, carrier, false);
+      this.addGlowPiece(holder, node, carrier);
       return;
     }
     const arrive = (loaded: THREE.Object3D | null, late: boolean): void => {
       if (!loaded || this.disposed) return;
-      this.land(mountExport(loaded), holder, carrier, late);
+      const node = mountExport(loaded);
+      this.land(node, holder, carrier, late);
+      this.addGlowPiece(holder, node, carrier);
     };
     const ready = decodedFile(modelFile(n.model));
     if (ready !== undefined) arrive(ready, false);
@@ -274,6 +370,7 @@ export class TreeLook {
         const node = mountExport(loaded);
         if (layers.length) this.wearLayers(node, layers, which.baked);
         this.land(node, scaled, carrier, late);
+        if (f.built) this.wearBakedLight(node, n.id, f.built.hash);
       };
       const ready = decodedFormationFile(which);
       if (ready !== undefined) arrive(ready, false);
@@ -294,7 +391,9 @@ export class TreeLook {
       const file = decorationFile(d.built.hash);
       const arrive = (loaded: THREE.Object3D | null, late: boolean): void => {
         if (!loaded || this.disposed) return;
-        this.land(mountExport(loaded), inner, carrier, late);
+        const node = mountExport(loaded);
+        this.land(node, inner, carrier, late);
+        this.addGlowPiece(inner, node, carrier);
       };
       const ready = decodedFile(file);
       if (ready !== undefined) arrive(ready, false);
@@ -413,6 +512,9 @@ export class TreeLook {
     this.owned.length = 0;
     for (const m of this.ownedMaterials) m.dispose();
     this.ownedMaterials.length = 0;
+    this.lit.length = 0;
+    for (const p of this.glowPieces) p.light?.dispose();
+    this.glowPieces.length = 0;
     this.holders.length = 0;
     this.mushrooms.length = 0;
     this.objects.clear();

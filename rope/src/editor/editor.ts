@@ -264,6 +264,7 @@ import { compose3D, ENVIRONMENT_FIELDS, invert3D, is3D, lookNodes, newNodeId, po
 import { materialLabel } from "../formation/materialLayer";
 import { readClipboard, writeClipboard } from "./clipboard";
 import { FormationJobs, mountJobsPanel } from "./formationJobs";
+import { LightBakeButton } from "./lightBake";
 import { addShapeToGuide, applyJobResult, buildFormationSection, createBackdrop, guideCentre, requestFormationBuild, SHAPE_KINDS, type FormationHost } from "./formationPanel";
 import { enclosingItem } from "./formationEdit";
 import { formationHash, isStale, newFormationId } from "../formation/recipe";
@@ -1395,6 +1396,11 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
   // alone. A view setting like
   // `reflectionsOn`.
   let blenderSceneShown = viewSettings.scene;
+  // The level's baked light, and the glow-light preview that stands in for
+  // it without a bake (render3d/glowLights.ts). View settings like
+  // `reflectionsOn`: neither changes the level.
+  let bakedLightShown = viewSettings.bakedLight;
+  let glowLightsShown = viewSettings.glowLights;
   // A remembered toggle may open off, which the renderer has to be told once;
   // it keeps each across every rebuild after.
   if (scene3d) {
@@ -1405,6 +1411,8 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
     scene3d.setWaterShown(waterShown);
     scene3d.setRootsShown(rootsShown);
     scene3d.setSceneShown(blenderSceneShown);
+    scene3d.setBakedLightShown(bakedLightShown);
+    scene3d.setGlowLightsShown(glowLightsShown);
   }
   const gridStep = 0.05; // snap spacing: fixed 5 cm (half the backdrop's 10 cm minor grid)
   let currentName: string | null = null;
@@ -1413,6 +1421,9 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
   // to clear `dirty` on a model that has moved on under it, and so the 3D scene
   // knows to rebuild (see `syncEditorScene`).
   let modelRev = 0;
+  // The Decorations dock's "Bake light" (editor/lightBake.ts), told of every
+  // change to the level; made with the dock, below.
+  let lightBakeBtn: LightBakeButton | null = null;
   let saveError: string | null = null;
   // Where sprung bodies rest, for the canvas's settled ghosts (see
   // `settledGhosts` in model.ts). Cached per model revision because computing
@@ -2321,6 +2332,7 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
     // Mutated in place by the top bar's lens fields exactly as `cam` and
     // `light` are, so a snapshot sharing it would alias the state it restores.
     camera: m.camera ? { ...m.camera } : undefined,
+    bakedLight: m.bakedLight ? { ...m.bakedLight } : undefined,
     meta: { ...m.meta },
   });
   const resetHistory = (): void => {
@@ -4193,6 +4205,7 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
     scheduleAutosave();
     savePrefabSoon();
     updateTitle();
+    lightBakeBtn?.refresh();
   }
 
   // The one way to replace the model WHOLESALE (New, Load, undo/redo). It exists
@@ -4204,6 +4217,7 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
   function replaceModel(next: EdModel): void {
     model = next;
     modelRev++;
+    lightBakeBtn?.refresh();
   }
 
   // The edit-mode scene, rebuilt from the model whenever it has changed. It goes
@@ -5838,7 +5852,31 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
     writeViewSetting("collision", v);
   });
   collisionChk.title = "Draw the collision outlines over the rocks, for reference (they are edited in 2D)";
-  decorationsDock.append(toolGroup("Show"), collisionChk, toolheadDivider(), growStaleBtn);
+  // BAKE LIGHT (editor/lightBake.ts): the light the level's glowing
+  // decorations and models throw, baked; recorded in the level when it lands.
+  lightBakeBtn = new LightBakeButton({
+    jobs: formationJobs,
+    level: () => scaleLevelTree(toTree(model), PIXELS_PER_METER),
+    current: () => model.bakedLight,
+    record: (ref) => {
+      model.bakedLight = ref;
+      markDirty();
+    },
+    blocked: () => {
+      if (prefabMode) return "a prefab is lit by the level it is placed in";
+      const building = [...formationJobs.jobs.values()].some((j) => j.kind !== "light" && (j.state === "queued" || j.state === "running"));
+      return building ? "rocks or decorations are still building" : null;
+    },
+    behind: () => {
+      const rocks = staleFormations().length;
+      const grown = staleDecorations(false).length;
+      const parts = [rocks ? `${rocks} rock${rocks === 1 ? "" : "s"} not generated as asked` : "", grown ? `${grown} decoration${grown === 1 ? "" : "s"} not grown as asked` : ""];
+      return parts.filter(Boolean).join(", ") || null;
+    },
+    label: () => currentName ?? "level",
+  });
+  decorationsDock.append(toolGroup("Show"), collisionChk, toolheadDivider(), growStaleBtn, lightBakeBtn.el);
+  lightBakeBtn.refresh();
 
   // THE TEXTURING WORKSPACE'S DOCK (docs/formations.md "Material layers"):
   // the material library - pick a material, drag on any generated rock - the
@@ -6374,6 +6412,22 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
     sceneChk.title =
       "Draw the bodies' look - their formations, decorations and models - here and in ▶ Test. Untick to see the collision and what the game draws itself (water, belts, chains, lights, the ball) on their own; a hidden look is not picked or dropped onto. An editor setting: the game always draws it.";
     testRow.append(sceneChk);
+    const bakedLightChk = checkbox("baked light", bakedLightShown, (v) => {
+      bakedLightShown = v;
+      scene3d.setBakedLightShown(v);
+      writeViewSetting("bakedLight", v);
+    });
+    bakedLightChk.title =
+      "Draw the level's baked light - what its glowing decorations and models throw on the rocks, the ball and the plants, baked by Bake light (Decorations workspace) - here and in ▶ Test. Untick to compare the level without it. An editor setting: the game always draws it.";
+    testRow.append(bakedLightChk);
+    const glowLightsChk = checkbox("glow lights", glowLightsShown, (v) => {
+      glowLightsShown = v;
+      scene3d.setGlowLightsShown(v);
+      writeViewSetting("glowLights", v);
+    });
+    glowLightsChk.title =
+      "A quick preview of what the glowing decorations and models light, with no bake: one point light each, at the middle of its glow, as bright and coloured as its emission (at the bake's gain), reaching as far as the bake looks. It casts no shadow, so it shines through the rock it grows on; untick baked light to judge one at a time. An editor setting, here and in ▶ Test: nothing is written into the level, and the game never draws it.";
+    testRow.append(glowLightsChk);
     const fogChk = checkbox("fog in editor", fogInEditor, (v) => {
       fogInEditor = v;
       writeViewSetting("fog", v);

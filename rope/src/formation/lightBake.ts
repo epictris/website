@@ -1,0 +1,239 @@
+// A LEVEL'S BAKED LIGHT (docs/lighting-and-surfaces.md, "Baked emission"):
+// the light its glowing decorations and models throw, baked once in Cycles
+// by the job runner (scripts/light-bake.ts, tools/blender/light_bake.py) and
+// drawn from the store.
+//
+// What is baked is what the renderer draws, placed where it draws it: every
+// formation, decoration and model of the level that stands still, each the
+// one file the game loads (`formationServedFile`, `decorationFile`,
+// `modelFile`), with the matrix `TreeLook` gives it, in three's world. That
+// list is the MANIFEST, and its hash names the bake (`lightBakeHash`): a
+// level whose manifest has changed since its bake - a rock moved, a mushroom
+// grown again - has a stale bake, which the editor says.
+//
+// Two things come back (`LightBakeResult`):
+//
+// - a LIGHTMAP for every rock the light reaches, in the rock's PAINT UV
+//   (formation_export.py `paint_unwrap`): the first UV map of the iteration
+//   mesh and of every tier of a bake, so one map lights the rock whichever look
+//   is drawn, as a texture layer does (`render3d/paintLayers.ts`);
+// - a PROBE FIELD (`render3d/bakedLighting.ts`) for everything else: the ball,
+//   its chain, vines, plants, models, and the emitters themselves.
+//
+// Left out:
+// - Whatever a moving body carries (a rigid body, a mover, a breakable): its
+//   light would stay where it was baked. It takes the field like the ball.
+// - The glow of whatever a WAKING light drives (`render3d/glow.ts`): dark
+//   until the ball comes near, so it throws its light through the waking
+//   light, not the bake. It still stands in the bake, as an occluder.
+// - Lamps (`Light3D`): drawn live by the light rig.
+//
+// A BOUNCY MUSHROOM (`render3d/proceduralMushroom.ts`) has no file: the
+// renderer builds it from its parameters, and so does the bake
+// (scripts/mushroomGlb.ts), so it glows into the bake like any decoration.
+
+import * as THREE from "three";
+import { isMover, type LevelBodyData, type LevelSource } from "../level/levelFormat";
+import { normalizeLevelData, scaleNormalized } from "../level/levelFormat";
+import { PX } from "../engine/units";
+import { formationDataOf, isBodyNode, lookNodes, poseOfFrame, type DecorationNode, type FormationNode, type LevelNode, type ModelNode } from "../level/nodes";
+import type { LightObjectData } from "../level/levelFormat";
+import { body3dMatrix } from "../render3d/space";
+import { isWaking } from "../render3d/glow";
+import { modelFile } from "../render3d/models";
+import modelAssets from "../render3d/modelAssets.json";
+import { mushroomParameters, type MushroomParameters } from "../level/mushroom";
+import { objectDepth } from "../level/buildBodies";
+import { formationServedFile } from "./bundle";
+import { decorationFile, isTextureLayer } from "./decoration";
+import { decorationDelta } from "./decorationFrame";
+import { canonical } from "./recipe";
+import { sha256Hex } from "./sha256";
+import { FORMATION_STORE } from "./store";
+
+// Bumped when what a bake makes from the same manifest changes (the Blender
+// side's gain, samples, encoding): every bake made before is then stale.
+// 2: 256 samples (was 64). 3: a dense probe field (0.3 m round the emitters,
+// probes inside rock filled from outside), in its own binary file; bouncy
+// mushrooms glow into the bake.
+export const LIGHT_BAKE_VERSION = 3;
+// Cycles samples per lightmap texel and probe (emission_bake.py's adaptive
+// sampling stops a texel early once it is clean). A setting of the bake, not
+// of the manifest: changing it is a new LIGHT_BAKE_VERSION. At 64, OIDN made
+// the faint spill on a ledge's underside into wormy green blotches (seen in
+// the editor close up, 2026-11-29); 256 is smooth, at 1.5x the bake time.
+export const LIGHT_BAKE_SAMPLES = 256;
+
+export const LIGHT_FILE = "light.json";
+
+// One placed file of the bake's scene.
+export interface LightBakePiece {
+  // The node it is drawn for.
+  id: string;
+  kind: "formation" | "decoration" | "model" | "mushroom";
+  // The store path the renderer loads (`/generated/...`, `/models/...`); a
+  // bouncy mushroom's names its shape (`mushroomBakeFile`), which the bake
+  // builds from `mushroom` as the renderer does (scripts/mushroomGlb.ts).
+  file: string;
+  mushroom?: MushroomParameters;
+  // Where it is drawn: three's world matrix, column-major (`Matrix4.elements`).
+  matrix: number[];
+  // Whether its own emission lights the bake (false: a waking light drives it).
+  glow: boolean;
+  // A formation's build hash: its lightmap is laid in this build's paint UV.
+  formation?: string;
+  // A model's pinned content (`modelAssets.json`), where it has one: a model
+  // is stored by name, so its name alone would not notice it changing.
+  sha256?: string;
+}
+
+export interface LightBakeManifest {
+  version: number;
+  pieces: LightBakePiece[];
+}
+
+// One lit rock: the map, and the range its log encoding was written over
+// (tools/blender/lightmap_encoding.py; `render3d/bakedLighting.ts` decodes).
+export interface LightBakeLightmap {
+  id: string;
+  formation: string;
+  file: string;
+  range: number;
+  side: number;
+}
+
+export interface LightBakeField {
+  version: 1;
+  min: [number, number, number];
+  max: [number, number, number];
+  size: [number, number, number];
+  file: string;
+}
+export const LIGHT_FIELD_FILE = "field.bin";
+
+// What `light.json` in the store holds.
+export interface LightBakeResult {
+  version: number;
+  hash: string;
+  lightmaps: LightBakeLightmap[];
+  // The probe field's grid (`BakedFieldData` without its coefficients, which
+  // are `file`, little-endian float32), or null when nothing glows.
+  field: LightBakeField | null;
+  // How many emitting meshes the bake found, and how long it took.
+  emitters: number;
+  seconds: number;
+  builtAt: string;
+  // What the bake could not do (a rock generated before the paint UV).
+  warnings: string[];
+}
+
+export type { BakedLightRef } from "../level/levelFormat";
+
+export function lightBakeFile(hash: string): string {
+  return `${FORMATION_STORE}/${hash}/${LIGHT_FILE}`;
+}
+
+// A lit rock's map in the bake's folder, by its node's id. A node's own id is
+// `[A-Za-z0-9_-]` (`mint`); one inside a prefab instance is its path of ids,
+// `/`-joined, and a dot (in no id) stands for the slash.
+export const LIGHTMAP_FILE = /^lightmap-[A-Za-z0-9_.-]+\.png$/;
+export function lightmapFileName(id: string): string {
+  return `lightmap-${id.replaceAll("/", ".")}.png`;
+}
+
+// A bouncy mushroom's shape, as the bake's name for the GLB it builds: its
+// parameters, which are all the mesh depends on.
+export function mushroomBakeFile(p: MushroomParameters): string {
+  return `mushroom:${sha256Hex(JSON.stringify(canonical(p))).slice(0, 16)}`;
+}
+
+export function lightBakeHash(m: LightBakeManifest): string {
+  return sha256Hex(JSON.stringify(canonical(m)));
+}
+
+const pins = modelAssets as Record<string, { sha256?: string }>;
+
+// The level's manifest. `raw` is the level as it is on disk or in the editor
+// (pixels); placement is in metres, as the renderer draws it.
+export function lightBakeManifest(raw: LevelSource): LightBakeManifest {
+  const data = scaleNormalized(normalizeLevelData(raw), PX);
+  const tree = data.tree ?? [];
+  const bodies = new Map<string, LevelBodyData>();
+  for (const b of data.bodies) if (b.node) bodies.set(b.node.id, b);
+  const glows = carrierGlows(tree);
+  const pieces: LightBakePiece[] = [];
+  const formationMatrix = new Map<string, THREE.Matrix4>();
+  for (const p of lookNodes(tree)) {
+    const body = p.body ? bodies.get(p.body) : undefined;
+    // A body the build made nothing of (a disabled shape's) is drawn where it
+    // was authored, which is where it stays.
+    if (body && moves(body)) continue;
+    const glow = glows.get(p.node.id) ?? true;
+    const world = body3dMatrix(poseOfFrame(p.world));
+    if (p.node.type === "Formation3D") {
+      const n = p.node as FormationNode;
+      const served = formationServedFile(formationDataOf(n));
+      if (!served || !n.built) continue;
+      const m = world.clone().scale(new THREE.Vector3().setScalar(n.placedScale ?? 1));
+      formationMatrix.set(n.id, m);
+      pieces.push({ id: n.id, kind: "formation", file: served.path, matrix: m.toArray(), glow, formation: n.built.hash });
+    } else if (p.node.type === "Decoration3D") {
+      const n = p.node as DecorationNode;
+      const rock = p.formation ? formationMatrix.get(p.formation) : undefined;
+      if (!rock || !n.built || isTextureLayer(n)) continue;
+      const m = rock.clone().multiply(decorationDelta(n));
+      pieces.push({ id: n.id, kind: "decoration", file: decorationFile(n.built.hash), matrix: m.toArray(), glow });
+    } else if (p.node.type === "Model3D") {
+      const n = p.node as ModelNode;
+      const holder = new THREE.Object3D();
+      holder.position.set(0, 0, objectDepth(n.z, 0));
+      holder.rotation.set(n.rotX ?? 0, n.rotY ?? 0, 0, "YXZ");
+      holder.scale.setScalar(n.scale ?? 1);
+      holder.updateMatrix();
+      const m = world.clone().multiply(holder.matrix);
+      // A bouncy mushroom is built by the renderer from its parameters
+      // (proceduralMushroom.ts), and by the bake from the same.
+      const mushroom = mushroomParameters(n.model, n.mushroom);
+      if (mushroom) {
+        pieces.push({ id: n.id, kind: "mushroom", file: mushroomBakeFile(mushroom), mushroom, matrix: m.toArray(), glow });
+        continue;
+      }
+      const sha = pins[n.model]?.sha256;
+      pieces.push({ id: n.id, kind: "model", file: modelFile(n.model), matrix: m.toArray(), glow, ...(sha ? { sha256: sha } : {}) });
+    }
+  }
+  return { version: LIGHT_BAKE_VERSION, pieces };
+}
+
+// A body that will not be where it was baked.
+function moves(b: LevelBodyData): boolean {
+  return b.kind === "rigid" || isMover(b) || b.breakForce !== undefined;
+}
+
+// Whether each look node's emission is its own (true) or a waking light's
+// (false), by the rule `TreeLook` drives emission with: the carrier is the
+// nearest body above the node, or the top-level node it hangs from, and a
+// waking light anywhere in it (but not in a body below) drives everything
+// it carries.
+function carrierGlows(tree: readonly LevelNode[]): Map<string, boolean> {
+  const out = new Map<string, boolean>();
+  const walk = (list: readonly LevelNode[], glow: boolean | null): void => {
+    for (const n of list) {
+      if (n.disabled) continue;
+      const own = isBodyNode(n) || glow === null ? !hasWakingLight(n) : glow;
+      out.set(n.id, own);
+      if (n.children) walk(n.children, own);
+    }
+  };
+  walk(tree, null);
+  return out;
+}
+
+function hasWakingLight(n: LevelNode): boolean {
+  for (const c of n.children ?? []) {
+    if (c.disabled || isBodyNode(c)) continue;
+    if (c.type === "Light3D" && isWaking(c as unknown as LightObjectData)) return true;
+    if (hasWakingLight(c)) return true;
+  }
+  return false;
+}

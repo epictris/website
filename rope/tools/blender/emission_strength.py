@@ -1,7 +1,13 @@
 """Shared emission gain and reversible Cycles viewport compensation."""
+import json
+from pathlib import Path
+
 import bpy
 
-GAIN = 50.0
+# What emission casts onto other surfaces, over what it shows: the bake's
+# (emission_bake.py) and the editor's glow-light preview's
+# (src/render3d/glowLights.ts), from the one file.
+GAIN = float(json.loads((Path(__file__).parent / "emission_gain.json").read_text())["gain"])
 PREFIX = 'Game emission gain / '
 MARKER = 'game_emission_gain'
 

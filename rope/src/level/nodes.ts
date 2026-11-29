@@ -35,6 +35,7 @@ import { dmath } from "../engine/dmath";
 import { scaleFormation, scaleNormalized, scaleObject } from "./levelFormat";
 import type {
   AnchorObjectData,
+  BakedLightRef,
   CameraPathData,
   TrackData,
   CameraRegionData,
@@ -355,6 +356,8 @@ export interface LevelTree {
   // What is behind everything (`EnvironmentData.backgroundColor`): the
   // letterbox and the horizon. Absent is the page's own.
   background?: string;
+  // The level's baked light (`BakedLightRef`, the editor's "Bake light").
+  bakedLight?: BakedLightRef;
   // FORMAT 3 ONLY, read by `upgradeTree` and never written: the level's light
   // as one block, and fog everywhere unless `fogMasked` kept it to the fog
   // regions. Format 4 holds them as `Sun` / `Environment` nodes and as each
@@ -1024,6 +1027,7 @@ export function migrateToTree(data: LevelData, opts: MigrateOptions): LevelTree 
     ...(data.meta ? { meta: data.meta } : {}),
     ...(data.environment ? { environment: data.environment } : {}),
     ...(data.camera ? { camera: data.camera } : {}),
+    ...(data.bakedLight ? { bakedLight: data.bakedLight } : {}),
     ...(data.fogRegions !== undefined ? { fogMasked: true } : {}),
     nodes,
   });
@@ -1719,6 +1723,7 @@ export function compileLevel(
       : {}),
     ...environmentOf(sun, environmentNode, tree.background),
     ...(tree.camera ? { camera: tree.camera } : {}),
+    ...(tree.bakedLight ? { bakedLight: tree.bakedLight } : {}),
   };
   if (!player) problems.push("the level has no Spawn2D");
   for (const b of [...ordered, ...gathered]) nodeOf.set(b.data, b.node);
