@@ -10,7 +10,8 @@
     "zOffset": 0
   },
   "bakedLight": {
-    "hash": "7b472161f7eceee8f97bce613f6d156936b70d7100cf662a0eedaa1801cf57b5"
+    "hash": "73b73e8c42efc3e18aea34c9bff53ccbcc4e497f4eab3b733d9db6bb51d5c7ec",
+    "quality": "draft"
   },
   "nodes": [
     {
@@ -337,8 +338,8 @@
           "type": "Anchor2D",
           "id": "184",
           "name": "Anchor4",
-          "x": 254.66246967938702,
-          "y": -46.819083786704184
+          "x": 252.61816542012028,
+          "y": -41.175577597110276
         },
         {
           "type": "Anchor2D",
@@ -11425,15 +11426,15 @@
       "id": "vbco5qjm",
       "name": "Shelter",
       "locked": true,
-      "x": 6627.500000000001,
-      "y": 205.00000000000006,
+      "x": 6652.926317481344,
+      "y": 127.72980452655523,
       "rot": 0,
       "shape": {
         "kind": "rect",
         "w": 5625,
         "h": 3580.0000000000005
       },
-      "front": 100
+      "front": 200
     },
     {
       "type": "FogRegion2D",

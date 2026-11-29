@@ -55,14 +55,47 @@ import { FORMATION_STORE } from "./store";
 // side's gain, samples, encoding): every bake made before is then stale.
 // 2: 256 samples (was 64). 3: a dense probe field (0.3 m round the emitters,
 // probes inside rock filled from outside), in its own binary file; bouncy
-// mushrooms glow into the bake.
-export const LIGHT_BAKE_VERSION = 3;
-// Cycles samples per lightmap texel and probe (emission_bake.py's adaptive
-// sampling stops a texel early once it is clean). A setting of the bake, not
-// of the manifest: changing it is a new LIGHT_BAKE_VERSION. At 64, OIDN made
-// the faint spill on a ledge's underside into wormy green blotches (seen in
-// the editor close up, 2026-11-29); 256 is smooth, at 1.5x the bake time.
-export const LIGHT_BAKE_SAMPLES = 256;
+// mushrooms glow into the bake. 4: the quality is the bake's own (and, until
+// it was taken out the same day, a Final baked only the faces the light
+// reached). 5: every glowing mesh lights the bake simplified
+// (light_bake.py `simplify_emitters`).
+export const LIGHT_BAKE_VERSION = 5;
+
+// A bake's QUALITY, chosen per bake in the editor: a quick one to iterate
+// with, the finished one to keep. Each is a set of the bake's own settings,
+// and part of what the bake is (`lightBakeHash`), so a draft and a final of
+// the same level are two bakes and either can be drawn. Changing a preset's
+// numbers is a new LIGHT_BAKE_VERSION.
+//
+// - samples: Cycles samples per lightmap texel and probe (adaptive sampling
+//   stops a texel early once it is clean). At 64 OIDN made the faint spill on
+//   a ledge's underside into wormy green blotches, seen close up in the editor
+//   (2026-11-29); 256 is smooth.
+// - mapScale: the lightmap's side is the rock's paint UV side over this. The
+//   paint UV's islands are packed 2 texels apart at its own side, so under
+//   it a texel can straddle two islands and light bleeds across the seam:
+//   fine to iterate with, not to keep.
+// - fieldSpacing: metres between the probe field's probes (wider only past
+//   its cap, light_bake.py FIELD_CAP).
+export type LightBakeQuality = "draft" | "preview" | "final";
+export interface LightBakeSettings {
+  samples: number;
+  mapScale: number;
+  fieldSpacing: number;
+}
+export const LIGHT_BAKE_QUALITIES: Readonly<Record<LightBakeQuality, LightBakeSettings>> = {
+  draft: { samples: 32, mapScale: 4, fieldSpacing: 0.6 },
+  preview: { samples: 64, mapScale: 2, fieldSpacing: 0.45 },
+  final: { samples: 256, mapScale: 1, fieldSpacing: 0.3 },
+};
+export const LIGHT_BAKE_QUALITY_LABELS: Readonly<Record<LightBakeQuality, string>> = {
+  draft: "Draft",
+  preview: "Preview",
+  final: "Final",
+};
+export function isLightBakeQuality(q: unknown): q is LightBakeQuality {
+  return q === "draft" || q === "preview" || q === "final";
+}
 
 export const LIGHT_FILE = "light.json";
 
@@ -115,6 +148,7 @@ export const LIGHT_FIELD_FILE = "field.bin";
 export interface LightBakeResult {
   version: number;
   hash: string;
+  quality: LightBakeQuality;
   lightmaps: LightBakeLightmap[];
   // The probe field's grid (`BakedFieldData` without its coefficients, which
   // are `file`, little-endian float32), or null when nothing glows.
@@ -147,8 +181,15 @@ export function mushroomBakeFile(p: MushroomParameters): string {
   return `mushroom:${sha256Hex(JSON.stringify(canonical(p))).slice(0, 16)}`;
 }
 
-export function lightBakeHash(m: LightBakeManifest): string {
+// What the bake saw: the level's static look. A level whose manifest hash has
+// changed since its bake has an out-of-date bake, whatever its quality.
+export function lightManifestHash(m: LightBakeManifest): string {
   return sha256Hex(JSON.stringify(canonical(m)));
+}
+
+// The bake itself, the store folder it is in: what it saw at a quality.
+export function lightBakeHash(m: LightBakeManifest, quality: LightBakeQuality): string {
+  return sha256Hex(JSON.stringify(canonical({ manifest: lightManifestHash(m), quality, settings: LIGHT_BAKE_QUALITIES[quality] })));
 }
 
 const pins = modelAssets as Record<string, { sha256?: string }>;

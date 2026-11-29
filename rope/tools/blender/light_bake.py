@@ -50,6 +50,123 @@ FIELD_REACH = 3
 FIELD_SPACING = .3
 FIELD_CAP = 32768
 FIELD_FILE = "field.bin"
+# The lightmap's side is the paint UV's over this (the quality's `mapScale`),
+# and never under MIN_MAP.
+MAP_SCALE = 1
+MIN_MAP = 128
+
+
+# The most triangles a glowing mesh keeps in the bake (`simplify_emitters`).
+EMITTER_TRIANGLES = 2000
+
+
+def simplify_emitters(emitters, log, budget=EMITTER_TRIANGLES):
+    """Every glowing mesh of the bake's scene - a bouncy mushroom, a patch of
+    glowing decoration, an emissive model - cut down to `budget` triangles
+    (Blender's collapse decimation, which carries the UVs and vertex colours
+    the emission is read through across), in place of its own mesh.
+
+    Cycles samples a glowing mesh's light triangle by triangle (its light
+    tree), so what an emitter costs the bake goes with its triangles, not
+    with how much light it gives: the river's 25 bouncy mushrooms are some
+    42,000 each, about a million glowing triangles for what is, from a rock a
+    metre off, 25 small lamps. Decimated, each keeps its shape and its spread
+    of emission, and stands in the scene, blocking and bouncing, as before.
+    The game draws the full mesh; only the bake's light comes from this one.
+
+    What decimation does lose is some glowing area where the surface is
+    finely folded - a bouncy mushroom's gills, bright ridges between dark
+    troughs, kept 95% of their power (2026-11-29), and the maps came out 2-5%
+    dim. So each material's emission is scaled by the power its faces
+    emitted before over what they emit after (`emitted_power`), and every
+    emitter lights the bake with the power it has in the game."""
+    before = after = 0
+    for ob in emitters:
+        me = ob.data
+        me.calc_loop_triangles()
+        tris = len(me.loop_triangles)
+        before += tris
+        if tris <= budget:
+            after += tris
+            continue
+        power = emitted_power(ob)
+        mod = ob.modifiers.new("light emitter", "DECIMATE")
+        mod.decimate_type = "COLLAPSE"
+        mod.ratio = budget / tris
+        mod.use_collapse_triangulate = True
+        bpy.context.view_layer.update()
+        simple = bpy.data.meshes.new_from_object(ob.evaluated_get(bpy.context.evaluated_depsgraph_get()))
+        ob.modifiers.remove(mod)
+        ob.data = simple
+        if me.users == 0:
+            bpy.data.meshes.remove(me)
+        kept = emitted_power(ob)
+        for slot_index, slot in enumerate(ob.material_slots):
+            if slot.material and power.get(slot_index, 0) > 0 and kept.get(slot_index, 0) > 0:
+                # A copy: an imported file's materials may be another's too.
+                slot.material = slot.material.copy()
+                scale_emission(slot.material, power[slot_index] / kept[slot_index])
+        simple.calc_loop_triangles()
+        after += len(simple.loop_triangles)
+    log(f"emitters: {len(emitters)} glowing meshes, {before:,} triangles, {after:,} as the bake lights with")
+
+
+def emitted_power(ob):
+    """What each material of `ob` emits, up to its own emission colour and
+    strength, by material index: the area of its faces, times their vertex
+    colour where the emission follows it (`emit_by_vertex_colour`). A map
+    read through the UVs is carried across by the decimation and taken as it
+    is."""
+    me = ob.data
+    me.calc_loop_triangles()
+    n = len(me.loop_triangles)
+    if not n:
+        return {}
+    tri = np.empty(n * 3, np.int32)
+    me.loop_triangles.foreach_get("vertices", tri)
+    tri = tri.reshape(-1, 3)
+    loops = np.empty(n * 3, np.int32)
+    me.loop_triangles.foreach_get("loops", loops)
+    loops = loops.reshape(-1, 3)
+    mat = np.empty(n, np.int32)
+    me.loop_triangles.foreach_get("material_index", mat)
+    co = np.empty(len(me.vertices) * 3, np.float64)
+    me.vertices.foreach_get("co", co)
+    co = co.reshape(-1, 3)
+    area = np.linalg.norm(np.cross(co[tri[:, 1]] - co[tri[:, 0]], co[tri[:, 2]] - co[tri[:, 0]]), axis=1) / 2
+    paint = None
+    if len(me.color_attributes):
+        attr = me.color_attributes[0]
+        col = np.empty(len(attr.data) * 4, np.float32)
+        attr.data.foreach_get("color", col)
+        col = col.reshape(-1, 4)[:, :3].mean(axis=1)
+        paint = col[loops if attr.domain == "CORNER" else tri].mean(axis=1)
+    out = {}
+    for i, slot in enumerate(ob.material_slots):
+        sel = mat == i
+        if not sel.any():
+            continue
+        follows = paint is not None and slot.material is not None and slot.material.get("emissionByVertexColor")
+        out[i] = float((area[sel] * (paint[sel] if follows else 1)).sum())
+    return out
+
+
+def scale_emission(mat, k):
+    """Multiply `mat`'s emission strength by `k`, linked or not."""
+    nt = mat.node_tree
+    for node in list(nt.nodes):
+        key = "Emission Strength" if node.type == "BSDF_PRINCIPLED" else "Strength" if node.type == "EMISSION" else None
+        if key is None:
+            continue
+        socket = node.inputs[key]
+        if socket.is_linked:
+            scale = nt.nodes.new("ShaderNodeMath")
+            scale.operation = "MULTIPLY"
+            scale.inputs[1].default_value = k
+            nt.links.new(socket.links[0].from_socket, scale.inputs[0])
+            nt.links.new(scale.outputs[0], socket)
+        else:
+            socket.default_value *= k
 
 
 def emit_by_vertex_colour(meshes):
@@ -163,7 +280,8 @@ def rock(meshes, piece):
     ob = bpy.context.view_layer.objects.active if len(meshes) > 1 else meshes[0]
     ob.name = f"rock {piece['id']}"
     ob["light_rock"] = piece["id"]
-    ob["light_side"] = paint_side(piece)
+    # The paint UV's side, over the quality's scale.
+    ob["light_side"] = max(MIN_MAP, paint_side(piece) // MAP_SCALE)
     return ob
 
 
@@ -213,9 +331,14 @@ def main():
     out.mkdir(parents=True, exist_ok=True)
     t0 = time.monotonic()
     scene = bpy.context.scene
+    settings = spec.get("settings", {})
     for key in ("samples", "noise_threshold"):
-        if key in spec.get("settings", {}):
-            scene["game_light_" + key] = spec["settings"][key]
+        if key in settings:
+            scene["game_light_" + key] = settings[key]
+    # The quality's (src/formation/lightBake.ts LIGHT_BAKE_QUALITIES).
+    global MAP_SCALE
+    MAP_SCALE = int(settings.get("map_scale", 1))
+    field_spacing = float(settings.get("field_spacing", FIELD_SPACING))
     clear_scene()
 
     phase("scene", f"{len(spec['pieces'])} pieces")
@@ -263,23 +386,51 @@ def main():
     a, b = emitter_box(emitters, FIELD_REACH)
     scene["game_probe_min"] = [float(a[0]), float(a[2]), float(-b[1])]
     scene["game_probe_max"] = [float(b[0]), float(b[2]), float(-a[1])]
-    scene["game_probe_spacing"] = FIELD_SPACING
+    scene["game_probe_spacing"] = field_spacing
     scene["game_probe_cap"] = FIELD_CAP
 
-    phase("bake", f"{len(reached)} rocks")
-    maps, field = emission_bake.bake(objects, set(), log, prepare_receiver=paint_uv_target, receivers=reached, solids=solids)
+    # A rock whose surroundings are as they were at an earlier bake takes
+    # that bake's map (`RockCache`); it still stands in this one.
+    cache = RockCache(settings["cache"], spec["pieces"], objects, settings) if settings.get("cache") else None
+    cached = {}
+    if cache is not None:
+        for ob in reached:
+            hit = cache.get(ob)
+            if hit is not None:
+                cached[ob.name] = hit
+        log(f"{len(cached)} of {len(reached)} rocks from the cache")
+    receivers = [ob for ob in reached if ob.name not in cached]
+
+    # What glows, made light enough to light with (`simplify_emitters`):
+    # after the cache's keys, which name the pieces as the level has them.
+    started = time.monotonic()
+    simplify_emitters(emitters, log, int(settings.get("emitter_triangles", EMITTER_TRIANGLES)))
+    log(f"emission timing: simplify the emitters {time.monotonic() - started:.1f}s")
+
+    phase("bake", f"{len(receivers)} rocks")
+    maps, field = emission_bake.bake(objects, set(), log, prepare_receiver=paint_uv_target, receivers=receivers, solids=solids)
 
     phase("write")
     lightmaps = []
     for ob in reached:
-        image, mat = lightmap_of(ob)
-        if image is None:
+        if ob.name in cached:
+            hit = cached[ob.name]
+            if hit.get("map"):
+                name = f"map-{len(lightmaps)}.png"
+                import shutil
+                shutil.copyfile(hit["map"], out / name)
+                lightmaps.append({"id": ob["light_rock"], "file": name, "range": hit["range"], "side": hit["side"]})
             continue
-        px = np.empty(image.size[0] * image.size[1] * 4, np.float32)
-        image.pixels.foreach_get(px)
+        image, mat = lightmap_of(ob) if ob in receivers else (None, None)
+        px = None
+        if image is not None:
+            px = np.empty(image.size[0] * image.size[1] * 4, np.float32)
+            image.pixels.foreach_get(px)
         # All but black: the light never reached it (a dark side, a far rock).
-        if float(px.reshape(-1, 4)[:, :3].max()) < 1 / 255:
+        if px is None or float(px.reshape(-1, 4)[:, :3].max()) < 1 / 255:
             log(f"{ob.name}: unlit, no map")
+            if cache is not None:
+                cache.put(ob)
             continue
         # By place, not id: an id inside a prefab instance holds a slash.
         name = f"map-{len(lightmaps)}.png"
@@ -287,6 +438,8 @@ def main():
         image.file_format = "PNG"
         image.save()
         lightmaps.append({"id": ob["light_rock"], "file": name, "range": maps[mat.name]["range"], "side": image.size[0]})
+        if cache is not None:
+            cache.put(ob, out / name, maps[mat.name]["range"], image.size[0])
     header = None
     if field is not None:
         # Binary: a dense field is tens of thousands of probes, 27 numbers each.
@@ -294,6 +447,96 @@ def main():
         header = {k: v for k, v in field.items() if k != "coefficients"} | {"file": FIELD_FILE}
     (out / "result.json").write_text(json.dumps({"lightmaps": lightmaps, "field": header, "emitters": len(emitters), "warnings": warnings}))
     log(f"{len(lightmaps)} lightmaps, {'a' if field else 'no'} probe field; {time.monotonic() - t0:.1f}s")
+
+
+class RockCache:
+    """Each rock's map, kept by what it was baked from, so a bake re-bakes
+    only the rocks whose surroundings changed (docs/lighting-and-surfaces.md
+    "Baked emission").
+
+    A rock's key: the bake's code (these files, and Blender's version), the
+    quality's samples and map scale, the rock's map side, and every
+    piece of the scene - itself included - whose bounds come within
+    LIGHTMAP_REACH of the rock's: what lights it from within the reach that
+    gives it a map at all, and what stands between. A change farther away does not re-bake it;
+    light from past the reach is the bake's own approximation already.
+
+    An entry is a folder named by its key, written whole or not at all: a map
+    and its range and side, or a rock the light did not reach (no map).
+    Nothing in it is ever wrong for its key, so the folder can be cleared at
+    any time, and only costs bakes."""
+
+    CODE = ("light_bake.py", "emission_bake.py", "lightmap_encoding.py", "lightmap_denoise.py", "emission_strength.py",
+            "emission_gain.json", "native/src/fill.cpp")
+
+    def __init__(self, root, pieces, objects, settings):
+        import hashlib
+        self.root = Path(root)
+        here = Path(__file__).resolve().parent
+        digest = hashlib.sha256(bpy.app.version_string.encode())
+        for name in self.CODE:
+            digest.update(name.encode())
+            digest.update((here / name).read_bytes())
+        self.code = digest.hexdigest()
+        self.settings = {"samples": settings.get("samples"), "map_scale": settings.get("map_scale", 1),
+                         "emitter_triangles": int(settings.get("emitter_triangles", EMITTER_TRIANGLES))}
+        # What a piece is, without where its files were unpacked to.
+        self.pieces = {p["id"]: {k: v for k, v in p.items() if k not in ("glb", "rock")} for p in pieces}
+        by_piece = {}
+        for ob in objects:
+            pid = ob.get("light_piece")
+            if pid is None:
+                continue
+            pts = np.array([tuple(ob.matrix_world @ Vector(c)) for c in ob.bound_box])
+            lo, hi = pts.min(axis=0), pts.max(axis=0)
+            was = by_piece.get(pid)
+            by_piece[pid] = (lo, hi) if was is None else (np.minimum(was[0], lo), np.maximum(was[1], hi))
+        self.bounds = by_piece
+
+    def key(self, ob):
+        import hashlib
+        lo, hi = self.bounds[ob["light_piece"]]
+        lo, hi = lo - LIGHTMAP_REACH, hi + LIGHTMAP_REACH
+        near = sorted(pid for pid, (a, b) in self.bounds.items() if np.all(b >= lo) and np.all(a <= hi))
+        payload = {"code": self.code, "settings": self.settings, "side": int(ob["light_side"]), "rock": ob["light_rock"],
+                   "near": [self.pieces[pid] for pid in near if pid in self.pieces]}
+        return hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
+
+    def get(self, ob):
+        """The entry for `ob` as it is now, or None: {"map": path or None,
+        "range", "side"}."""
+        entry = self.root / self.key(ob)
+        try:
+            meta = json.loads((entry / "meta.json").read_text())
+        except (OSError, ValueError):
+            return None
+        if meta.get("map"):
+            meta["map"] = str(entry / meta["map"])
+            if not Path(meta["map"]).exists():
+                return None
+        return meta
+
+    def put(self, ob, image_path=None, range_=None, side=None):
+        import os
+        import shutil
+        key = self.key(ob)
+        entry = self.root / key
+        if entry.exists():
+            return
+        self.root.mkdir(parents=True, exist_ok=True)
+        stage = self.root / f".{key}.{os.getpid()}"
+        shutil.rmtree(stage, ignore_errors=True)
+        stage.mkdir()
+        meta = {"map": None}
+        if image_path is not None:
+            shutil.copyfile(image_path, stage / "map.png")
+            meta = {"map": "map.png", "range": range_, "side": side}
+        (stage / "meta.json").write_text(json.dumps(meta))
+        try:
+            os.replace(stage, entry)
+        except OSError:
+            # Another bake put the same entry first.
+            shutil.rmtree(stage, ignore_errors=True)
 
 
 def emitter_box(emitters, margin):

@@ -454,7 +454,40 @@ Left out of the scene: anything a moving body carries (a rigid body, a mover, a 
 A bouncy mushroom has no file - the renderer builds it from its parameters - so the bake builds it the same way (`scripts/mushroomGlb.ts`, [bouncy-mushrooms](bouncy-mushrooms.md#its-light)).
 Glow a **waking light** drives stays in the scene as an occluder but casts nothing: it is dark until the ball comes near and lights through its light.
 
-**The job** (`scripts/light-bake.ts`, kind `light` in the job runner, one GPU job at a time with rock and material bakes): the drawn files are unpacked into plain GLBs Blender's importer reads (`light-bake-prep.mjs`: meshopt decoded, dequantised, maps to PNG); `tools/blender/light_bake.py` builds the scene from them and runs `emission_bake.py` over it, the same bake the retired scene export used: a black world, every lamp hidden, every emitter at the cast gain (`tools/blender/emission_gain.json`, 50x what it shows), `LIGHT_BAKE_SAMPLES` adaptive samples, OIDN's lightmap denoiser.
+**The job** (`scripts/light-bake.ts`, kind `light` in the job runner, one GPU job at a time with rock and material bakes): the drawn files are unpacked into plain GLBs Blender's importer reads (`light-bake-prep.mjs`: meshopt decoded, dequantised, maps to PNG); `tools/blender/light_bake.py` builds the scene from them and runs `emission_bake.py` over it, the same bake the retired scene export used: a black world, every lamp hidden, every emitter at the cast gain (`tools/blender/emission_gain.json`, 50x what it shows), the quality's adaptive samples, OIDN's lightmap denoiser.
+
+**The quality is chosen per bake** (the picker beside the button, remembered per browser; `LIGHT_BAKE_QUALITIES`, `--quality` on the script):
+
+| | samples | lightmaps | probes apart |
+|---|---|---|---|
+| Draft | 32 | 1/4 the paint UV's side | 0.6 m |
+| Preview | 64 | 1/2 | 0.45 m |
+| Final | 256 | full | 0.3 m |
+
+The quality is part of what a bake is (`lightBakeHash` of the manifest's hash and the quality), so a Draft and a Final of the same level are two bakes, and the level records which it has (`bakedLight.quality`); the button says **Light baked (Draft)**, offers **Bake light (Final)** over an up-to-date Draft, and **Bake light (out of date)** only when what the bake saw has changed.
+Under full size a lightmap texel can straddle two of the paint UV's islands, which are packed two texels apart at its own side, so light can bleed across a rock's seams in a Draft or Preview: they are for iterating.
+At 64 samples OIDN made the faint spill on a ledge's underside into wormy green blotches close up; Final's 256 is smooth.
+
+**Every glowing mesh lights the bake simplified** (`light_bake.py` `simplify_emitters`, since bake version 5): cut to 2000 triangles (`EMITTER_TRIANGLES`) by Blender's collapse decimation, which carries the UVs and vertex colours its emission is read through, in place of its own mesh - a bouncy mushroom, a glowing decoration, an emissive model alike.
+Cycles samples a glowing mesh's light triangle by triangle (its light tree), so an emitter costs the bake by its triangles, not by the light it gives: the river's 25 bouncy mushrooms are some 42,000 triangles each.
+Decimated, an emitter keeps its shape and its spread of emission (a 16,000-triangle sphere cut to 2000 kept 99.9% of its area), and it still stands in the scene, blocking and bouncing; the game draws the full mesh.
+What decimation loses is glowing area where a surface is finely folded: a bouncy mushroom's gills, bright ridges between dark troughs, kept 95% of their power, and the rocks' maps came out 2-5% dim.
+So each material's emission strength is scaled by the power its faces emitted before over what they emit after (`emitted_power`: area, times the vertex paint where the emission follows it), and every emitter lights the bake with the power it has in the game (`test_light_bake.py`: an egg-crate sheet decimation leaves 10% of, made whole).
+Measured on the river's 25 bouncy mushrooms at Final (1.05 million glowing triangles, 150,000 simplified): 56 s to 48 s, the rocks' total light within 0.2-0.9% of the full meshes'; at Draft the whole bake is 12 s either way.
+
+**Baking only the faces the light reaches was tried and taken out** (2026-11-29).
+In the river 8% of the texels a bake wrote got any light at all, so a quick pass found the lit faces and only those were baked; but Cycles' adaptive sampling already stops early on a dark texel, and the quick pass cost about one bake's fixed setup.
+On the river slice with the GPU otherwise idle, two runs each: Draft 15 s without, 20 s with; Preview 32 s without, 50 s with; Final 113 s without, 101 s with - 11% at best, for a split of every rock and a light lost on faces too thin for the quick map to see.
+An earlier measurement had put Final at 172 s without; that run shared the GPU (its probe cards took 18 s, 4.7 s when idle), as any bake does while the game or the editor is drawing - compare bakes only with the probe-card time alike.
+
+**Each rock's map is cached** (`light_bake.py` `RockCache`, `.cache/light-bake-rocks/`, local; `--no-cache` on the script skips it), so a bake re-bakes only the rocks whose surroundings changed.
+A rock's key is the bake's code (the Python files and `fill.cpp`, and Blender's version), the quality's samples and map scale, the emitter budget, the rock's map side, and every piece of the scene - itself included - whose bounds come within 8 m (`LIGHTMAP_REACH`) of the rock's: what lights it from within the reach that gives it a map at all, and what stands between.
+A change farther away does not re-bake it.
+A cached rock stays in the scene as an occluder for the rest, and its map is copied from the cache; a rock the light did not reach is cached too, as no map.
+The probe field is always baked (a few seconds).
+On the river slice: a Draft from cold 27 s; the same again 4.7 s (every rock from the cache, maps byte-identical); one bouncy mushroom moved half a metre, 17 s (6 of 11 rocks re-baked).
+Every entry is right for its key, so the folder can be deleted at any time.
+
 It makes:
 
 - **A lightmap per lit rock, in its paint UV.** The paint UV (`formation_export.py` `paint_unwrap`) is the first UV map of the iteration mesh and of every tier, so one map lights the rock whichever look it draws, as texture layers do; it is packed at the paint map's own side (`FormationMeta.paintMap`, or asked of the stored rock for one built before it was recorded), so its island gaps are the lightmap's.
@@ -471,7 +504,7 @@ Everything lands in `public/generated/<hash>/` (`light.json`, `lightmap-<node id
 `render3d/levelLight.ts` loads it once per page; `TreeLook` puts each map on its rock as the rock lands (a copy of the rock's materials, per mount, matched by node id AND build hash, since a rock generated again has a different paint UV), and `Scene3D` hands the field to `useBakedLighting` every frame.
 The editor's **baked light** toggle (Preview settings) hides both, to compare.
 
-Measured 2026-11-29 on a slice of the river (11 rocks in reach of 7 glowing mushroom patches, 2048 maps, RTX 4070 SUPER): 72 s at 64 samples, but OIDN turned that little light into wormy green blotches on a ledge's underside, seen at close range in the editor; 256 samples (`LIGHT_BAKE_SAMPLES`, bake version 2) is smooth there, at 108 s and 6.8 MB of maps.
+Measured 2026-11-29 on a slice of the river (11 rocks in reach of 7 glowing mushroom patches, 2048 maps, RTX 4070 SUPER): 72 s at 64 samples, but OIDN turned that little light into wormy green blotches on a ledge's underside, seen at close range in the editor; 256 samples (bake version 2) is smooth there, at 108 s and 6.8 MB of maps.
 
 **Glow lights, the quick preview.**
 The **glow lights** toggle (Preview settings) stands a point light in for each glowing decoration and model, with no bake (`render3d/glowLights.ts`).

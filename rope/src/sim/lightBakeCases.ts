@@ -15,7 +15,7 @@
 //   its emission's middle, in its colour.
 
 import * as THREE from "three";
-import { lightBakeHash, lightBakeManifest, lightmapFileName, LIGHTMAP_FILE } from "../formation/lightBake";
+import { lightBakeHash, lightBakeManifest, lightManifestHash, lightmapFileName, LIGHTMAP_FILE } from "../formation/lightBake";
 import { decorationFile } from "../formation/decoration";
 import { tierFile } from "../formation/store";
 import { scaleLevelData } from "../level/levelFormat";
@@ -120,14 +120,21 @@ function placement(): CaseResult[] {
 }
 
 function hashing(): CaseResult[] {
-  const base = lightBakeHash(lightBakeManifest(fixture()));
-  const again = lightBakeHash(lightBakeManifest(fixture()));
-  const moved = lightBakeHash(lightBakeManifest(fixture(101)));
+  const base = lightBakeHash(lightBakeManifest(fixture()), "final");
+  const again = lightBakeHash(lightBakeManifest(fixture()), "final");
+  const moved = lightBakeHash(lightBakeManifest(fixture(101)), "final");
   const spawnMoved = fixture();
   (spawnMoved.nodes[0] as { x: number }).x = 50;
-  const notDrawn = lightBakeHash(lightBakeManifest(spawnMoved));
+  const notDrawn = lightBakeHash(lightBakeManifest(spawnMoved), "final");
+  const draft = lightBakeHash(lightBakeManifest(fixture()), "draft");
+  const saw = lightManifestHash(lightBakeManifest(fixture()));
   const inInstance = lightmapFileName("td8pdrdk/42cfsuos");
   return [
+    {
+      name: "light bake: a draft and a final of the same level are two bakes of what one manifest saw",
+      pass: draft !== base && saw === lightManifestHash(lightBakeManifest(fixture())) && saw !== base && saw !== draft,
+      detail: `draft ${draft.slice(0, 12)}, final ${base.slice(0, 12)}, saw ${saw.slice(0, 12)}`,
+    },
     { name: "light bake: the same level is the same bake", pass: base === again, detail: `${base.slice(0, 12)} / ${again.slice(0, 12)}` },
     { name: "light bake: a rock moved a pixel is a new bake", pass: moved !== base, detail: moved.slice(0, 12) },
     { name: "light bake: what is not drawn (the spawn) does not change the bake", pass: notDrawn === base, detail: notDrawn.slice(0, 12) },

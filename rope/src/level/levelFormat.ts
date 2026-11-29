@@ -2801,6 +2801,9 @@ export interface LevelMetaData {
 // is in, named by the hash of what was baked. Nothing in it is a length.
 export interface BakedLightRef {
   hash: string;
+  // The quality it was baked at ("draft", "preview", "final"), which the
+  // editor needs to tell an out-of-date bake from one at another quality.
+  quality?: string;
 }
 
 export interface LevelData {

@@ -39,7 +39,7 @@ import { canonical, formationHash } from "../formation/recipe";
 import { decorationHash, type DecorationRequest } from "../formation/decoration";
 import { MATERIAL_LAYER_FILES, MATERIAL_LIBRARY_DIR, MATERIAL_NAME, MATERIALS_API, materialLayerHash, materialLibraryFile, type MaterialLayerRequest, type MaterialLibraryEntry } from "../formation/materialLayer";
 import { sha256Hex } from "../formation/sha256";
-import { LIGHT_BAKE_VERSION, LIGHT_FILE, lightBakeHash, type LightBakeManifest, type LightBakeResult } from "../formation/lightBake";
+import { isLightBakeQuality, LIGHT_BAKE_VERSION, LIGHT_FILE, lightBakeHash, type LightBakeManifest, type LightBakeQuality, type LightBakeResult } from "../formation/lightBake";
 import { decodeMeshBin, type StoredMesh } from "../formation/meshBin";
 import { FORMATION_HASH, FORMATION_STORE, GEOMETRY_FILE, MESHES, MESHES_API, META_FILE, PAINT_API, ROCK_FILE, tierFileName, type FormationMeta } from "../formation/store";
 import type { FormationData, FormationTier } from "../level/levelFormat";
@@ -238,13 +238,13 @@ export function formationService(): Plugin {
         if (req.method === "POST" && path === "") {
           return readJson(req).then(
             (body) => {
-              const b = body as { kind?: JobKind; formation?: JobFormation; label?: string; request?: DecorationRequest; material?: MaterialLayerRequest; manifest?: LightBakeManifest };
+              const b = body as { kind?: JobKind; formation?: JobFormation; label?: string; request?: DecorationRequest; material?: MaterialLayerRequest; manifest?: LightBakeManifest; quality?: unknown };
               if (b.kind === "light") {
                 const m = b.manifest;
-                if (m?.version !== LIGHT_BAKE_VERSION || !Array.isArray(m.pieces)) {
-                  return json(res, 400, { error: `a light job is {kind: light, manifest: {version: ${LIGHT_BAKE_VERSION}, pieces}}` });
+                if (m?.version !== LIGHT_BAKE_VERSION || !Array.isArray(m.pieces) || !isLightBakeQuality(b.quality)) {
+                  return json(res, 400, { error: `a light job is {kind: light, manifest: {version: ${LIGHT_BAKE_VERSION}, pieces}, quality: draft|preview|final}` });
                 }
-                return json(res, 200, { id: runner.askLight(m, b.label ?? "level").id });
+                return json(res, 200, { id: runner.askLight(m, b.quality, b.label ?? "level").id });
               }
               if (b.kind === "material") {
                 const m = b.material;
@@ -349,6 +349,7 @@ interface Job {
   material?: MaterialLayerRequest;
   // A light bake's.
   manifest?: LightBakeManifest;
+  quality?: LightBakeQuality;
   child?: ChildProcess;
   output: string;
 }
@@ -372,15 +373,16 @@ function materialLibrary(root: string): MaterialLibraryEntry[] {
 // the exporter's seven steps, its encode's "k of n maps", and the tiers last.
 function progressOf(kind: JobKind, line: string): { progress: number; step: string } | null {
   if (kind === "light") {
-    // scripts/light-bake.ts: its five steps, the third (the bake) most of the
-    // time, and inside it each batch of lightmaps.
+    // scripts/light-bake.ts: its five steps - unpack, scene, bake, write,
+    // store - the bake most of the time, and inside it each batch of
+    // lightmaps.
     const step = /^\[light\] step (\d+)\/(\d+): (.*)$/.exec(line);
     if (step) {
       const at = Number(step[1]);
-      return { progress: at <= 2 ? 0.05 * (at - 1) : at === 3 ? 0.1 : 0.9 + 0.05 * (at - 4), step: step[3]! };
+      return { progress: [0, 0.05, 0.15, 0.92, 0.97][at - 1] ?? 0, step: step[3]! };
     }
     const batch = /^\[light\] baked (\d+) of (\d+) lightmaps$/.exec(line);
-    if (batch) return { progress: 0.1 + 0.8 * (Number(batch[1]) / Math.max(1, Number(batch[2]))), step: `bake the light (${batch[1]} of ${batch[2]} rocks)` };
+    if (batch) return { progress: 0.15 + 0.75 * (Number(batch[1]) / Math.max(1, Number(batch[2]))), step: `bake the light (${batch[1]} of ${batch[2]} rocks)` };
     return null;
   }
   const m = /^\[(formation|formation-bake|model|decoration|decoration-export)\] step (\d+)\/(\d+): (.*)$/.exec(line);
@@ -494,14 +496,14 @@ class JobRunner {
 
   // Bake a level's light, or join the bake on its way, or answer at once from
   // the store.
-  askLight(manifest: LightBakeManifest, label: string): JobState {
-    const hash = lightBakeHash(manifest);
+  askLight(manifest: LightBakeManifest, quality: LightBakeQuality, label: string): JobState {
+    const hash = lightBakeHash(manifest, quality);
     for (const j of this.jobs.values()) {
       if (j.state.hash === hash && (j.state.state === "queued" || j.state.state === "running")) return j.state;
     }
     const id = `j${Date.now().toString(36)}${(this.next++).toString(36)}`;
-    const state: JobState = { id, kind: "light", hash, label, state: "queued", log: "", queuedAt: Date.now() };
-    const job: Job = { state, formation: null, manifest, output: "" };
+    const state: JobState = { id, kind: "light", hash, label: `${label} (${quality})`, state: "queued", log: "", queuedAt: Date.now() };
+    const job: Job = { state, formation: null, manifest, quality, output: "" };
     this.jobs.set(id, job);
     const done = this.result(hash, "light");
     if (done) {
@@ -697,7 +699,7 @@ class JobRunner {
     } else if (s.kind === "light") {
       const manifest = join(dir, `${s.id}.json`);
       writeFileSync(manifest, JSON.stringify(job.manifest));
-      argv = [join(this.root, "scripts", "light-bake.ts"), manifest];
+      argv = [join(this.root, "scripts", "light-bake.ts"), manifest, "--quality", job.quality!];
     } else {
       const recipe = join(dir, `${s.id}.json`);
       const { generator, variant, params, guide } = job.formation!;

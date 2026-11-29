@@ -1,12 +1,18 @@
 // Bake a level's light into the store (docs/lighting-and-surfaces.md, "Baked
 // emission"; src/formation/lightBake.ts).
 //
-//   bun run scripts/light-bake.ts --level <level> [--force] [--store DIR]
+//   bun run scripts/light-bake.ts --level <level> [--quality draft|preview|final] [--force] [--no-cache] [--store DIR]
 //   bun run scripts/light-bake.ts <manifest.json> [...]
+//
+// A rock whose surroundings are as they were at an earlier bake takes that
+// bake's map from the rock cache (`.cache/light-bake-rocks`, light_bake.py
+// `RockCache`); --no-cache bakes every rock afresh and leaves it alone.
 //
 // The manifest is the level's static look as the renderer draws it
 // (`lightBakeManifest`); the editor's "Bake light" sends its own, so what is
-// baked is what the editor has, saved or not. Its hash names the result:
+// baked is what the editor has, saved or not. The quality (final by default,
+// `LIGHT_BAKE_QUALITIES`) is the bake's samples, map size and probe spacing.
+// The hash of the two names the result:
 //
 //   public/generated/<hash>/light.json          LightBakeResult
 //   public/generated/<hash>/lightmap-<id>.png   one per lit rock, in its paint UV
@@ -21,16 +27,16 @@
 import { spawn } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
-import { LIGHT_BAKE_SAMPLES, LIGHT_BAKE_VERSION, LIGHT_FIELD_FILE, LIGHT_FILE, type LightBakeField, lightBakeHash, lightBakeManifest, lightmapFileName, type LightBakeManifest, type LightBakeResult } from "../src/formation/lightBake";
+import { isLightBakeQuality, LIGHT_BAKE_QUALITIES, LIGHT_BAKE_VERSION, LIGHT_FIELD_FILE, LIGHT_FILE, type LightBakeField, lightBakeHash, lightBakeManifest, lightmapFileName, type LightBakeManifest, type LightBakeResult } from "../src/formation/lightBake";
 import { FORMATION_STORE, META_FILE, ROCK_FILE, type FormationMeta } from "../src/formation/store";
 import { ROOT } from "./blendExport";
 import { writeMushroomGlb } from "./mushroomGlb";
 import { StepProgress } from "./stepProgress";
 
 const TAG = "[light]";
-// No sample count here: what the store holds under a hash must be what any
-// bake of that manifest makes (`LIGHT_BAKE_SAMPLES`).
-const usage = "usage: bun run scripts/light-bake.ts --level <level> | <manifest.json> [--force] [--store DIR] [--blender PATH]";
+// Only the presets, no free sample count: what the store holds under a hash
+// must be what any bake of that manifest at that quality makes.
+const usage = "usage: bun run scripts/light-bake.ts --level <level> | <manifest.json> [--quality draft|preview|final] [--force] [--no-cache] [--store DIR] [--blender PATH]";
 
 function fail(msg: string): never {
   console.error(`${TAG} ${msg}`);
@@ -38,8 +44,8 @@ function fail(msg: string): never {
 }
 
 const argv = process.argv.slice(2);
-const VALUED = new Set(["--level", "--store", "--blender"]);
-const BARE = new Set(["--force"]);
+const VALUED = new Set(["--level", "--store", "--blender", "--quality"]);
+const BARE = new Set(["--force", "--no-cache"]);
 for (let i = 0; i < argv.length; i++) {
   const a = argv[i]!;
   if (!a.startsWith("--")) continue;
@@ -54,6 +60,14 @@ const positional = argv.filter((a, i) => !a.startsWith("--") && !(i > 0 && VALUE
 const store = resolve(flag("--store") ?? join(ROOT, "public", "generated"));
 const blender = flag("--blender") ?? process.env["BLENDER_PATH"] ?? process.env["BLENDER"] ?? "blender";
 const force = argv.includes("--force");
+// Each rock's map, kept by what it was baked from (light_bake.py `RockCache`):
+// a bake re-bakes only the rocks whose surroundings changed. Local, and safe
+// to delete at any time.
+const ROCK_CACHE = join(ROOT, ".cache", "light-bake-rocks");
+const rockCache = argv.includes("--no-cache") ? null : ROCK_CACHE;
+const quality = flag("--quality") ?? "final";
+if (!isLightBakeQuality(quality)) fail(`--quality is draft, preview or final\n${usage}`);
+const settings = LIGHT_BAKE_QUALITIES[quality];
 
 function loadManifest(): LightBakeManifest {
   const level = flag("--level");
@@ -69,7 +83,7 @@ function loadManifest(): LightBakeManifest {
 }
 
 const manifest = loadManifest();
-const hash = lightBakeHash(manifest);
+const hash = lightBakeHash(manifest, quality);
 const dir = join(store, hash);
 const done = (r: Pick<LightBakeResult, "lightmaps" | "warnings">): never => {
   console.log(`LIGHT_BAKED ${JSON.stringify({ hash, lightmaps: r.lightmaps.length, warnings: r.warnings })}`);
@@ -79,7 +93,7 @@ if (!force && existsSync(join(dir, LIGHT_FILE))) {
   console.log(`${TAG} ${hash.slice(0, 12)}: in the store`);
   done(JSON.parse(readFileSync(join(dir, LIGHT_FILE), "utf8")) as LightBakeResult);
 }
-console.log(`${TAG} ${hash.slice(0, 12)}: ${manifest.pieces.length} pieces`);
+console.log(`${TAG} ${hash.slice(0, 12)}: ${manifest.pieces.length} pieces, ${quality} (${settings.samples} samples, maps at 1/${settings.mapScale}, probes ${settings.fieldSpacing} m apart)`);
 
 // Every file a piece draws must be there: a decoration not grown yet, a rock
 // never generated, is a level not ready to bake.
@@ -163,18 +177,32 @@ const pieces = manifest.pieces.map((p) => {
   if (p.kind === "mushroom") extra["vertex_colour_emission"] = true;
   return { ...p, ...extra };
 });
-writeFileSync(join(scratch, "input.json"), JSON.stringify({ pieces, settings: { samples: LIGHT_BAKE_SAMPLES } }));
+writeFileSync(join(scratch, "input.json"), JSON.stringify({
+  pieces,
+  settings: {
+    samples: settings.samples,
+    map_scale: settings.mapScale,
+    field_spacing: settings.fieldSpacing,
+    ...(rockCache ? { cache: rockCache } : {}),
+  },
+}));
 const out = join(scratch, "out");
+// The phase light_bake.py says it is in (`scene`, `bake`, `write`).
+let current = "";
 const bake = await run(blender, [
   "-b", "--factory-startup", "--python-exit-code", "1",
   "--python", join(ROOT, "tools", "blender", "light_bake.py"), "--", join(scratch, "input.json"), out,
 ], (line) => {
   const phase = /^\[light-blender\] phase (\w+): (.*)$/.exec(line);
-  if (phase) return progress.start(phase[1]!, phase[2] || undefined);
+  if (phase) {
+    current = phase[1]!;
+    return progress.start(current, phase[2] || undefined);
+  }
   // emission_bake.py's batches: "k/n receivers at s samples, t s".
   const batch = /emission lighting: (\d+)\/(\d+) receivers/.exec(line);
-  if (batch) return progress.log(`${TAG} baked ${batch[1]} of ${batch[2]} lightmaps`);
-  if (line.startsWith("[light-blender] ") && !line.includes("emission")) progress.log(line);
+  if (batch && current === "bake") return progress.log(`${TAG} baked ${batch[1]} of ${batch[2]} lightmaps`);
+  // Where the time went, for the job's log.
+  if (line.startsWith("[light-blender] ") && (!line.includes("emission") || line.includes("emission timing") || /\d+ probes \(/.test(line))) progress.log(line);
 });
 if (bake.status !== 0 || !existsSync(join(out, "result.json"))) failRun("light_bake.py", bake, join(scratch, "blender.log"));
 writeFileSync(join(scratch, "blender.log"), bake.out);
@@ -195,6 +223,7 @@ if (made.field) cpSync(join(out, made.field.file), join(staging, LIGHT_FIELD_FIL
 const result: LightBakeResult = {
   version: LIGHT_BAKE_VERSION,
   hash,
+  quality,
   lightmaps: made.lightmaps.map((m) => {
     const file = lightmapFileName(m.id);
     cpSync(join(out, m.file), join(staging, file));

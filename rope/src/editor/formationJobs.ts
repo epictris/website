@@ -8,7 +8,7 @@
 
 import type { JobEvent, JobKind, JobResult, JobState } from "../server/formations";
 import type { FormationData } from "../level/levelFormat";
-import type { LightBakeManifest } from "../formation/lightBake";
+import type { LightBakeManifest, LightBakeQuality } from "../formation/lightBake";
 import { meshesStored } from "./solidGuides";
 
 export type { JobResult, JobState };
@@ -86,12 +86,12 @@ export class FormationJobs {
   // Bake a level's light from its manifest (formation/lightBake.ts): the
   // job's id. Every file a piece names is in the store by the time it is
   // asked (the editor bakes only a level with nothing building).
-  async askLight(manifest: LightBakeManifest, label: string): Promise<string> {
+  async askLight(manifest: LightBakeManifest, quality: LightBakeQuality, label: string): Promise<string> {
     this.connect();
     const res = await fetch("/api/jobs", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ kind: "light", manifest, label }),
+      body: JSON.stringify({ kind: "light", manifest, quality, label }),
     });
     const body = (await res.json()) as { id?: string; error?: string };
     if (!res.ok || !body.id) throw new Error(body.error ?? `the job runner answered ${res.status}`);
