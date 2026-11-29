@@ -38,8 +38,9 @@ async function png(t: THREE.Texture): Promise<Uint8Array> {
   return new Uint8Array(await sharp(Buffer.from(data), { raw: { width: image.width, height: image.height, channels: 4 } }).png().toBuffer());
 }
 
-export async function writeMushroomGlb(p: MushroomParameters, path: string): Promise<void> {
-  const group = proceduralMushroom(p);
+// `glow` is the level's (`LightBakePiece.mushroomGlow`), as the renderer is given it.
+export async function writeMushroomGlb(p: MushroomParameters, glow: number, path: string): Promise<void> {
+  const group = proceduralMushroom(p, glow);
   group.updateMatrixWorld(true);
   const doc = new Document();
   const buffer = doc.createBuffer();

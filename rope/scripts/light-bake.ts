@@ -162,7 +162,7 @@ const built = new Set<string>();
 for (const p of manifest.pieces) {
   if (p.kind !== "mushroom" || built.has(p.file)) continue;
   built.add(p.file);
-  await writeMushroomGlb(p.mushroom!, glbs.get(p.file)!);
+  await writeMushroomGlb(p.mushroom!, p.mushroomGlow ?? 1, glbs.get(p.file)!);
 }
 
 // 2-4. The scene, the bake and the maps, in Blender. A rock's paint UV side

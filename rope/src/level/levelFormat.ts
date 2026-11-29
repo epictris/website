@@ -1002,7 +1002,11 @@ export interface DecorationObjectData extends ObjectPlacement {
 // (`assets-src/materials/<settings.material>.blend`), baked into its rock's
 // paint UV and laid on where its strokes are. Painted in the Texturing
 // workspace; it grows no mesh.
-export type DecorationKind = "moss" | "ivy" | "fern" | "vine" | "mushroom" | "orbs" | "glow" | "material";
+// `bouncy` is a BOUNCY-LOOK MUSHROOM (docs/bouncy-mushrooms.md "As scenery"):
+// placed like a fern, but grown by nothing - the game draws it from its
+// proportions as it draws a bouncy mushroom (`isProcedural`), and it bounces
+// nothing, being appearance only like every decoration.
+export type DecorationKind = "moss" | "ivy" | "fern" | "vine" | "mushroom" | "orbs" | "glow" | "material" | "bouncy";
 // A decoration's add-on settings by property name (the editor's fields are
 // src/level/decorationSchema.json): numbers, switches, options, and colours
 // as their three or four linear components.
@@ -2846,6 +2850,11 @@ export interface LevelData {
   camera?: LevelCameraData;
   // The level's BAKED LIGHT (see BakedLightRef). Render-only; absent is none.
   bakedLight?: BakedLightRef;
+  // How brightly the level's bouncy mushrooms glow, a multiplier on their
+  // emission (`MUSHROOM_EMISSION`, `mushroomGlowOf`): what they show, and so
+  // what they throw into the light bake, where it is part of what was baked.
+  // Render-only and not a length; absent is 1.
+  mushroomGlow?: number;
   // Which revision of this format the level was written in (`LEVEL_FORMAT`).
   // Absent is 1. It exists for the one migration that cannot be read off the
   // data itself (see `withDebugFromGreybox`), and `normalizeLevelData` always
@@ -4059,6 +4068,7 @@ export function scaleNormalized(data: LevelData, factor: number): LevelData {
     // else here hands the caller a fresh object.
     ...(data.environment ? { environment: { ...data.environment } } : {}),
     ...(data.bakedLight ? { bakedLight: { ...data.bakedLight } } : {}),
+    ...(data.mushroomGlow !== undefined ? { mushroomGlow: data.mushroomGlow } : {}),
     // The focal length is a lens property in millimetres and crosses untouched;
     // the offset is a length in the level and scales like one.
     ...(data.camera

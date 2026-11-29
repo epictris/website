@@ -47,6 +47,7 @@ The types are in `src/level/nodes.ts`; a file is a `LevelTree`:
 | `meta`, `camera` | the level-wide blocks, as in the flat form (below) |
 | `background` | what is behind everything (the flat form's `environment.backgroundColor`) |
 | `bakedLight` | `{hash}`: the level's baked emission, the store folder the editor's Bake light made ([lighting-and-surfaces](lighting-and-surfaces.md#baked-emission)); carried into the flat form as is, render-only |
+| `mushroomGlow` | a multiplier on the bouncy mushrooms' emission, the editor's Mushroom glow × ([bouncy-mushrooms](bouncy-mushrooms.md#its-light)); absent is 1; carried into the flat form as is, render-only, part of what the light bake saw |
 | `layers` | the editor's data layers by name ([editor-model](editor-model.md#data-layers)); the game ignores them |
 | `nodes` | the top-level nodes |
 

@@ -20,11 +20,11 @@
 import * as THREE from "three";
 import type { ContactPulses } from "../engine/contactPulses";
 import type { CollisionObject2D } from "../engine/body";
-import { mushroomParameters } from "../level/mushroom";
+import { decorationMushroom, mushroomParameters } from "../level/mushroom";
 import { objectDepth } from "../level/buildBodies";
 import type { DecorationObjectData, LightObjectData } from "../level/levelFormat";
 import { formationDataOf, isBodyNode, poseOfFrame, type DecorationNode, type Frame3D, type FormationNode, type LevelNode, type ModelNode, type Pose3D } from "../level/nodes";
-import { decorationFile, decorationLayerFile, isMaterialLayer, isTextureLayer } from "../formation/decoration";
+import { decorationFile, decorationLayerFile, isMaterialLayer, isProcedural, isTextureLayer } from "../formation/decoration";
 import { decodedFile, loadExportFile, loadModelFile, mountExport } from "./exportFiles";
 import { decodedFormationFile, decorationDelta, formationFile, loadFormationFile } from "./formations";
 import { isWaking } from "./glow";
@@ -65,6 +65,9 @@ export interface TreeLookOptions {
   // The level's baked light (`LevelData.bakedLight`): its rocks wear their
   // lightmaps as they land (levelLight.ts).
   bakedLight?: BakedLightRef;
+  // How brightly its bouncy mushrooms glow (`mushroomGlowOf` of
+  // `LevelData.mushroomGlow`); absent is 1.
+  mushroomGlow?: number;
 }
 
 export class TreeLook {
@@ -312,16 +315,8 @@ export class TreeLook {
     this.objects.set(n.id, piece);
     const params = mushroomParameters(n.model, n.mushroom);
     if (params) {
-      const node = proceduralMushroom(params);
-      node.traverse((child) => {
-        if (child instanceof THREE.Mesh) {
-          this.owned.push(child.geometry);
-          this.ownedMaterials.push(child.material as THREE.Material);
-          // ...and the shadow material its meshes share (proceduralMushroom.ts).
-          const shadow = child.customDistanceMaterial;
-          if (shadow && !this.ownedMaterials.includes(shadow)) this.ownedMaterials.push(shadow);
-        }
-      });
+      const node = proceduralMushroom(params, this.opts.mushroomGlow ?? 1);
+      this.ownMushroom(node);
       this.mushrooms.push({ bounce: new MushroomBounce(node, params.stemHeight), carrier: carrier.id });
       this.land(node, holder, carrier, false);
       this.addGlowPiece(holder, node, carrier);
@@ -377,6 +372,10 @@ export class TreeLook {
       else void loadFormationFile(which).then((loaded) => arrive(loaded, true));
     }
     for (const d of decorations) {
+      if (isProcedural(d.kind)) {
+        this.mountProceduralDecoration(d, scaled, carrier);
+        continue;
+      }
       if (!d.built || isTextureLayer(d)) continue;
       const piece = new THREE.Group();
       piece.name = `decoration:${d.id}`;
@@ -400,6 +399,40 @@ export class TreeLook {
       else void loadExportFile(file, 0, `decoration ${d.id}`).then((loaded) => arrive(loaded, true));
     }
     return holder;
+  }
+
+  // A BOUNCY-LOOK MUSHROOM on its rock (decoration kind `bouncy`): the bouncy
+  // mushroom's own mesh, built here from its proportions as `mountModel`
+  // builds one, at the level's glow, stood where the decoration stands
+  // (`decorationDelta`). It has no contact to answer, so no bounce.
+  private mountProceduralDecoration(d: DecorationObjectData, scaled: THREE.Object3D, carrier: Carrier): void {
+    const piece = new THREE.Group();
+    piece.name = `decoration:${d.id}`;
+    piece.userData["pickTag"] = d.id;
+    const inner = new THREE.Group();
+    inner.matrixAutoUpdate = false;
+    inner.matrix.copy(decorationDelta(d));
+    piece.add(inner);
+    scaled.add(piece);
+    this.decorationInner.set(d.id, inner);
+    this.objects.set(d.id, piece);
+    const node = proceduralMushroom(decorationMushroom(d.settings), this.opts.mushroomGlow ?? 1);
+    this.ownMushroom(node);
+    this.land(node, inner, carrier, false);
+    this.addGlowPiece(inner, node, carrier);
+  }
+
+  // What a built mushroom's meshes own, freed with the look.
+  private ownMushroom(node: THREE.Object3D): void {
+    node.traverse((child) => {
+      if (child instanceof THREE.Mesh) {
+        this.owned.push(child.geometry);
+        this.ownedMaterials.push(child.material as THREE.Material);
+        // ...and the shadow material its meshes share (proceduralMushroom.ts).
+        const shadow = child.customDistanceMaterial;
+        if (shadow && !this.ownedMaterials.includes(shadow)) this.ownedMaterials.push(shadow);
+      }
+    });
   }
 
   // A rock's materials, each a copy with the layers over its colour, on every

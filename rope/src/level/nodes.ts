@@ -358,6 +358,8 @@ export interface LevelTree {
   background?: string;
   // The level's baked light (`BakedLightRef`, the editor's "Bake light").
   bakedLight?: BakedLightRef;
+  // How brightly its bouncy mushrooms glow (`LevelData.mushroomGlow`).
+  mushroomGlow?: number;
   // FORMAT 3 ONLY, read by `upgradeTree` and never written: the level's light
   // as one block, and fog everywhere unless `fogMasked` kept it to the fog
   // regions. Format 4 holds them as `Sun` / `Environment` nodes and as each
@@ -1028,6 +1030,7 @@ export function migrateToTree(data: LevelData, opts: MigrateOptions): LevelTree 
     ...(data.environment ? { environment: data.environment } : {}),
     ...(data.camera ? { camera: data.camera } : {}),
     ...(data.bakedLight ? { bakedLight: data.bakedLight } : {}),
+    ...(data.mushroomGlow !== undefined ? { mushroomGlow: data.mushroomGlow } : {}),
     ...(data.fogRegions !== undefined ? { fogMasked: true } : {}),
     nodes,
   });
@@ -1724,6 +1727,7 @@ export function compileLevel(
     ...environmentOf(sun, environmentNode, tree.background),
     ...(tree.camera ? { camera: tree.camera } : {}),
     ...(tree.bakedLight ? { bakedLight: tree.bakedLight } : {}),
+    ...(tree.mushroomGlow !== undefined ? { mushroomGlow: tree.mushroomGlow } : {}),
   };
   if (!player) problems.push("the level has no Spawn2D");
   for (const b of [...ordered, ...gathered]) nodeOf.set(b.data, b.node);

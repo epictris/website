@@ -30,7 +30,7 @@ import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { PIXELS_PER_METER, PX } from "../src/engine/units";
-import { decorationHash, decorationRequest, isMaterialLayer, isPainted, materialOf } from "../src/formation/decoration";
+import { decorationHash, decorationRequest, isMaterialLayer, isPainted, isProcedural, materialOf } from "../src/formation/decoration";
 import { materialLibraryFile } from "../src/formation/materialLayer";
 import { sha256Bytes } from "../src/formation/sha256";
 import { formationHash } from "../src/formation/recipe";
@@ -134,7 +134,9 @@ if (bake) await pool(formations.filter((n) => n.built), 1, (n) => build(n, true)
 
 // Decorations, on the rocks just built, each told where its rock stands in
 // the scene (`decorationFrame`), as the editor tells it.
-const decorations = formations.flatMap((f) => (f.built ? decorationsOf(f).map((d) => ({ f, d })) : []));
+// A procedural one (a bouncy-look mushroom) is drawn by the game and grows
+// nothing.
+const decorations = formations.flatMap((f) => (f.built ? decorationsOf(f).filter((d) => !isProcedural(d.kind)).map((d) => ({ f, d })) : []));
 const worlds = new Map(lookNodes(tree.nodes).map((l) => [l.node.id, l.world]));
 await pool(decorations, slots, async ({ f, d }: { f: FormationNode; d: DecorationNode }) => {
   const host = f.built!.hash;

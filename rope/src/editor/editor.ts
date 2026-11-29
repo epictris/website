@@ -268,7 +268,7 @@ import { LightBakeButton } from "./lightBake";
 import { addShapeToGuide, applyJobResult, buildFormationSection, createBackdrop, guideCentre, requestFormationBuild, SHAPE_KINDS, type FormationHost } from "./formationPanel";
 import { enclosingItem } from "./formationEdit";
 import { formationHash, isStale, newFormationId } from "../formation/recipe";
-import { decorationHash, isPainted } from "../formation/decoration";
+import { decorationHash, isPainted, isProcedural } from "../formation/decoration";
 import { carryTree, frameBetween, guideBounds, SolidGuideView, type SolidSel } from "./solidGuides";
 import { SculptController } from "./sculpt";
 import { appendEntry, type StackMode } from "../formation/solidStack";
@@ -2333,6 +2333,7 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
     // `light` are, so a snapshot sharing it would alias the state it restores.
     camera: m.camera ? { ...m.camera } : undefined,
     bakedLight: m.bakedLight ? { ...m.bakedLight } : undefined,
+    mushroomGlow: m.mushroomGlow,
     meta: { ...m.meta },
   });
   const resetHistory = (): void => {
@@ -4337,7 +4338,7 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
         // adding one rebuilds nothing (it was a ~310 ms rebuild of `ball`,
         // trace 2026-11-28); the Generate that builds it does.
         case "Formation3D": {
-          const grown = (n.children ?? []).some((c) => c.type === "Decoration3D" && !c.disabled && !!c.built);
+          const grown = (n.children ?? []).some((c) => c.type === "Decoration3D" && !c.disabled && (!!c.built || isProcedural(c.kind)));
           if (!n.built && !grown) return null;
           placed();
           return { id: n.id, built: n.built, lod: n.lod, placedScale: n.placedScale };
@@ -4363,7 +4364,9 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
         // (materialMasks.ts): its bake and its live mask.
         case "Decoration3D": {
           const o = { type: "decoration", formation: formation ?? "", ...fields } as DecorationObjectData;
-          return { id: n.id, kind: n.kind, formation, built: n.built, ...(n.kind === "material" ? { live: materialMasks.drawKey(o) } : {}) };
+          // A bouncy-look mushroom is built from its settings, not grown: they
+          // are what it draws (its place, turn and size move in place).
+          return { id: n.id, kind: n.kind, formation, built: n.built, ...(n.kind === "material" ? { live: materialMasks.drawKey(o) } : {}), ...(isProcedural(n.kind) ? { settings: n.settings } : {}) };
         }
       }
     }).filter((drawn) => drawn !== null);
@@ -5790,6 +5793,7 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
     mushroom: "mushrooms",
     orbs: "orbs",
     glow: "glowFlora",
+    bouncy: "bouncyScenery",
   };
   const paletteButtons = new Map<DecorationKind, HTMLButtonElement>();
   for (const kind of Object.keys(DECORATION_LABELS) as DecorationKind[]) {
@@ -5875,7 +5879,20 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
     },
     label: () => currentName ?? "level",
   });
-  decorationsDock.append(toolGroup("Show"), collisionChk, toolheadDivider(), growStaleBtn, lightBakeBtn.el);
+  // How brightly the level's bouncy mushrooms glow (`LevelTree.mushroomGlow`,
+  // docs/bouncy-mushrooms.md "Its light"): a multiplier on their emission,
+  // so on what they show and what they throw into the bake, which it puts
+  // out of date. The other glowing decorations and models are not touched.
+  const mushroomGlowField = levelNum(
+    "Mushroom glow ×",
+    "How brightly the bouncy mushrooms glow, times their own emission: dims or brightens the mushrooms themselves and the light they throw onto the rock, which Bake light then bakes. Other glowing decorations and models are left as they are. Blank is 1.",
+    0.1,
+    "1",
+    () => model.mushroomGlow ?? null,
+    (v) => (model.mushroomGlow = Math.max(0, v)),
+    () => (model.mushroomGlow = undefined),
+  );
+  decorationsDock.append(toolGroup("Show"), collisionChk, toolheadDivider(), growStaleBtn, mushroomGlowField, lightBakeBtn.el);
   lightBakeBtn.refresh();
 
   // THE TEXTURING WORKSPACE'S DOCK (docs/formations.md "Material layers"):

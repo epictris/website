@@ -42,6 +42,7 @@ export type ToolIconName =
   | "fern"
   | "hangingVine"
   | "mushrooms"
+  | "bouncyScenery"
   | "orbs"
   | "glowFlora"
   | "paint";
@@ -113,6 +114,8 @@ const ICONS: Record<ToolIconName, string> = {
   // A vine hanging from a ledge, more than one strand.
   hangingVine: `<path d="M3 3.5h18"/><path d="M8 3.5c-1.6 3-1.6 5 0 8s1.6 4.5 0 7.5M15.5 3.5c1.4 2.6 1.4 4.6 0 7"/>${leaf(8.3, 7.8, -30, 0.9)}${leaf(7.5, 14.5, 200, 0.9)}${leaf(15.8, 8.6, -20, 0.9)}`,
   mushrooms: '<path d="M2.5 13c0-4.6 11-4.6 11 0z"/><path d="M6.5 13v5.5M9.5 13v5.5"/><path class="acf" d="M13 17.5c0-3 7.5-3 7.5 0z"/><path d="M15.7 17.5v3M17.8 17.5v3M2 21h20"/>',
+  // The bouncy mushroom as scenery: the same cap, its glowing spots, on rock.
+  bouncyScenery: '<path d="M3.5 13c0-6 17-6 17 0z"/><path d="M10 13v5.5M14 13v5.5"/><circle class="acf" cx="8.6" cy="10.2" r="1.1"/><circle class="acf" cx="15" cy="9.3" r="1.1"/><path d="M2 21h20"/>',
   // Orbs on threads from a ledge.
   orbs: '<path d="M3 3.5h18M8 3.5v8M16 3.5v4.5"/><circle class="acf" cx="8" cy="14.5" r="3"/><circle class="acf" cx="16" cy="10.5" r="2.5"/>',
   // A sprout whose head glows.

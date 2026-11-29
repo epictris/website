@@ -66,6 +66,13 @@ export function isPainted(kind: DecorationKind): boolean {
   return PAINTED_DECORATIONS.includes(kind);
 }
 
+// A decoration the game draws from its settings, as it draws a bouncy
+// mushroom (`decorationMushroom`): placed and moved like a fern, but never
+// grown, so it asks for no growth and is never stale.
+export function isProcedural(kind: DecorationKind): boolean {
+  return kind === "bouncy";
+}
+
 // What growing `d` on the build `host` asks for. A placed decoration is grown
 // where it is drawn (`onRock`); a painted one from its strokes. A material
 // layer is its material (`library`: the library file's sha256; null when it is
@@ -81,6 +88,7 @@ export function decorationRequest(
   library?: string | null,
   world?: Frame3D | null,
 ): DecorationRequest | null {
+  if (isProcedural(d.kind)) return null;
   const frame = isMaterialLayer(d) ? undefined : decorationFrame(world);
   const material = isMaterialLayer(d);
   if (material && !library) return null;

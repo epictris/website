@@ -16,16 +16,19 @@
 
 import * as THREE from "three";
 import { lightBakeHash, lightBakeManifest, lightManifestHash, lightmapFileName, LIGHTMAP_FILE } from "../formation/lightBake";
-import { decorationFile } from "../formation/decoration";
+import { decorationFile, decorationRequest } from "../formation/decoration";
+import { decorationMushroom, mushroomParameters, MUSHROOM_VARIANTS } from "../level/mushroom";
 import { tierFile } from "../formation/store";
 import { scaleLevelData } from "../level/levelFormat";
 import { PX } from "../engine/units";
-import { TREE_FORMAT, type LevelNode, type LevelTree } from "../level/nodes";
+import { compileLevel, prefabLibrary, TREE_FORMAT, type LevelNode, type LevelTree } from "../level/nodes";
+import { modelFromTree, toTree } from "../editor/model";
 import { seedDecodedFile } from "../render3d/exportFiles";
 import { approximateGlow, CAST_GAIN } from "../render3d/glowLights";
 import { BakedField, useBakedLighting } from "../render3d/bakedLighting";
 import { modelFile } from "../render3d/models";
 import { TreeLook } from "../render3d/treeLook";
+import { proceduralMushroom } from "../render3d/proceduralMushroom";
 import type { CaseResult } from "./render3dCases";
 
 const ROCK = "a".repeat(64);
@@ -58,6 +61,16 @@ function fixture(bodyX = 100): LevelTree {
                 scale: [1.5, 1.5, 1.5],
                 built: { hash: GROWN, host: ROCK, at: { p: [1, 2, 3], n: [0, 0, 1] } },
               } as LevelNode,
+              // A bouncy-look mushroom: placed on a slope, never grown, spun
+              // about its own stem.
+              {
+                type: "Decoration3D", id: "scenery", name: "Scenery mushroom", kind: "bouncy",
+                anchor: { p: [7, 8, 9], n: [0, 1, 0] },
+                onRock: { p: [7, 8.5, 9.5], n: [0.6, 0.8, 0] },
+                turn: [0, 0.3826834, 0, 0.9238795],
+                scale: [1.2, 1.2, 1.2],
+                settings: { model: "bouncy-mushroom-round", capHeight: 0.3 },
+              } as LevelNode,
             ],
           }),
           model("still-model"),
@@ -83,7 +96,7 @@ function placement(): CaseResult[] {
   // group, a model's holder (treeLook.ts).
   const drawn = (id: string): THREE.Matrix4 | null => look.objects.get(id)?.children[0]?.matrixWorld ?? null;
   const results: CaseResult[] = [];
-  for (const id of ["rock", "glow", "still-model", "waking-model", "bouncy"]) {
+  for (const id of ["rock", "glow", "still-model", "waking-model", "bouncy", "scenery"]) {
     const piece = manifest.pieces.find((p) => p.id === id);
     const want = drawn(id);
     const err = piece && want ? Math.max(...piece.matrix.map((v, i) => Math.abs(v - want.elements[i]!))) : Infinity;
@@ -94,6 +107,29 @@ function placement(): CaseResult[] {
     });
   }
   look.dispose();
+  // The mushroom the bake builds glows as the one the look draws: every
+  // surface's emission times the level's glow.
+  const emissions = (glow: number | undefined): number[] => {
+    const l = new TreeLook(data.tree ?? [], { bodyFrame: () => null, ...(glow !== undefined ? { mushroomGlow: glow } : {}) });
+    const out: number[] = [];
+    l.objects.get("bouncy")?.traverse((o) => {
+      if (o instanceof THREE.Mesh) out.push((o.material as THREE.MeshStandardMaterial).emissiveIntensity);
+    });
+    l.dispose();
+    return out;
+  };
+  const full = emissions(undefined);
+  const half = emissions(0.5);
+  const built = proceduralMushroom(manifest.pieces.find((p) => p.id === "bouncy")!.mushroom!, 0.5);
+  const bakeHalf: number[] = [];
+  built.traverse((o) => {
+    if (o instanceof THREE.Mesh) bakeHalf.push((o.material as THREE.MeshStandardMaterial).emissiveIntensity);
+  });
+  results.push({
+    name: "light bake: the level's mushroom glow scales every surface of a bouncy mushroom, drawn and baked alike",
+    pass: full.length >= 4 && full.some((v) => v > 0) && half.length === full.length && half.every((v, i) => Math.abs(v - 0.5 * full[i]!) < 1e-12) && JSON.stringify(bakeHalf) === JSON.stringify(half),
+    detail: `glow 1 [${full.join(", ")}], 0.5 [${half.join(", ")}], bake at 0.5 [${bakeHalf.join(", ")}]`,
+  });
   const ids = manifest.pieces.map((p) => p.id);
   const glow = (id: string): boolean | undefined => manifest.pieces.find((p) => p.id === id)?.glow;
   results.push(
@@ -129,7 +165,23 @@ function hashing(): CaseResult[] {
   const draft = lightBakeHash(lightBakeManifest(fixture()), "draft");
   const saw = lightManifestHash(lightBakeManifest(fixture()));
   const inInstance = lightmapFileName("td8pdrdk/42cfsuos");
+  // The level's mushroom glow: a new bake, a new mushroom GLB (the rock cache
+  // keys on the pieces), and nothing else in the manifest changed.
+  const dimmedTree = { ...fixture(), mushroomGlow: 0.5 };
+  const dimmed = lightBakeManifest(dimmedTree);
+  const plain = lightBakeManifest(fixture());
+  const dimmedHash = lightBakeHash(dimmed, "final");
+  const pieceOf = (m: typeof plain, id: string) => m.pieces.find((p) => p.id === id);
+  const others = plain.pieces.filter((p) => p.kind !== "mushroom").every((p) => JSON.stringify(p) === JSON.stringify(pieceOf(dimmed, p.id)));
+  const bouncy = pieceOf(dimmed, "bouncy");
+  const explicitOne = lightBakeHash(lightBakeManifest({ ...fixture(), mushroomGlow: 1 }), "final");
   return [
+    {
+      name: "light bake: the level's mushroom glow is a new bake, a new mushroom file, and nothing else",
+      pass: dimmedHash !== base && bouncy?.mushroomGlow === 0.5 && bouncy.file !== pieceOf(plain, "bouncy")?.file && pieceOf(plain, "bouncy")?.mushroomGlow === 1 && others,
+      detail: `${dimmedHash.slice(0, 12)} vs ${base.slice(0, 12)}, bouncy ${bouncy?.file} at ${bouncy?.mushroomGlow}, others unchanged ${others}`,
+    },
+    { name: "light bake: a mushroom glow of 1 is the same bake as none", pass: explicitOne === base, detail: explicitOne.slice(0, 12) },
     {
       name: "light bake: a draft and a final of the same level are two bakes of what one manifest saw",
       pass: draft !== base && saw === lightManifestHash(lightBakeManifest(fixture())) && saw !== base && saw !== draft,
@@ -235,6 +287,67 @@ function fieldReceivers(): CaseResult[] {
   ];
 }
 
+// A BOUNCY-LOOK MUSHROOM decoration: drawn by the game from its settings,
+// standing upright on its rock, baked as a mushroom, never grown.
+function scenery(): CaseResult[] {
+  for (const f of [tierFile(ROCK, 0), tierFile(LOOSE, 0), decorationFile(GROWN), modelFile(MODEL)]) seedDecodedFile(f, new THREE.Group());
+  const tree = fixture();
+  const node = (tree.nodes[1]!.children![1]!.children!.find((c) => c.id === "scenery")) as LevelNode & { onRock: { p: number[]; n: number[] }; settings: Record<string, unknown> };
+  const want = decorationMushroom(node.settings);
+  const piece = lightBakeManifest(tree).pieces.find((p) => p.id === "scenery");
+  const dimmed = lightBakeManifest({ ...tree, mushroomGlow: 0.5 }).pieces.find((p) => p.id === "scenery");
+  const look = new TreeLook(scaleLevelData(tree, PX).tree ?? [], { bodyFrame: () => null });
+  const inner = look.objects.get("scenery")?.children[0];
+  // Its foot and its stem, carried from the mesh's frame into the rock's
+  // (the look is in metres; the fixture's lengths are pixels).
+  const foot = inner ? new THREE.Vector3(0, -want.stemHeight, 0).applyMatrix4(inner.matrix) : null;
+  const stem = inner ? new THREE.Vector3(0, 1, 0).transformDirection(inner.matrix) : null;
+  const onRock = new THREE.Vector3(...(node.onRock.p as [number, number, number])).multiplyScalar(PX);
+  // Up as its rock stands, whatever the face it is on (the fixture's slopes).
+  const up = new THREE.Vector3(0, 1, 0);
+  let glowing = 0;
+  inner?.traverse((o) => {
+    if (o instanceof THREE.Mesh && (o.material as THREE.MeshStandardMaterial).emissiveIntensity > 0) glowing++;
+  });
+  look.dispose();
+  const asked = decorationRequest({ kind: "bouncy", anchor: { p: [0, 0, 0], n: [0, 0, 1] } }, "h", undefined, 70);
+  const first = decorationMushroom(undefined);
+  const unknown = decorationMushroom({ model: "no-such-mushroom" });
+  return [
+    {
+      name: "bouncy-look mushroom: baked as a mushroom from its own settings, at the level's glow",
+      pass: piece?.kind === "mushroom" && JSON.stringify(piece.mushroom) === JSON.stringify(want) && want.capHeight === 0.3 && piece.mushroomGlow === 1 && dimmed?.mushroomGlow === 0.5 && dimmed.file !== piece.file,
+      detail: JSON.stringify(piece ?? null).slice(0, 220),
+    },
+    {
+      name: "bouncy-look mushroom: drawn upright on a slope, its stem's foot on the rock, glowing",
+      pass: !!foot && !!stem && foot.distanceTo(onRock) < 1e-9 && stem.angleTo(up) < 1e-9 && glowing > 0,
+      detail: `foot ${foot?.toArray().map((v) => v.toFixed(4)).join(", ")} (rock ${onRock.toArray().map((v) => v.toFixed(4)).join(", ")}), stem off upright by ${stem?.angleTo(up).toExponential(2)} rad, ${glowing} glowing meshes`,
+    },
+    {
+      name: "bouncy-look mushroom: asks for no growth; no variant or an unknown one is the first",
+      pass: asked === null && first.width === unknown.width && first.capHeight === unknown.capHeight && first.stemHeight === unknown.stemHeight && JSON.stringify(first) === JSON.stringify(mushroomParameters(MUSHROOM_VARIANTS[0]!)),
+      detail: `request ${JSON.stringify(asked)}, first ${JSON.stringify(first)}, unknown ${JSON.stringify(unknown)}`,
+    },
+  ];
+}
+
+// The level's mushroom glow is carried by the file, the build and the editor,
+// which rewrites the whole file every 750 ms: a field it drops is a field it
+// deletes the moment the level is opened.
+function mushroomGlowCarried(): CaseResult[] {
+  const tree: LevelTree = { ...fixture(), mushroomGlow: 0.4 };
+  const compiled = compileLevel(tree, prefabLibrary()).data.mushroomGlow;
+  const scaled = scaleLevelData(tree, PX).mushroomGlow;
+  const edited = toTree(modelFromTree(tree)).mushroomGlow;
+  const none = toTree(modelFromTree(fixture()));
+  return [{
+    name: "light bake: the level's mushroom glow survives the build, the scale and the editor round trip; absent stays absent",
+    pass: compiled === 0.4 && scaled === 0.4 && edited === 0.4 && !("mushroomGlow" in none),
+    detail: `compiled ${compiled}, scaled ${scaled}, editor ${edited}, absent ${"mushroomGlow" in none ? none.mushroomGlow : "absent"}`,
+  }];
+}
+
 export function lightBakeCases(): CaseResult[] {
-  return [...placement(), ...hashing(), ...glowLight(), ...fieldReceivers()];
+  return [...placement(), ...hashing(), ...mushroomGlowCarried(), ...scenery(), ...glowLight(), ...fieldReceivers()];
 }

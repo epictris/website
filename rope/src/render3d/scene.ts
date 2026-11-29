@@ -26,6 +26,7 @@ import type { World } from "../engine/world";
 import type { SceneChain } from "../level/chains";
 import type { TieChain } from "../engine/ties";
 import type { VineCord } from "../level/vines";
+import { mushroomGlowOf } from "../level/mushroom";
 import { RopeVineClamp } from "../lib/vineClamp";
 import type { LevelVisualSource } from "../level/buildBodies";
 import type { EnvironmentData, FogRegionData, LevelBodyData } from "../level/levelFormat";
@@ -514,6 +515,7 @@ export class Scene3D {
       rig: slot.lights,
       shown: this.sceneShown,
       ...(level.visualSource.data.bakedLight ? { bakedLight: level.visualSource.data.bakedLight } : {}),
+      mushroomGlow: mushroomGlowOf(level.visualSource.data.mushroomGlow),
     });
     slot.look.setBakedLightShown(this.bakedLightShown);
     slot.look.setGlowLightsShown(this.glowLightsShown);

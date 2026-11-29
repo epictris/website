@@ -13,6 +13,7 @@
     "hash": "73b73e8c42efc3e18aea34c9bff53ccbcc4e497f4eab3b733d9db6bb51d5c7ec",
     "quality": "draft"
   },
+  "mushroomGlow": 0.25,
   "nodes": [
     {
       "type": "Sun",

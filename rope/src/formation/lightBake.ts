@@ -42,10 +42,10 @@ import { body3dMatrix } from "../render3d/space";
 import { isWaking } from "../render3d/glow";
 import { modelFile } from "../render3d/models";
 import modelAssets from "../render3d/modelAssets.json";
-import { mushroomParameters, type MushroomParameters } from "../level/mushroom";
+import { decorationMushroom, MUSHROOM_EMISSION, mushroomGlowOf, mushroomParameters, type MushroomParameters } from "../level/mushroom";
 import { objectDepth } from "../level/buildBodies";
 import { formationServedFile } from "./bundle";
-import { decorationFile, isTextureLayer } from "./decoration";
+import { decorationFile, isProcedural, isTextureLayer } from "./decoration";
 import { decorationDelta } from "./decorationFrame";
 import { canonical } from "./recipe";
 import { sha256Hex } from "./sha256";
@@ -105,10 +105,13 @@ export interface LightBakePiece {
   id: string;
   kind: "formation" | "decoration" | "model" | "mushroom";
   // The store path the renderer loads (`/generated/...`, `/models/...`); a
-  // bouncy mushroom's names its shape (`mushroomBakeFile`), which the bake
-  // builds from `mushroom` as the renderer does (scripts/mushroomGlb.ts).
+  // bouncy mushroom's names its shape and its glow (`mushroomBakeFile`), which
+  // the bake builds from `mushroom` and `mushroomGlow` as the renderer does
+  // (scripts/mushroomGlb.ts).
   file: string;
   mushroom?: MushroomParameters;
+  // A bouncy mushroom's glow: the level's `mushroomGlowOf(mushroomGlow)`.
+  mushroomGlow?: number;
   // Where it is drawn: three's world matrix, column-major (`Matrix4.elements`).
   matrix: number[];
   // Whether its own emission lights the bake (false: a waking light drives it).
@@ -175,10 +178,18 @@ export function lightmapFileName(id: string): string {
   return `lightmap-${id.replaceAll("/", ".")}.png`;
 }
 
-// A bouncy mushroom's shape, as the bake's name for the GLB it builds: its
-// parameters, which are all the mesh depends on.
-export function mushroomBakeFile(p: MushroomParameters): string {
-  return `mushroom:${sha256Hex(JSON.stringify(canonical(p))).slice(0, 16)}`;
+// A bouncy mushroom, as the bake's name for the GLB it builds: its parameters,
+// which are all the mesh depends on, and how brightly each surface glows
+// (`MUSHROOM_EMISSION` times the level's glow). The emission is in the name so
+// that dimming the mushrooms changes the manifest (the bake goes out of date)
+// and every rock they light (light_bake.py's RockCache keys on the pieces).
+export function mushroomBakeFile(p: MushroomParameters, glow: number): string {
+  const emission = {
+    cap: MUSHROOM_EMISSION.cap * glow,
+    gills: MUSHROOM_EMISSION.gills * glow,
+    stem: MUSHROOM_EMISSION.stem * glow,
+  };
+  return `mushroom:${sha256Hex(JSON.stringify(canonical({ shape: p, emission }))).slice(0, 16)}`;
 }
 
 // What the bake saw: the level's static look. A level whose manifest hash has
@@ -202,6 +213,7 @@ export function lightBakeManifest(raw: LevelSource): LightBakeManifest {
   const bodies = new Map<string, LevelBodyData>();
   for (const b of data.bodies) if (b.node) bodies.set(b.node.id, b);
   const glows = carrierGlows(tree);
+  const mushroomGlow = mushroomGlowOf(data.mushroomGlow);
   const pieces: LightBakePiece[] = [];
   const formationMatrix = new Map<string, THREE.Matrix4>();
   for (const p of lookNodes(tree)) {
@@ -221,6 +233,14 @@ export function lightBakeManifest(raw: LevelSource): LightBakeManifest {
     } else if (p.node.type === "Decoration3D") {
       const n = p.node as DecorationNode;
       const rock = p.formation ? formationMatrix.get(p.formation) : undefined;
+      // A bouncy-look mushroom is the bouncy mushroom's mesh, stood on its
+      // rock (`decorationDelta`), built by the bake as the renderer builds it.
+      if (rock && isProcedural(n.kind)) {
+        const mushroom = decorationMushroom(n.settings);
+        const m = rock.clone().multiply(decorationDelta(n));
+        pieces.push({ id: n.id, kind: "mushroom", file: mushroomBakeFile(mushroom, mushroomGlow), mushroom, mushroomGlow, matrix: m.toArray(), glow });
+        continue;
+      }
       if (!rock || !n.built || isTextureLayer(n)) continue;
       const m = rock.clone().multiply(decorationDelta(n));
       pieces.push({ id: n.id, kind: "decoration", file: decorationFile(n.built.hash), matrix: m.toArray(), glow });
@@ -236,7 +256,7 @@ export function lightBakeManifest(raw: LevelSource): LightBakeManifest {
       // (proceduralMushroom.ts), and by the bake from the same.
       const mushroom = mushroomParameters(n.model, n.mushroom);
       if (mushroom) {
-        pieces.push({ id: n.id, kind: "mushroom", file: mushroomBakeFile(mushroom), mushroom, matrix: m.toArray(), glow });
+        pieces.push({ id: n.id, kind: "mushroom", file: mushroomBakeFile(mushroom, mushroomGlow), mushroom, mushroomGlow, matrix: m.toArray(), glow });
         continue;
       }
       const sha = pins[n.model]?.sha256;

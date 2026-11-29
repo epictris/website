@@ -10,9 +10,10 @@
 // strokes or its rock change.
 
 import * as THREE from "three";
-import { decorationHash, decorationRequest, isMaterialLayer, isPainted, materialOf } from "../formation/decoration";
+import { decorationHash, decorationRequest, isMaterialLayer, isPainted, isProcedural, materialOf } from "../formation/decoration";
 import { materialLabel } from "../formation/materialLayer";
 import { PAINTED_DECORATIONS, type DecorationAnchor, type DecorationKind, type PaintStamp } from "../level/levelFormat";
+import { decorationMushroom, MUSHROOM_VARIANTS, type MushroomParameters } from "../level/mushroom";
 import { showToast } from "../render/toast";
 import { anchorAt, formationMatrix, formationWorld, markPos, projectOnRock, reproject, reprojectStrokes, rockOf, toFormation, v3 } from "./decorations";
 import type { FormationJobs, JobState } from "./formationJobs";
@@ -20,7 +21,7 @@ import { addItem, bodyMembers, newBodyId, removeItems, type EdDecoration, type E
 import { DEFAULT_THRESHOLD, PaintCoverage, samplesOf } from "./paintCoverage";
 import { PaintCursor } from "./paintCursor";
 import type { GizmoHandlers } from "./gizmo";
-import { anchorFrame, placedFrame } from "../render3d/formations";
+import { placedFrame, standFrame } from "../render3d/formations";
 import { buildDecorationSettings } from "./decorationSettings";
 import { describe, fieldRow } from "./panelUi";
 
@@ -32,8 +33,18 @@ export const DECORATION_LABELS: Record<DecorationKind, string> = {
   mushroom: "Mushrooms",
   orbs: "Pendant orbs",
   glow: "Glow flora",
+  bouncy: "Bouncy-look mushroom",
   material: "Material",
 };
+// A bouncy-look mushroom as it is placed: one of the bouncy mushroom's
+// variants at 75% to 135% of its size, as the 2D Mushroom tool plants one
+// (`mushroomModel`), so a row of clicks is a varied patch.
+function proceduralStart(): Pick<EdDecoration, "settings" | "scale"> {
+  const model = MUSHROOM_VARIANTS[Math.floor(Math.random() * MUSHROOM_VARIANTS.length)]!;
+  const s = 0.75 + Math.random() * 0.6;
+  return { settings: { model }, scale: [s, s, s] };
+}
+
 // What a decoration is called: its kind, or a material layer's material.
 export function decorationLabel(d: { kind: DecorationKind; settings?: Record<string, unknown> }): string {
   return d.kind === "material" ? materialLabel(String(d.settings?.["material"] ?? "") || "material") : DECORATION_LABELS[d.kind];
@@ -209,7 +220,7 @@ export class DecorationController {
   // so that is stale.
   stale(d: EdItem): boolean {
     const dec = d.decoration;
-    if (!dec) return false;
+    if (!dec || isProcedural(dec.kind)) return false;
     if (!dec.built) return true;
     if (isPainted(dec.kind)) {
       const r = this.request(d);
@@ -221,6 +232,8 @@ export class DecorationController {
   }
 
   grow(d: EdItem): void {
+    // The game draws it as it stands: there is nothing to grow.
+    if (d.decoration && isProcedural(d.decoration.kind)) return;
     const r = this.request(d);
     if (!r) {
       showToast(
@@ -440,7 +453,7 @@ export class DecorationController {
         this.painting = { itemId: item.id, radius: this.radius };
         this.drag = { mode: "paint", itemId: item.id, last: null, erase: false };
         this.stroke(item, hit);
-      } else this.grow(item);
+      } else if (!isProcedural(kind)) this.grow(item);
       return true;
     }
     if (this.painting) {
@@ -606,7 +619,7 @@ export class DecorationController {
       formation: f.formation!.id,
       anchor,
       onRock,
-      seed: Math.floor(Math.random() * 100000),
+      ...(isProcedural(kind) ? proceduralStart() : { seed: Math.floor(Math.random() * 100000) }),
       ...(isPainted(kind) ? { strokes: [] } : {}),
       ...(kind === "material" && material ? { settings: { material } } : {}),
     };
@@ -668,7 +681,7 @@ export class DecorationController {
     // The decoration's whole frame in the world, and its anchor's alone (the
     // turn is measured against it).
     const frameOf = (c: { f: EdItem; dec: EdDecoration }, own: boolean): { pos: THREE.Vector3; quat: THREE.Quaternion } => {
-      const m = formationMatrix(c.f).multiply(own ? placedFrame(c.dec) : anchorFrame(c.dec.onRock ?? c.dec.anchor));
+      const m = formationMatrix(c.f).multiply(own ? placedFrame(c.dec) : standFrame(c.dec));
       const pos = new THREE.Vector3();
       const quat = new THREE.Quaternion();
       m.decompose(pos, quat, new THREE.Vector3());
@@ -855,7 +868,7 @@ export class DecorationController {
       const dec = d.decoration!;
       const job = dec.built ? null : this.request(d) ? this.host.jobs.latest(decorationHash(this.request(d)!)) : null;
       const unbuilt = materials ? "not baked" : "not grown";
-      const state = dec.lost ? "LOST" : !dec.built ? (job && job.state !== "done" ? job.state : unbuilt) : this.stale(d) ? "stale" : "";
+      const state = dec.lost ? "LOST" : isProcedural(dec.kind) ? "" : !dec.built ? (job && job.state !== "done" ? job.state : unbuilt) : this.stale(d) ? "stale" : "";
       const row = div("ed-solid-row", `${decorationLabel(dec)} ${dec.id}${state ? ` (${state})` : ""}`);
       row.classList.toggle("ed-stale", !!dec.lost);
       row.addEventListener("click", () => this.host.select([d.id]));
@@ -876,7 +889,11 @@ export class DecorationController {
         this.placing = { kind, formationId: f.id };
         this.painting = null;
         showToast(`Click the rock to ${PAINTED_DECORATIONS.includes(kind) ? "start painting" : "place"} the ${DECORATION_LABELS[kind].toLowerCase()}.`);
-      }, PAINTED_DECORATIONS.includes(kind) ? "Painted onto the rock, grown again whenever the paint or the rock changes." : "Placed on the rock, grown once, then dragged along the rock."));
+      }, PAINTED_DECORATIONS.includes(kind)
+        ? "Painted onto the rock, grown again whenever the paint or the rock changes."
+        : isProcedural(kind)
+          ? "Placed on the rock and dragged along it; drawn by the game as a bouncy mushroom is, with nothing to grow, and bounces nothing."
+          : "Placed on the rock, grown once, then dragged along the rock."));
     }
     parent.appendChild(adds);
   }
@@ -884,6 +901,10 @@ export class DecorationController {
   // A decoration's own panel.
   buildGroup(parent: HTMLElement, d: EdItem): void {
     const dec = d.decoration!;
+    if (isProcedural(dec.kind)) {
+      this.buildProceduralGroup(parent, d);
+      return;
+    }
     const status = div("ed-hint ed-formation-status");
     const refresh = (): void => {
       const now = d.decoration!;
@@ -983,4 +1004,67 @@ export class DecorationController {
       ? `${(dec.strokes ?? []).length} strokes.`
       : "Drag it along its rock: it stays on the rock as it moves."));
   }
+
+  // A bouncy-look mushroom's panel: which of the bouncy mushroom's variants it
+  // started from, its proportions (as a bouncy mushroom's Mushroom shape has
+  // them, metres before its size) and its size. Nothing to grow: the game
+  // draws it from these.
+  private buildProceduralGroup(parent: HTMLElement, d: EdItem): void {
+    const dec = d.decoration!;
+    if (dec.lost) parent.appendChild(div("ed-hint ed-formation-status ed-stale", "LOST: it could not follow its rock's last change. Drag it back onto the rock, or delete it."));
+    const settings = (): Record<string, number | boolean | string | number[]> => ({ ...(d.decoration!.settings ?? {}) });
+    const write = (next: Record<string, number | boolean | string | number[]>): void => {
+      d.decoration = { ...d.decoration!, settings: next };
+      this.host.markDirty();
+    };
+
+    const variantRow = fieldRow("variant");
+    const select = Object.assign(document.createElement("select"), { className: "ed-select" });
+    for (const model of MUSHROOM_VARIANTS) select.appendChild(Object.assign(document.createElement("option"), { value: model, textContent: variantLabel(model) }));
+    select.value = String(dec.settings?.["model"] ?? MUSHROOM_VARIANTS[0]);
+    select.addEventListener("change", () => {
+      this.host.beginAction();
+      // A variant is its proportions: picking one drops the ones typed over the last.
+      write({ model: select.value });
+      this.host.rebuildInspector();
+    });
+    variantRow.appendChild(select);
+    parent.appendChild(variantRow);
+    describe(variantRow, "Which of the bouncy mushroom's shapes it starts from. Picking one resets the proportions below to it.");
+
+    const num = (label: string, step: number, get: () => number, set: (v: number) => void, help: string): void => {
+      const row = fieldRow(label);
+      // Three decimals, as every inspector number (editor.ts `fmt`).
+      const input = Object.assign(document.createElement("input"), { type: "number", className: "ed-num", step: String(step), value: String(Number(get().toFixed(3))) });
+      input.addEventListener("focus", () => this.host.beginAction());
+      input.addEventListener("keydown", (e) => e.stopPropagation());
+      input.addEventListener("input", () => {
+        const v = parseFloat(input.value);
+        if (Number.isFinite(v)) set(v);
+      });
+      row.appendChild(input);
+      parent.appendChild(row);
+      describe(row, help);
+    };
+    for (const [key, label] of [["width", "cap width"], ["capHeight", "cap height"], ["stemHeight", "stem height"]] as [keyof MushroomParameters, string][]) {
+      num(label, 0.05, () => decorationMushroom(d.decoration!.settings)[key], (v) => {
+        const next = settings();
+        next[key] = Math.max(0.02, Math.min(20, v));
+        write(next);
+      }, "Metres before its size, as a bouncy mushroom's Mushroom shape. Lower cap height makes a flatter cap; higher makes a rounded bell.");
+    }
+    num("size", 0.05, () => d.decoration!.scale?.[0] ?? 1, (v) => {
+      const s = Math.max(0.01, v);
+      d.decoration = { ...d.decoration!, scale: [s, s, s] };
+      this.host.markDirty();
+    }, "Its size against the proportions above, as the gizmo's scale sets it.");
+
+    parent.appendChild(div("ed-hint", "Drawn by the game as a bouncy mushroom is, glowing at the level's Mushroom glow; it bounces nothing. Drag it along its rock: it stays on the rock as it moves."));
+  }
+}
+
+// A bouncy mushroom variant by what sets it apart: "bouncy-mushroom-flat" is Flat.
+function variantLabel(model: string): string {
+  const rest = model.replace(/^bouncy-mushroom-?/, "");
+  return rest ? rest[0]!.toUpperCase() + rest.slice(1) : "Classic";
 }

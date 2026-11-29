@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { MushroomParameters } from '../level/mushroom';
+import { MUSHROOM_EMISSION, type MushroomParameters } from '../level/mushroom';
 
 // One shared procedural paint map; dimensions only change the mesh.
 let capPaint: THREE.DataTexture | undefined;
@@ -50,8 +50,12 @@ const surfaceCache = new Map<string, SurfaceArrays>();
 // types many of them from growing without end.
 const SURFACE_CACHE_LIMIT = 256;
 
-/** Organic bell with rounded rim, luminous gills and fibrous stem. */
-export function proceduralMushroom(p: MushroomParameters): THREE.Group {
+/**
+ * Organic bell with rounded rim, luminous gills and fibrous stem. `glow` is the
+ * level's `mushroomGlow` (`mushroomGlowOf`), a multiplier on how brightly every
+ * surface glows (`MUSHROOM_EMISSION`).
+ */
+export function proceduralMushroom(p: MushroomParameters, glow = 1): THREE.Group {
   const sizeKey = `${p.width},${p.capHeight},${p.stemHeight}`;
   // Which surface this is, in the fixed order they are built.
   let surfaceCount = 0;
@@ -149,7 +153,7 @@ export function proceduralMushroom(p: MushroomParameters): THREE.Group {
     return { point: [radius*Math.cos(a)+p.width*.025*crown*crown,
       thickness+(p.capHeight-thickness)*crown+edgeY(a)*r*r,
       radius*Math.sin(a)+p.width*.012*crown*crown], color: purple };
-  }, 2.2, true);
+  }, MUSHROOM_EMISSION.cap * glow, true);
   // A high-resolution, procedurally painted map keeps circular spots smooth
   // independently of mesh tessellation. Positions are fixed across edits.
   if (!capPaint) {
@@ -287,7 +291,7 @@ export function proceduralMushroom(p: MushroomParameters): THREE.Group {
       color: dark.clone().lerp(cyan,.18+.65*ridge*fold) };
   // The gills glow by their paint: the cyan ridges bright, the dark troughs
   // between them barely, so the folds read in light of their own.
-  },2);
+  },MUSHROOM_EMISSION.gills * glow);
   surface(40,64,(t,a) => {
     const fiber = Math.sin(a*27+t*7)*Math.sin(a*11-t*13);
     const radius = p.width*(.026+.022*(1-t)**5+.038*t**8)*(1+.008*fiber+.025*Math.sin(a*3+t*4));
@@ -295,6 +299,6 @@ export function proceduralMushroom(p: MushroomParameters): THREE.Group {
     return { point: [p.width*.045*bend+radius*Math.cos(a),-p.stemHeight+(p.stemHeight-lip)*t,
       p.width*.022*bend*Math.sin(t*3)+radius*Math.sin(a)],
       color: dark.clone().lerp(cyan,.16+.48*t+.012*fiber) };
-  },.025);
+  },MUSHROOM_EMISSION.stem * glow);
   return group;
 }

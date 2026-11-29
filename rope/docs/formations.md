@@ -10,7 +10,7 @@ The design and its reasons are in [plans/editor-owns-the-level.md](../plans/edit
 |---|---|---|
 | Formation | A recipe (generator, variant, parameters) and a guide: a `Formation3D` node, under a body or standing on its own | `FormationNode` in `src/level/nodes.ts`; compiled, `LevelBodyData.formation` (`FormationData` in `src/level/levelFormat.ts`) |
 | Guide | A copy of the collision pieces of the body above it (its `subset` naming `CollisionShape2D` node ids), or a boolean tree of solids | `CollisionGuide`, `SolidGuide` |
-| Decoration | Moss, ivy, a fern, a vine, mushrooms, orbs, glow flora, a material layer, grown on a formation's rock | a `Decoration3D` node, always a child of its formation; compiled, `DecorationObjectData` |
+| Decoration | Moss, ivy, a fern, a vine, mushrooms, orbs, glow flora, a material layer, grown on a formation's rock; or a bouncy-look mushroom, placed on it and drawn by the game | a `Decoration3D` node, always a child of its formation; compiled, `DecorationObjectData` |
 | Paint | A painted decoration's strokes, by decoration id | `levels/paint/<level>.json`, a prefab's `prefabs/paint/<prefab>.json` |
 | Store | Every built result, by the hash of what built it | `public/generated/<hash>/` |
 | Prefab | A shared rock: a prefab holding a `Formation3D` and its decorations, built once and drawn by every instance | `prefabs/<name>.json`, [prefabs](prefabs.md) |
@@ -227,6 +227,7 @@ Decorations are made and edited in the **Decorations workspace** ([editor](edito
 Its toolbar's **Select** (on whenever no kind is armed; picking it disarms, as Esc does) is how one is picked: a click on what grew selects that decoration, not its rock's body first as the editor's click-the-body-then-into-it would (since 2026-11-25); a click on bare rock selects the rock.
 
 - **Placed** (a fern, a vine, mushrooms, orbs, glow flora): grown once where it stands, then only moved: dragging it moves the anchor over the guide and lands it on the rock every frame, moved in place without rebuilding the scene.
+  A **bouncy-look mushroom** is placed and moved the same way but never grown: the game draws it from its settings (`isProcedural`, [bouncy-mushrooms](bouncy-mushrooms.md#as-scenery)).
   **Its gizmo** (since 2026-11-25, `DecorationController.gizmo`) stands on it in 3D, turned as it is; before, it had the 2D object's handles, on its mark carried onto the gameplay plane, and moved only the mark.
   Its move slides it over the rock (the handles' point landed on the rock as a drag lands it); its turn and its size are the decoration's own `turn` (a quaternion) and `scale` (a factor per axis), on top of the anchor's frame, about its root.
   They are drawn, never grown (`placedFrame` in `render3d/formations.ts`, through `decorationDelta`), so turning or sizing one regrows nothing and it keeps both as it moves over the rock; **G**, **R** and **S** do the same through the same handlers.

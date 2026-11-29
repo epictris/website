@@ -21,7 +21,7 @@ import { loadExportFile, decodedFile, forgetFiles } from "./exportFiles";
 
 export { autoTier, chosenTierOf as chosenTier } from "../formation/tiers";
 
-export { anchorFrame, placedFrame, decorationDelta } from "../formation/decorationFrame";
+export { anchorFrame, placedFrame, standFrame, decorationDelta } from "../formation/decorationFrame";
 
 export interface FormationFile {
   file: string;

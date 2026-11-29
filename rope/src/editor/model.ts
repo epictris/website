@@ -972,6 +972,9 @@ export interface EdModel {
   // The level's baked light (`LevelTree.bakedLight`), written by "Bake light"
   // (editor/lightBakePanel.ts) when its job lands; carried for the same reason.
   bakedLight: BakedLightRef | undefined;
+  // How brightly the level's bouncy mushrooms glow (`LevelTree.mushroomGlow`),
+  // the Decorations dock's "Mushroom glow"; undefined is the default.
+  mushroomGlow: number | undefined;
   // What the level select shows (see `LevelMetaData`): the title, and whether
   // this level is the introduction or off the list entirely. No longer edited
   // here (there is one main level), but carried for the camera's reason: a
@@ -1875,6 +1878,7 @@ export function modelFromTree(source: LevelTree): EdModel {
     background: tree.background,
     camera: tree.camera ? { ...tree.camera } : undefined,
     bakedLight: tree.bakedLight ? { ...tree.bakedLight } : undefined,
+    mushroomGlow: tree.mushroomGlow,
     meta: { ...tree.meta },
   };
   relink(model);
@@ -2423,6 +2427,7 @@ export function toTree(model: EdModel, keep?: (id: string) => boolean): LevelTre
     ...(model.background !== undefined ? { background: model.background } : {}),
     ...(model.camera ? { camera: { ...model.camera } } : {}),
     ...(model.bakedLight ? { bakedLight: { ...model.bakedLight } } : {}),
+    ...(model.mushroomGlow !== undefined ? { mushroomGlow: model.mushroomGlow } : {}),
     ...(model.dataLayers.length && !keep ? { layers: [...model.dataLayers] } : {}),
     // The editor works in metres; its instances expand at that scale.
     lengthScale: PX,
