@@ -62,7 +62,7 @@
 import { Vec2 } from "../engine/vec2";
 import { Mathf } from "../engine/mathf";
 import { PX } from "../engine/units";
-import { CHAIN_LINK_HALF_WIDTH, CHAIN_LINK_LEN } from "../render/chainMetrics";
+import { CHAIN_LINK_HALF_WIDTH, CHAIN_LINK_LEN, nearestOddLinks } from "../render/chainMetrics";
 import { GRAVITY } from "../engine/world";
 import { circleOverlapFrom, circleOverlapFromLoop, worldLoop, type WorldLoop } from "../engine/collision";
 import type { CollisionObject2D, CollisionShape2D, PhysicsBody2D } from "../engine/body";
@@ -170,6 +170,17 @@ const BOUND_ON_FACE = 1e-6;
 // fence around the Verlet integration — the hook itself flies at 12 m/s, i.e.
 // 0.2 m per step, an order of magnitude inside it.
 export const MAX_STEP = 0.5;
+// How far, metres, the length a shackled chain's links are counted by may go
+// past the band its count was chosen in before the count changes
+// (`SlackChain.linkCount`). Over the 190 recordings that replay (2026-11-29),
+// with the count taken from the ring's centre and the lease out, the length
+// moved at most 2.33 mm while the chain's length held, and flipped the count
+// 9 times on 7 of them; from 2 mm none of those was left, so 3 mm. What still
+// changes it at a fixed length is an event, never a flicker: a cuff closing
+// on a rail and opening again (`session-1409f`, the end moving to the ring's
+// centre) and a dangling tip biting (`session-846f`, its path then running
+// 20 mm past the solver's length).
+export const LINK_COUNT_HOLD = 0.003;
 // A shape the drape may touch this step, with everything the per-node test
 // reads about it taken ONCE. The narrowphase runs nodes × seam rounds ×
 // collision passes times over this list (63 × 3 × 4 = 756 visits a shape a
@@ -1227,6 +1238,24 @@ export class SlackChain {
   // step earlier, interpolated from the way `renderFrom` is for the nodes.
   private length = 0;
   private lengthFrom = 0;
+  // What the renderers COUNT a shackled chain's links by (`linkCount`): the
+  // same as `length`, but with the last leg to a ring the cuff is closed round
+  // measured to the ring's centre, less the cuff's reach, rather than straight
+  // to its hinge pin. The pin stands off the ring's centre along the way the
+  // ring hangs, not along the chain, so the straight distance to it grew and
+  // shrank with the angle the chain met the ring at: on `session-412f` a 27 cm
+  // chain clamped on a rail drew 22.1 to 23.0 cm as the ball swung under it,
+  // across the 22.2 cm at which five links become seven, and the chain was
+  // drawn with five, then seven, then five, 14 times.
+  // And with the blocked-length lease taken back out of a taut chain: the
+  // path a lease lets run long is not chain the ball has, and as the lease
+  // came and went it moved the count by tens of centimetres with the chain's
+  // length unchanged (`session-324f`, 150 mm; `session-394f-bridge`, 700 mm).
+  private countLength = 0;
+  // The count, held while `countLength` stays within LINK_COUNT_HOLD of the
+  // band it was chosen in; null while no shackled count has been chosen
+  // (a throw paying out, or not stepped yet).
+  private heldCount: number | null = null;
 
   // The far-end body the chain was deployed with — the hook, later the
   // dangling tip. The visual chain threads INTO it (the manacle is drawn over
@@ -1266,7 +1295,9 @@ export class SlackChain {
 
   // One fixed step. Reads the frame's FINAL body transforms (call it at the
   // end of the physics frame) and moves only this class's own nodes.
-  step(bodies: readonly PhysicsBody2D[], delta: number): void {
+  // `shackled`: no throw is paying the chain out, so the renderers draw it
+  // hooked through the ball's loop at a held count of links (`linkCount`).
+  step(bodies: readonly PhysicsBody2D[], delta: number, shackled: boolean): void {
     this.beginAudioStep(delta);
     // The wrap path, loop → far end: the start contact, every wrap (the coil's
     // rim samples included), and the end.
@@ -1292,6 +1323,9 @@ export class SlackChain {
     // three, then one (f596-606).
     const end = this.chain.end;
     const clamp = ringEnd(end);
+    // How much shorter the count's last leg is than the drawn one (see
+    // `countLength`): zero unless the chain ends on a ring.
+    let countShort = 0;
     if (clamp !== null) {
       const centre = pathPoints[pathPoints.length - 1]!;
       const rim = clamp.rimPoint();
@@ -1300,6 +1334,8 @@ export class SlackChain {
         pathPoints.splice(pathPoints.length - 2, 1);
       }
       pathPoints[pathPoints.length - 1] = rim;
+      const last = pathPoints[pathPoints.length - 2]!;
+      countShort = last.distanceTo(rim) - Math.max(0, last.distanceTo(centre) - reach);
     }
     const first = this.pos.length !== SEGMENTS + 1;
     if (first) {
@@ -1321,11 +1357,17 @@ export class SlackChain {
     }
     // Slack the solver is not using. The wrap path can run OVER the chain's
     // length (the blocked-length lease), which is simply zero slack here.
-    const slack = Math.max(0, this.chain.maxRopeLength - this.chain.getCurrentLength());
+    const spare = this.chain.maxRopeLength - this.chain.getCurrentLength();
+    const slack = Math.max(0, spare);
     const targetLen = pathLen + slack;
     const restLen = targetLen / SEGMENTS;
     this.lengthFrom = first ? targetLen : this.length;
     this.length = targetLen;
+    // The count takes the lease back out: it is length the solver lets the
+    // path run over while geometry blocks it, re-derived every frame, not
+    // chain the ball has (`Rope.blockedSlack`).
+    this.countLength = pathLen + spare - countShort;
+    this.holdLinkCount(shackled);
 
     // The loop end is pinned where the chain leaves the loop: on the loop's
     // bar, a link's half-width out from the rim the solver starts the chain on,
@@ -1738,6 +1780,40 @@ export class SlackChain {
   // instead (`chainLinkPitch`).
   chainLength(alpha: number): number {
     return this.lengthFrom + (this.length - this.lengthFrom) * alpha;
+  }
+
+  // How many links the renderers lay a shackled chain with: the nearest odd
+  // count to `countLength`, held. A length near an even number of links sits
+  // on the line between two counts, and anything that moves it by a hair -
+  // the blocked-length lease, the coil's chords, the cuff's opening on a
+  // root - flipped the chain between them on alternate steps. The count is
+  // kept until the length leaves the band it was chosen in by more than
+  // LINK_COUNT_HOLD, and chosen afresh whenever the chain is shackled again
+  // (a throw's pay-out is drawn with as many as fit, `ballChainLayout`).
+  // Null while not shackled or not yet stepped.
+  linkCount(): number | null {
+    return this.heldCount;
+  }
+
+  // The length the count is taken from (see `countLength`), for the tests.
+  linkCountLength(): number {
+    return this.countLength;
+  }
+
+  private holdLinkCount(shackled: boolean): void {
+    if (!shackled) {
+      this.heldCount = null;
+      return;
+    }
+    const held = this.heldCount;
+    const length = this.countLength;
+    if (
+      held === null ||
+      length < (held - 1) * CHAIN_LINK_LEN - LINK_COUNT_HOLD ||
+      length >= (held + 1) * CHAIN_LINK_LEN + LINK_COUNT_HOLD
+    ) {
+      this.heldCount = nearestOddLinks(length);
+    }
   }
 
   pathLoopToAnchor(alpha: number): Vec2[] {

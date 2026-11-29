@@ -36,6 +36,13 @@ import * as THREE from "three";
 //   so the inner sheets are a deeper green instead of going dark. The shadow
 //   map cannot tell a leaf from the rock, so a leaf the ROCK shades is lifted
 //   by as much; a hull facing the sun is rarely behind its own rock.
+//   The ivy's only: a PLANT (fern, sprig bush, hanging vine) wears it at 0
+//   (`wearIvyLeaves(mat, { litThrough: 0 })`). A plant stands in the open
+//   where the rock, not another leaf, casts its shade, so the lift read as a
+//   plant lit by itself in the dark (2026-11-29: a fern in a cave's shade kept
+//   0.067 of its 0.15 luminance from the sun, about 45%, where the rock
+//   beside it got 0.000). It is a plain shadowed receiver of the sun, as the
+//   rock is.
 // - FROM BEHIND: a leaf whose hull faces away from a light still glows with
 //   `TRANSMIT` of what reaches it from behind - with the shadow unlifted, so
 //   the beard under a rock stays in the rock's shade and an overhanging
@@ -73,7 +80,7 @@ const HEMI_NEEDLE = "irradiance += getHemisphereLightIrradiance( hemisphereLight
 
 // Three's directional-light loop (lights_fragment_begin, r18x) with the leaf's
 // biases, the lit-through floor and the light from behind.
-function directionalLoop(): string {
+function directionalLoop(litThrough: number): string {
   const f = (x: number) => x.toFixed(3);
   return `${DIR_START}
 
@@ -82,7 +89,7 @@ function directionalLoop(): string {
 	DirectionalLightShadow directionalLightShadow;
 	#endif
 
-	vec3 ivyThrough = ${f(LIT_THROUGH)} * diffuseColor.rgb / max( max3( diffuseColor.rgb ), 1e-4 );
+	vec3 ivyThrough = ${f(litThrough)} * diffuseColor.rgb / max( max3( diffuseColor.rgb ), 1e-4 );
 	float ivySun;
 
 	#pragma unroll_loop_start
@@ -107,7 +114,7 @@ function directionalLoop(): string {
 	${DIR_END}`;
 }
 
-function patched(): { vertex: string; normal: string; lights: string } | null {
+function patched(litThrough: number): { vertex: string; normal: string; lights: string } | null {
   const v = THREE.ShaderChunk.shadowmap_vertex;
   const n = THREE.ShaderChunk.normal_fragment_begin;
   const l = THREE.ShaderChunk.lights_fragment_begin;
@@ -122,17 +129,21 @@ function patched(): { vertex: string; normal: string; lights: string } | null {
   return {
     vertex: v.replace(VERTEX_NEEDLE, `( ${VERTEX_NEEDLE} * ${NORMAL_SCALE.toFixed(3)} )`),
     normal: n.replace(FACE_NEEDLE, "float faceDirection = 1.0;"),
-    lights: (l.slice(0, start) + directionalLoop() + l.slice(end + DIR_END.length)).replace(
+    lights: (l.slice(0, start) + directionalLoop(litThrough) + l.slice(end + DIR_END.length)).replace(
       HEMI_NEEDLE,
       `${HEMI_NEEDLE}\n\t\t\tirradiance += ${TRANSMIT.toFixed(3)} * getHemisphereLightIrradiance( hemisphereLights[ i ], - geometryNormal );`,
     ),
   };
 }
 
-/** Dress the ivy's leaf material: cast, two-sided, translucent, with its finer shadow biases. Idempotent: the material is shared. */
-export function wearIvyLeaves(mat: THREE.Material): THREE.Material {
+/** Dress a leaf material: cast, two-sided, translucent, with its finer shadow
+ * biases. `litThrough` is the share of the sun a leaf keeps in shadow: the
+ * ivy's `LIT_THROUGH` unless given (a plant's is 0, see above). Idempotent:
+ * the material is shared. */
+export function wearIvyLeaves(mat: THREE.Material, leaf: { litThrough?: number } = {}): THREE.Material {
   if (mat.userData.ivyLeaves === true) return mat;
   mat.userData.ivyLeaves = true;
+  const litThrough = leaf.litThrough ?? LIT_THROUGH;
   mat.side = THREE.DoubleSide;
   // CAST: for a PCF map three draws the shadow pass with the OPPOSITE side
   // of the material (WebGLShadowMap's `shadowSide` table), its trick against
@@ -143,7 +154,7 @@ export function wearIvyLeaves(mat: THREE.Material): THREE.Material {
   const priorKey = mat.customProgramCacheKey;
   mat.onBeforeCompile = function (this: THREE.Material, shader: ShaderSource, renderer: THREE.WebGLRenderer) {
     prior.call(this, shader as Parameters<typeof prior>[0], renderer);
-    const p = patched();
+    const p = patched(litThrough);
     if (!p) return;
     shader.vertexShader = shader.vertexShader.replace("#include <shadowmap_vertex>", p.vertex);
     shader.fragmentShader = shader.fragmentShader
@@ -151,7 +162,7 @@ export function wearIvyLeaves(mat: THREE.Material): THREE.Material {
       .replace("#include <lights_fragment_begin>", p.lights);
   } as typeof mat.onBeforeCompile;
   mat.customProgramCacheKey = function (this: THREE.Material) {
-    return `${priorKey.call(this)}|${PROGRAM_KEY}`;
+    return `${priorKey.call(this)}|${PROGRAM_KEY}:${litThrough}`;
   };
   mat.needsUpdate = true;
   return mat;

@@ -21,7 +21,7 @@
 
 import type { BallPlayer } from "../classes/ballPlayer";
 import { Vec2 } from "../engine/vec2";
-import { CHAIN_LINK_LEN, chainLinkPitch } from "./chainMetrics";
+import { CHAIN_LINK_LEN, chainLinkPitch, nearestOddLinks } from "./chainMetrics";
 
 // The loop as the chain sees it: its centre, and the radii of its hole and its
 // outside edge, as the renderer at hand draws it.
@@ -64,8 +64,10 @@ export function ballChainLayout(
     return { path, pitch, count: undefined, shackled: false };
   }
 
-  // The nearest odd count to the chain's length in links.
-  const odd = 2 * Math.floor(length / CHAIN_LINK_LEN / 2) + 1;
+  // The nearest odd count to the chain's length in links, as the drape holds
+  // it (`SlackChain.linkCount`): one step's wobble across an even number of
+  // links must not flip the chain between two counts (`session-412f`).
+  const odd = ball.chainSlack?.linkCount() ?? nearestOddLinks(length);
 
   // ONE link is one rigid piece of metal: straight from the loop to the cuff,
   // whatever the drape between them is doing. A chain that short is wound in

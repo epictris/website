@@ -68,6 +68,15 @@ export const CHAIN_LINK_SIDE = (CHAIN_LINK_LEN - CHAIN_LINK_INNER_W) / 2;
 // both renderers draw, and cannot fall behind a change of gauge.
 export const CHAIN_LINK_HALF_WIDTH = CHAIN_LINK_BEND + CHAIN_LINK_BAR;
 
+// The nearest odd count of links to `length`: what a chain shackled at both
+// ends edge-on has (`ballChainLayout`). It changes at every even multiple of
+// the link, so a length held near one is what `SlackChain.linkCount` holds off.
+// Never under one: a chain counted shorter than its ring's reach (wound in
+// against what its cuff is clamped to) is still one link.
+export function nearestOddLinks(length: number): number {
+  return Math.max(1, 2 * Math.floor(length / CHAIN_LINK_LEN / 2) + 1);
+}
+
 export interface ChainLink {
   // Centre of the link, in world metres: the midpoint of its chord (see
   // `walkChain`), which cuts inside a bend rather than sitting on the path.

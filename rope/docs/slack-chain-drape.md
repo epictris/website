@@ -28,8 +28,23 @@ Both renderers lay the ball's chain anchor first, so that a reeling chain is con
 But the drape only converges toward its length: a heap held by static friction and a hanging run the passes leave stretched draw a polyline a few percent long, and that error breathes.
 At a fixed pitch, every change in it slid the whole train of links along the chain, out of the ball and back in.
 On `session-339f` the drape over a ledge ran 1.80 to 2.01 m and back to 1.89 m with the chain's length fixed at 1.80 m, which was drawn as 47 to 53 to 50 links out of the ball: the chain growing and receding into the ball for no reason.
-The count is now the chain's length's (`SlackChain.chainLength`, interpolated between steps like the nodes), never the polyline's, and the pitch is whatever lays that many along the polyline (`render/ballChainPath.ts`), each link drawn that long inside so neighbours always bear on each other.
+The count is now the chain's length's (`SlackChain.linkCount`, below), never the polyline's, and the pitch is whatever lays that many along the polyline (`render/ballChainPath.ts`), each link drawn that long inside so neighbours always bear on each other.
 A chain whose length does not change keeps its links; the drape's error shows as links a few percent long instead.
+
+The length the count is taken from is the chain's own, not the drape's (`SlackChain.linkCountLength`), in two places where the two part.
+A cuff closed round a ring (a rail, a rod, a vine ring) ends the drape on its hinge pin (see "The drape ends where the chain reaches the ring" below), and that pin stands off the ring's centre along the way the ring hangs, not along the chain.
+Measured straight to the pin, the last leg grew and shrank with the angle the chain met the ring at.
+On `session-412f` a 27 cm chain clamped on a rail drew 22.1 to 23.0 cm as the ball swung under it, across the 22.2 cm at which five links become seven, and the chain was drawn with five, then seven, then five, 14 times, though the solver's length never moved.
+The count measures that leg to the ring's centre less the cuff's reach instead, which no angle changes.
+And a taut chain's path runs over its length by the blocked-length lease (`Rope.blockedSlack`, see [ball-chain](ball-chain.md)), which comes and goes with the geometry and is not chain the ball has; the drape's length keeps it, so the drape is drawn taut, and the count takes it back out.
+Counted with the lease, the count moved by up to 150 mm on `session-324f` and 700 mm on `session-394f-bridge` with the chain's length fixed.
+
+**The count is held** (`SlackChain.linkCount`, `LINK_COUNT_HOLD` = 3 mm).
+A length lying near an even number of links is on the line between two counts, and the coil's chords, the cuff's opening on a root and the solver's own rounding move it by a hair.
+The count is chosen once the chain is shackled and kept until the length leaves the band it was chosen in by more than 3 mm.
+Over the 190 recordings that replay (2026-11-29), with the two changes above, the length moved at most 2.33 mm while the chain's length held, which flipped the count 9 times on 7 recordings (`session-268f` f55); from 2 mm of hold none was left.
+What still changes the count at a fixed length is an event, never a flicker: a cuff closing on a rail or opening again (the end moving to or from the ring's centre, `session-1409f` f115 and f202), and a dangling tip biting (`session-846f` f95, after which its path runs 20 mm past the solver's length).
+`scripts/test-chain-links.ts` holds it on `playtests/links/`: on every step the chain is shackled with the length it had on the step before, the renderers lay as many links as they did then; red on `session-412f` without the count to the ring's centre (13 changes) and on `session-268f` without the hold (1).
 
 The chain is **shackled to the ball's loop** whenever no throw is paying it out: its last link hooked through the loop's hole, its end bar bearing on the inside of the loop's bar on the side the chain pulls toward.
 The loop lies in the gameplay plane, so that link is the edge-on one, as is the link on the cuff's hinge pin; both ends edge-on is an odd number of links, so a shackled chain always has the nearest odd count to its length in links (Tris, 2026-11-12).
@@ -50,6 +65,7 @@ Kept, the path ran on past the rim and doubled back to it.
 On `session-668f` the ball wound in against the lantern its cuff is clamped to (the chain 3.1 cm long, the solver's path leased to 6-10 cm round the ball's rim): the last rim wrap lay 2.3 cm from the ring's centre with the rim 4.5 cm out on the loop's side, the drape's path went on round the ball and came 4 cm back, and as that wrap came and went on alternate steps the drape's length flipped between 3.7 and 7.5 cm.
 The links are counted by that length, so the chain was drawn one link, then three, then one, folded over itself (f596-606): 60 one-frame link-count blips over the recording, 1 with the path ending at the rim (f467, where the cuff's rim came within half a link of the loop and the renderer drew none for a frame), and none since the one link is drawn rigid (see "Open" below).
 The drape's length still steps when the ring's rim moves (the ring tilts, or the chain re-hooks over its other end), which is the sim's own choice of where the chain leaves the ring.
+It also breathes with the angle the chain meets the ring at, the rim being off the chain's line; the links are not counted by it (see "The links are counted by the chain's length" above, `session-412f`).
 
 Five mechanisms carry the requirements:
 

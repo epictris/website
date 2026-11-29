@@ -1588,7 +1588,7 @@ export class BallLevel {
     // its pinned ends sit exactly where the renderer will draw the ball and
     // the hook. Strictly read-only against the sim (see SlackChain): it moves
     // no body, so every phase mark and invariant above is blind to it.
-    this.ball.chainSlack?.step(this.bodies, delta);
+    this.ball.chainSlack?.step(this.bodies, delta, this.ball.hookInFlight === null);
 
     // Last: everything that could move a body this frame has.
     this.world.settleSleep();

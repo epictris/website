@@ -297,7 +297,11 @@ One slot, because Blender 5.2's glTF exporter writes a second slot's `COLOR_0` w
 The optimiser takes the atlas at up to 2048 (`scripts/encode-textures.mjs`, "foliage atlas, 2k"), not the 1k of every other map: a frond 0.45 m long is 90 pixels on a 1080-line screen, and at 1k it would draw from about 80 texels of its painted card, at 2k from 160.
 Bump `library.ATLAS_VERSION` to redraw the atlas (a file that packed the old one drops it) and `mesh_io.MATERIAL_VERSION` to rebuild the material in every file.
 
-**In the game** a mesh wearing `Foliage` is dressed as the ivy's leaves are (`render3d/exportFiles.ts`, `wearIvyLeaves` in `render3d/ivyLeaves.ts`): it casts and receives, two-sided with the front's normal on both sides (karin's ferns did the same), lit through (karin's ferns had their own translucency term; the ivy's is used instead, so foliage and ivy light alike), and with the leaves' finer shadow biases so a frond shades the frond below it.
+**In the game** a mesh wearing `Foliage` is dressed as the ivy's leaves are (`render3d/exportFiles.ts`, `wearIvyLeaves` in `render3d/ivyLeaves.ts`): it casts and receives, two-sided with the front's normal on both sides (karin's ferns did the same), translucent to light from behind as the ivy is (karin's ferns had their own translucency term; the ivy's is used instead), and with the leaves' finer shadow biases so a frond shades the frond below it.
+Unlike the ivy, a plant keeps **none of the sun in shadow** (`wearIvyLeaves(mat, { litThrough: 0 })`, since 2026-11-29).
+The ivy's lit-through floor keeps 45% of the sun on a shadowed leaf, because the shadow map cannot tell a leaf from the rock in the way.
+On a plant, which stands in the open in the rock's shade, that read as a plant lit by itself: a fern in a cave's shade drew 0.15 luminance, about 45% of it sun, beside rock that the sun left at 0.03.
+Without it, that fern draws 0.08, its sky and environment light, and a fern in the sun is unchanged.
 The game logs `[render3d] scene "<scene>": N plant meshes cast and receive leaf shadows` when it finds them.
 
 ## Export

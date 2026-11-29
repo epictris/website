@@ -169,9 +169,11 @@ export function loadExportFile(file: string, bytes: number, label: string): Prom
           mesh.castShadow = !decal;
           mesh.receiveShadow = true;
           // ...and the leaves receive with finer biases than the sun's, so a
-          // leaf shadows the leaf below it; two-sided and translucent (ivyLeaves.ts).
+          // leaf shadows the leaf below it; two-sided and translucent
+          // (ivyLeaves.ts). A plant keeps none of the sun in shadow: the
+          // ivy's lit-through floor made it look lit by itself in the dark.
           if (ivy || foliage) {
-            for (const m of mats) wearIvyLeaves(m);
+            for (const m of mats) wearIvyLeaves(m, ivy ? {} : { litThrough: 0 });
             if (ivy) ivyMeshes++;
             else foliageMeshes++;
           }
