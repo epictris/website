@@ -357,11 +357,15 @@ Its accept into the model library (`scripts/formation-asset.ts`), its documents 
 
 ## Publishing
 
-`bun run assets:publish-formations` (in `just publish`) packs every registered level's built formations into region bundles (bands 30 m wide along x), each every file of every hash it holds under its store name, and uploads them to the asset release as `formations-<level>-r<k>.bin`.
-The pins are `src/render3d/formationAssets.json`; a region whose hashes are its pin's is left alone.
-`bun run assets:fetch` unpacks the pinned bundles into the store, so a collaborator carries on editing.
-The game never downloads a bundle: the build keeps of each formation only the file it draws (`formationServedFile`) and drops the rest of `public/generated` (`exportsInBuild` in `vite.config.ts`), and the preload list names those files.
-`cli assets` fails on a formation that is drawn and not published or not in the local store, and counts the drawn files in the total.
+`bun run assets:publish-formations` (in `just publish`) packs every store folder a registered level draws from (`levelStoreFolders` in `src/formation/bundle.ts`) into bundles, each every file of every folder it holds under its store name, and uploads them to the asset release:
+- a region bundle (bands 30 m wide along x), `formations-<level>-r<k>.bin`, holds the region's built formations and the stored builds of their decorations (a moss's `decoration.glb`, a texture moss's `layer.png`, a material layer's `mask.png` and its baked material's folder, an old export a lost ivy still draws: `decorationStoredFiles`);
+- the light bake bundle, `formations-<level>-light.bin`, holds the level's light bake (`bakedLight`), apart because it changes whenever anything in the level does.
+
+Until 2026-11-30 only the formations were bundled, so every moss and the level's light bake deployed to production as nothing (the build had none of their files, and the server answered their URLs with the page's HTML).
+The pins are `src/render3d/formationAssets.json`, keyed by the region's number or `light`; a bundle whose hashes are its pin's is left alone.
+`bun run assets:fetch` unpacks the pinned bundles into the store, so a collaborator carries on editing; a folder's `meta.json` (a light bake's `light.json`) is written last, so a fetch cut short leaves no folder that looks complete.
+The game never downloads a bundle: the build keeps of each folder only the files the game draws (`levelStoreShipped`: a formation's tier, a decoration's build, a light bake whole) and drops the rest of `public/generated` (`exportsInBuild` in `vite.config.ts`), and the preload list names the formations' and mosses' glbs.
+`cli assets` fails on a store folder that is drawn and not published or not in the local store, and counts the shipped files in the total.
 A level's formations are read from its compiled form, prefab instances expanded, so a prefab's rock ships in the bundles of every level that places it ([prefabs](prefabs.md#tools)).
 
 ## Migrating a scene

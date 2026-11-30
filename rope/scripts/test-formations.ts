@@ -31,6 +31,7 @@ import { sha256Bytes, sha256Hex } from "../src/formation/sha256";
 import type { FormationMeta } from "../src/formation/store";
 import { isCollisionObject, loadLevelTree, scaleLevelData, type DecorationObjectData, type FormationData, type LevelData, type PaintStamp, type RawLevelData } from "../src/level/levelFormat";
 import { MaterialMask, MASK_SIDE, rasterizePaintUv, type PaintUvMesh } from "../src/formation/materialMask";
+import { bundleReleaseName, levelStoreFolders, LIGHT_BUNDLE } from "../src/formation/bundle";
 import { decorationFrame, decorationHash, decorationRequest, type DecorationRequest } from "../src/formation/decoration";
 import { poseMatrix } from "../src/editor/space3d";
 import { readPaintUvMeshes } from "./paintUvMesh";
@@ -432,6 +433,60 @@ const level: LevelData = {
   const b = redo.write(new Uint8Array(side * side));
   check("an eraser takes the paint away", after > 200 && wiped < 30, `${after} then ${wiped}`);
   check("strokes that do not run on from the last start the mask over", a.every((v, i) => v === b[i]), "the old stroke's paint was kept");
+}
+
+// 4f. What a level draws from the store, which `just publish` bundles and the
+// build ships (`levelStoreFolders`): a rock's one file; a moss's glb, a
+// texture moss's layer, a material layer's mask and maps, and an old ivy
+// export a lost ivy still draws, each in its rock's region; the light bake
+// whole, in its own bundle. Nothing for what the game grows or builds itself,
+// for a decoration not built, or for one on a rock not built. 2026-11-30:
+// only the rocks were bundled, and every moss deployed to production as
+// nothing (its decoration.glb answered with the page's HTML).
+{
+  const h = (c: string): string => c.repeat(64);
+  const deco = (id: string, kind: string, extra: Record<string, unknown> = {}): Record<string, unknown> => ({ type: "Decoration3D", id, name: id, kind, seed: 1, ...extra });
+  const built = (c: string, maps?: string): Record<string, unknown> => ({ built: { hash: h(c), host: h("f"), at: { p: [0, 0, 0], n: [0, 0, 1] }, ...(maps ? { maps: h(maps) } : {}) } });
+  const rock = (id: string, x: number, hash: string | null, children: Record<string, unknown>[]): Record<string, unknown> => ({
+    type: "Formation3D",
+    id,
+    name: id,
+    x,
+    ...(hash ? { built: { hash: h(hash), generatorHash: h("e"), recipeVersion: 2, front: 0, tiers: [] } } : {}),
+    children,
+  });
+  const tree = [
+    rock("r0", 0, "0", [
+      deco("moss", "moss", built("1")),
+      deco("texture", "moss", { settings: { kind: "TEXTURE" }, ...built("2") }),
+      deco("material", "material", { settings: { material: "dirt" }, ...built("3", "4") }),
+      deco("lost-ivy", "ivy", { lost: true, ...built("5") }),
+      deco("fern", "fern", built("6")),
+      deco("bouncy", "bouncy"),
+      deco("unbuilt", "moss"),
+    ]),
+    rock("r1", 31, "7", [deco("far-moss", "moss", built("8"))]),
+    rock("unbuilt-rock", 0, null, [deco("orphan", "moss", built("9"))]),
+  ];
+  const folders = levelStoreFolders({ tree, bakedLight: { hash: h("a"), quality: "final" } } as unknown as LevelData);
+  const got = Object.fromEntries(folders.map((f) => [f.hash[0]!, `${f.bundle} ${f.marker} ${f.drawn === "all" ? "all" : f.drawn.map((d) => d.slice(d.lastIndexOf("/") + 1)).join(",")}`]));
+  const want = {
+    "0": "0 meta.json geometry.glb",
+    "1": "0 meta.json decoration.glb",
+    "2": "0 meta.json layer.png",
+    "3": "0 meta.json mask.png",
+    "4": "0 meta.json color.png,surface.png,normal.png",
+    "5": "0 meta.json decoration.glb",
+    "7": "1 meta.json geometry.glb",
+    "8": "1 meta.json decoration.glb",
+    a: "light light.json all",
+  };
+  check(
+    "a level's store folders are its rocks, their stored decorations and its light bake, each in its bundle",
+    JSON.stringify(got, Object.keys(got).sort()) === JSON.stringify(want, Object.keys(want).sort()),
+    JSON.stringify(got),
+  );
+  check("the light bake's bundle is a release asset of its own", bundleReleaseName("ball", LIGHT_BUNDLE) === "formations-ball-light.bin" && bundleReleaseName("ball", "3") === "formations-ball-r3.bin");
 }
 
 // 5. Coordinates, through the real build.

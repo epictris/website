@@ -28,7 +28,7 @@ import { rootMeshKey } from "./rootKey";
 import rootBakes from "./rootBakes.json";
 import { modelMeta } from "./modelMeta";
 import { MODEL_ASSETS, modelFile } from "./models";
-import { formationServedFile } from "../formation/bundle";
+import { formationServedFile, levelStoreFolders } from "../formation/bundle";
 import { isGrown } from "../formation/decoration";
 import {
   BALL_MESH,
@@ -70,6 +70,20 @@ export function levelFormationFiles(raw: LevelSource): StoredFile[] {
     if (served) out.set(served.path, { file: served.path, bytes: served.bytes });
   }
   return [...out.values()];
+}
+
+// What the build ships of the formation store (`public/generated`) for the
+// level (`levelStoreFolders`): the files its rocks and its decorations draw,
+// and the folders it draws whole (its light bake). The build keeps exactly
+// these (`exportsInBuild` in vite.config.ts).
+export function levelStoreShipped(raw: LevelSource): { files: string[]; folders: string[] } {
+  const files: string[] = [];
+  const folders: string[] = [];
+  for (const f of levelStoreFolders(normalizeLevelData(raw))) {
+    if (f.drawn === "all") folders.push(`/generated/${f.hash}`);
+    else files.push(...f.drawn);
+  }
+  return { files, folders };
 }
 
 // Every model the level places, by name, each once, in authored order.
@@ -128,6 +142,10 @@ export function levelStoredFiles(raw: LevelSource, controller?: string): StoredF
   // (docs/formations.md): a baked tier weighs what its bake recorded, an
   // unbaked rock's iteration mesh is unweighed.
   for (const f of levelFormationFiles(raw)) add(f);
+  // ...and the stored decorations grown on them: a moss's glb, unweighed (its
+  // build records no weight). Its texture layers and the light bake are
+  // fetched by their own loaders, which do not claim from the preload.
+  for (const file of levelStoreShipped(raw).files) if (file.endsWith(".glb")) add({ file, bytes: 0 });
   // ...and the leaf atlases its grown plants and ivy are cut from
   // (docs/foliage.md): a fern or a vine wears the foliage atlas, an ivy the
   // leaf cards or, deep enough behind the plane, the clump cards.

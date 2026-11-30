@@ -3,18 +3,18 @@
 // `bun run assets:publish-formations` (part of `just publish`), fetched and
 // unpacked into the loose store by `bun run assets:fetch`.
 //
-// A region's bundle is rebuilt only when what it holds changes: its pin
-// records the hashes in it, and a region whose hashes are the pin's and whose
-// release asset is there is left alone.
+// A bundle is rebuilt only when what it holds changes: its pin records the
+// hashes (store folders) in it, and a bundle whose hashes are the pin's and
+// whose release asset is there is left alone.
 
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { PX } from "../src/engine/units";
-import { bundleReleaseName, levelFormations, packBundle, unpackBundle, type FormationBundles } from "../src/formation/bundle";
+import { bundleReleaseName, levelFormations, levelStoreFolders, packBundle, unpackBundle, type FormationBundles } from "../src/formation/bundle";
 import { meshFiles } from "../src/formation/solid";
-import { FORMATION_HASH, meshFileName, MESHES } from "../src/formation/store";
+import { FORMATION_HASH, LIGHT_FILE, META_FILE, meshFileName, MESHES } from "../src/formation/store";
 import { scaleLevelData } from "../src/level/levelFormat";
 import { LEVELS } from "../src/level/registry";
 import { ASSET_REPO, ASSET_TAG, sha256 } from "./assetStore";
@@ -28,23 +28,41 @@ export function pinnedBundles(): FormationBundles {
   return existsSync(FORMATION_MANIFEST) ? (JSON.parse(readFileSync(FORMATION_MANIFEST, "utf8")) as FormationBundles) : {};
 }
 
-// Every registered level's built formations, by level and region: the hashes,
-// and the imported meshes their guides use (kept in the region's bundle too,
-// as `meshes/<name>.json`, so a solid guide can be generated again).
-export function levelRegions(): Map<string, Map<number, { hashes: Set<string>; meshes: Set<string> }>> {
-  const out = new Map<string, Map<number, { hashes: Set<string>; meshes: Set<string> }>>();
+// What each registered level keeps in the store, by level and bundle (a
+// region's number, or the light bake's `LIGHT_BUNDLE`): the store folders
+// (hashes) its look draws from, each with the file that says it is all there
+// (`levelStoreFolders`), and the imported meshes its rocks' guides use (kept
+// in the region's bundle too, as `meshes/<name>.json`, so a solid guide can be
+// generated again).
+export interface BundleContents {
+  hashes: Map<string, string>;
+  meshes: Set<string>;
+}
+export function levelBundles(): Map<string, Map<string, BundleContents>> {
+  const out = new Map<string, Map<string, BundleContents>>();
   for (const [id, spec] of Object.entries(LEVELS)) {
     const data = scaleLevelData(spec.data, PX);
+    const bundles = new Map<string, BundleContents>();
+    const of = (key: string): BundleContents => {
+      const b = bundles.get(key) ?? { hashes: new Map<string, string>(), meshes: new Set<string>() };
+      bundles.set(key, b);
+      return b;
+    };
+    for (const folder of levelStoreFolders(data)) of(folder.bundle).hashes.set(folder.hash, folder.marker);
     for (const { formation, region } of levelFormations(data)) {
-      const regions = out.get(id) ?? new Map();
-      const r = regions.get(region) ?? { hashes: new Set<string>(), meshes: new Set<string>() };
-      r.hashes.add(formation.built!.hash);
-      if (formation.guide.kind === "solid") for (const m of meshFiles(formation.guide.tree)) r.meshes.add(m);
-      regions.set(region, r);
-      out.set(id, regions);
+      if (formation.guide.kind === "solid") for (const m of meshFiles(formation.guide.tree)) of(String(region)).meshes.add(m);
     }
+    if (bundles.size) out.set(id, bundles);
   }
   return out;
+}
+
+// Regions first in number order, then the light bake.
+function bundleOrder(a: string, b: string): number {
+  const na = Number(a);
+  const nb = Number(b);
+  if (Number.isNaN(na) !== Number.isNaN(nb)) return Number.isNaN(na) ? 1 : -1;
+  return Number.isNaN(na) ? a.localeCompare(b) : na - nb;
 }
 
 function releaseAssets(): Set<string> {
@@ -56,11 +74,11 @@ function releaseAssets(): Set<string> {
   return new Set(r.stdout.split("\n").filter(Boolean));
 }
 
-// Pack and upload every region whose bundle is not current; write the pins.
-// Returns whether every region is in the store.
+// Pack and upload every bundle that is not current; write the pins. Returns
+// whether every bundle is in the store.
 export function publishFormations(): boolean {
   const pinned = pinnedBundles();
-  const regions = levelRegions();
+  const regions = levelBundles();
   const next: FormationBundles = {};
   const failures: string[] = [];
   let uploaded = 0;
@@ -68,12 +86,12 @@ export function publishFormations(): boolean {
   const inRelease = regions.size ? releaseAssets() : new Set<string>();
   for (const [level, byRegion] of [...regions].sort()) {
     next[level] = {};
-    for (const [region, { hashes, meshes }] of [...byRegion].sort((a, b) => a[0] - b[0])) {
+    for (const [region, { hashes, meshes }] of [...byRegion].sort((a, b) => bundleOrder(a[0], b[0]))) {
       const name = bundleReleaseName(level.toLowerCase(), region);
-      const sorted = [...hashes].sort();
-      const pin = pinned[level]?.[String(region)];
+      const sorted = [...hashes.keys()].sort();
+      const pin = pinned[level]?.[region];
       if (pin && JSON.stringify(pin.hashes) === JSON.stringify(sorted) && inRelease.has(name)) {
-        next[level]![String(region)] = pin;
+        next[level]![region] = pin;
         current++;
         continue;
       }
@@ -81,7 +99,7 @@ export function publishFormations(): boolean {
       const missing: string[] = [];
       for (const hash of sorted) {
         const dir = join(STORE, hash);
-        if (!existsSync(join(dir, "meta.json"))) {
+        if (!existsSync(join(dir, hashes.get(hash)!))) {
           missing.push(hash.slice(0, 12));
           continue;
         }
@@ -93,8 +111,8 @@ export function publishFormations(): boolean {
         else missing.push(`mesh ${m.slice(0, 12)}`);
       }
       if (missing.length) {
-        failures.push(`${level} region ${region}: not in the local store: ${missing.join(", ")} (generate them in the editor, or \`bun run assets:fetch\`)`);
-        if (pin) next[level]![String(region)] = pin;
+        failures.push(`${level} bundle ${region}: not in the local store: ${missing.join(", ")} (build them in the editor, or \`bun run assets:fetch\`)`);
+        if (pin) next[level]![region] = pin;
         continue;
       }
       const bundle = packBundle(files);
@@ -104,13 +122,13 @@ export function publishFormations(): boolean {
       const up = spawnSync("gh", ["release", "upload", ASSET_TAG, staged, "--repo", ASSET_REPO, "--clobber"], { stdio: "inherit" });
       rmSync(staging, { recursive: true, force: true });
       if (up.status !== 0) {
-        failures.push(`${level} region ${region}: upload failed`);
-        if (pin) next[level]![String(region)] = pin;
+        failures.push(`${level} bundle ${region}: upload failed`);
+        if (pin) next[level]![region] = pin;
         continue;
       }
-      next[level]![String(region)] = { sha256: sha256(bundle), bytes: bundle.length, hashes: sorted };
+      next[level]![region] = { sha256: sha256(bundle), bytes: bundle.length, hashes: sorted };
       uploaded++;
-      console.log(`${TAG} uploaded ${name} (${(bundle.length / 1024 / 1024).toFixed(1)} MB, ${sorted.length} formations)`);
+      console.log(`${TAG} uploaded ${name} (${(bundle.length / 1024 / 1024).toFixed(1)} MB, ${sorted.length} store folders)`);
     }
   }
   const text = JSON.stringify(next, null, 2) + "\n";
@@ -124,6 +142,13 @@ export function publishFormations(): boolean {
   return failures.length === 0;
 }
 
+// The files whose presence says a store folder is all there: a formation's
+// or decoration's meta, a light bake's result.
+const MARKERS = [META_FILE, LIGHT_FILE];
+function folderComplete(hash: string): boolean {
+  return MARKERS.some((m) => existsSync(join(STORE, hash, m)));
+}
+
 // Fetch every pinned bundle whose files the loose store lacks, and unpack it.
 export async function fetchFormations(): Promise<{ fetched: number; current: number; failures: string[] }> {
   const failures: string[] = [];
@@ -131,11 +156,11 @@ export async function fetchFormations(): Promise<{ fetched: number; current: num
   let current = 0;
   for (const [level, regions] of Object.entries(pinnedBundles())) {
     for (const [region, pin] of Object.entries(regions)) {
-      if (pin.hashes.every((h) => FORMATION_HASH.test(h) && existsSync(join(STORE, h, "meta.json")))) {
+      if (pin.hashes.every((h) => FORMATION_HASH.test(h) && folderComplete(h))) {
         current++;
         continue;
       }
-      const name = bundleReleaseName(level.toLowerCase(), Number(region));
+      const name = bundleReleaseName(level.toLowerCase(), region);
       const url = `https://github.com/${ASSET_REPO}/releases/download/${ASSET_TAG}/${name}`;
       try {
         const res = await fetch(url, { redirect: "follow" });
@@ -148,7 +173,11 @@ export async function fetchFormations(): Promise<{ fetched: number; current: num
           failures.push(`${name}: sha256 mismatch (the release asset was replaced, or the download truncated)`);
           continue;
         }
-        for (const f of unpackBundle(bytes)) {
+        // A folder's marker is written after the rest of it, so a fetch cut
+        // short leaves no folder that looks complete (`folderComplete`).
+        const files = unpackBundle(bytes);
+        const marker = (f: { name: string }): boolean => MARKERS.includes(f.name.slice(f.name.lastIndexOf("/") + 1));
+        for (const f of [...files.filter((f) => !marker(f)), ...files.filter(marker)]) {
           const dest = join(STORE, f.name);
           if (existsSync(dest)) continue; // content-addressed: what is there is the same
           mkdirSync(join(dest, ".."), { recursive: true });

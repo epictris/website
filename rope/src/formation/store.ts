@@ -21,6 +21,9 @@ export const META_FILE = "meta.json";
 // The rock as the worker built it, with the bake's caps set on it: what a
 // bake starts from, and what a decoration grows on.
 export const ROCK_FILE = "rock.blend";
+// A level's light bake's folder holds no meta.json: its result is this file
+// (formation/lightBake.ts), beside the probe field and the lightmaps.
+export const LIGHT_FILE = "light.json";
 
 export function formationDir(hash: string): string {
   return `${FORMATION_STORE}/${hash}`;

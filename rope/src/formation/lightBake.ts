@@ -63,7 +63,7 @@ import type { GrowRequest } from "../foliage/grow";
 import { decorationDelta } from "./decorationFrame";
 import { canonical } from "./recipe";
 import { sha256Hex } from "./sha256";
-import { FORMATION_STORE } from "./store";
+import { FORMATION_STORE, LIGHT_FILE } from "./store";
 
 // Bumped when what a bake makes from the same manifest changes (the Blender
 // side's gain, samples, encoding): every bake made before is then stale.
@@ -111,7 +111,7 @@ export function isLightBakeQuality(q: unknown): q is LightBakeQuality {
   return q === "draft" || q === "preview" || q === "final";
 }
 
-export const LIGHT_FILE = "light.json";
+export { LIGHT_FILE };
 
 // Bumped when what the bake grows from the same request changes: the
 // generators (src/foliage/) grow a plant differently, or scripts/grownGlb.ts

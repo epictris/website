@@ -10,7 +10,8 @@
 // `Formation3D` node's build and every imported mesh its solid guide uses,
 // every `Decoration3D` node's build and the baked material a material layer
 // lays (`built.maps`), disabled nodes included, since enabling one again
-// should not want a Regenerate. Every hash a pinned bundle holds is named too.
+// should not want a Regenerate; and each level's light bake (`bakedLight`).
+// Every hash a pinned bundle holds is named too.
 // A save never removes anything; this does, by hand. An editor's undo history
 // can still name a build the file no longer does, so sweep with the editors
 // closed, or expect an undo past the sweep to want a Regenerate.
@@ -43,7 +44,11 @@ const collect = (nodes: readonly LevelNode[]): void =>
       if (n.built.maps) hashes.add(n.built.maps);
     }
   });
-for (const file of readdirSync(LEVELS_DIR).filter((f) => f.endsWith(".json"))) collect(readLevelTree(join(LEVELS_DIR, file)).nodes);
+for (const file of readdirSync(LEVELS_DIR).filter((f) => f.endsWith(".json"))) {
+  const tree = readLevelTree(join(LEVELS_DIR, file));
+  collect(tree.nodes);
+  if (tree.bakedLight) hashes.add(tree.bakedLight.hash);
+}
 const prefabs = readPrefabs();
 for (const prefab of prefabs.values()) collect([prefab.root]);
 for (const regions of Object.values(pinnedBundles())) for (const pin of Object.values(regions)) for (const h of pin.hashes) hashes.add(h);

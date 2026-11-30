@@ -5,6 +5,7 @@ import type { GrowRequest } from "../foliage/grow";
 import type { DecorationAnchor, DecorationKind, DecorationObjectData, DecorationSettings, PaintStamp } from "../level/levelFormat";
 import { PAINTED_DECORATIONS } from "../level/levelFormat";
 import type { Frame3D } from "../level/nodes";
+import { materialLayerFiles } from "./materialLayer";
 import { canonical } from "./recipe";
 import { sha256Hex } from "./sha256";
 
@@ -191,4 +192,26 @@ export function materialOf(d: Pick<DecorationObjectData, "settings">): string {
 
 export function decorationMaskFile(hash: string): string {
   return `/generated/${hash}/mask.png`;
+}
+
+// The stored files the game draws for `d`, each with the store folder it is
+// in: what `TreeLook` loads for it (render3d/treeLook.ts), and so what the
+// build must ship and `just publish` must keep in the release. A moss (or an
+// old export a grown kind still draws, `growsItself`) is its glb; a
+// texture-only moss its layer; a material layer its mask and its baked
+// material's maps. A decoration the game grows or builds itself, or one not
+// built, draws nothing stored.
+// (Until 2026-11-30 nothing published these, so every moss deployed as
+// nothing: the formation bundles held only the rocks.)
+export function decorationStoredFiles(
+  d: Pick<DecorationObjectData, "kind" | "settings" | "strokes" | "lost" | "built">,
+): { hash: string; file: string }[] {
+  if (isProcedural(d.kind) || growsItself(d) || !d.built) return [];
+  const { hash, maps } = d.built;
+  if (isMaterialLayer(d)) {
+    if (!maps) return [];
+    const m = materialLayerFiles(maps);
+    return [{ hash, file: decorationMaskFile(hash) }, ...[m.color, m.surface, m.normal].map((file) => ({ hash: maps, file }))];
+  }
+  return [{ hash, file: isTextureLayer(d) ? decorationLayerFile(hash) : decorationFile(hash) }];
 }

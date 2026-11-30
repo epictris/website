@@ -58,8 +58,8 @@ import { PX } from "../engine/units";
 import { rootMeshKey } from "../render3d/rootKey";
 import ROOT_BAKES from "../render3d/rootBakes.json";
 import { assetName, levelsModelNames, storedAssets } from "../../scripts/assetStore";
-import { levelRegions, pinnedBundles } from "../../scripts/formationBundles";
-import { levelFormationFiles } from "../render3d/levelAssets";
+import { levelBundles, pinnedBundles } from "../../scripts/formationBundles";
+import { levelStoreShipped } from "../render3d/levelAssets";
 import { CREDITS_PATH, renderCredits } from "../../scripts/credits";
 import { SOUND_ASSETS } from "../audio/library";
 import { SOUND_BANK, assignedSounds } from "../audio/slots";
@@ -241,34 +241,37 @@ export function runAssetChecks(): AssetCheck[] {
         : `${models.size} model(s) published`,
   });
 
-  // ...and every built formation a level draws is in a pinned bundle and in
-  // the local store (docs/formations.md, "Publishing"): a formation missing
-  // from the bundles is a rock that deploys as nothing, and one missing here
-  // is one this tree's build cannot ship. A pinned region no level has any
-  // more is bytes nothing reads.
+  // ...and every store folder a level draws from (its built formations, the
+  // stored builds of their decorations, its light bake: `levelStoreFolders`)
+  // is in a pinned bundle and in the local store (docs/formations.md,
+  // "Publishing"): a folder missing from the bundles is a rock, a moss or the
+  // level's light that deploys as nothing (every moss did, until 2026-11-30,
+  // when only the rocks were bundled), and one missing here is one this
+  // tree's build cannot ship. A pinned bundle no level has any more is bytes
+  // nothing reads.
   const pinnedFormations = pinnedBundles();
   const pinnedHashes = new Set(Object.values(pinnedFormations).flatMap((r) => Object.values(r).flatMap((p) => p.hashes)));
-  const regions = levelRegions();
+  const bundles = levelBundles();
   const formationProblems: string[] = [];
-  let formationCount = 0;
-  for (const [level, byRegion] of regions) {
-    for (const [region, { hashes }] of byRegion) {
-      for (const hash of hashes) {
-        formationCount++;
-        if (!pinnedHashes.has(hash)) formationProblems.push(`${level} region ${region}: ${hash.slice(0, 12)} not published - run \`just publish\``);
-        else if (!existsSync(join(PUBLIC_DIR, "generated", hash, "meta.json"))) formationProblems.push(`${level}: ${hash.slice(0, 12)} not in public/generated - run \`bun run assets:fetch\``);
+  let folderCount = 0;
+  for (const [level, byBundle] of bundles) {
+    for (const [bundle, { hashes }] of byBundle) {
+      for (const [hash, marker] of hashes) {
+        folderCount++;
+        if (!pinnedHashes.has(hash)) formationProblems.push(`${level} bundle ${bundle}: ${hash.slice(0, 12)} not published - run \`just publish\``);
+        else if (!existsSync(join(PUBLIC_DIR, "generated", hash, marker))) formationProblems.push(`${level}: ${hash.slice(0, 12)} not in public/generated - run \`bun run assets:fetch\``);
       }
     }
   }
-  for (const [level, byRegion] of Object.entries(pinnedFormations)) {
-    for (const region of Object.keys(byRegion)) {
-      if (!regions.get(level)?.has(Number(region))) formationProblems.push(`${level} region ${region} pinned but holds no formation any level draws - run \`just publish\``);
+  for (const [level, byBundle] of Object.entries(pinnedFormations)) {
+    for (const bundle of Object.keys(byBundle)) {
+      if (!bundles.get(level)?.has(bundle)) formationProblems.push(`${level} bundle ${bundle} pinned but holds nothing any level draws - run \`just publish\``);
     }
   }
   checks.push({
-    name: "assets: the store holds exactly the formations the levels draw",
+    name: "assets: the store holds exactly the formations, decorations and light bakes the levels draw",
     pass: formationProblems.length === 0,
-    detail: formationProblems.length ? formationProblems.join(", ") : `${formationCount} formation(s) published`,
+    detail: formationProblems.length ? formationProblems.join(", ") : `${folderCount} store folder(s) published`,
   });
 
   // Every level's roots are baked as they now are: a level whose roots were
@@ -448,15 +451,19 @@ export function runAssetChecks(): AssetCheck[] {
   }
 
   const sizes = files.map((f) => ({ file: relative(ROOT, f), bytes: statSync(f).size }));
-  // ...and what the build ships of the formations: each one's drawn file
-  // (`levelFormationFiles`), which answers to the total only - a formation is
+  // ...and what the build ships of the formation store: each formation's
+  // and each stored decoration's drawn file, and each light bake whole
+  // (`levelStoreShipped`), which answers to the total only - a formation is
   // a piece of a level's look, held down by its tier, not by a prop's per-file
   // bar (Tris, 2026-10-04, of the Blender scenes that came before: "that was
   // intended for single props, not for entire levels").
-  const formationSizes = [...new Set(Object.values(LEVELS).flatMap((spec) => levelFormationFiles(spec.data).map((f) => f.file)))]
-    .map((f) => join(PUBLIC_DIR, f.slice(1)))
-    .filter((p) => existsSync(p))
-    .map((p) => statSync(p).size);
+  const storeShipped = Object.values(LEVELS).map((spec) => levelStoreShipped(spec.data));
+  const storePaths = new Set(storeShipped.flatMap((s) => s.files).map((f) => join(PUBLIC_DIR, f.slice(1))));
+  for (const d of new Set(storeShipped.flatMap((s) => s.folders))) {
+    const dir = join(PUBLIC_DIR, d.slice(1));
+    if (existsSync(dir)) for (const f of readdirSync(dir)) storePaths.add(join(dir, f));
+  }
+  const formationSizes = [...storePaths].filter((p) => existsSync(p)).map((p) => statSync(p).size);
   const total = sizes.reduce((a, s) => a + s.bytes, 0) + formationSizes.reduce((a, b) => a + b, 0);
 
   // The per-file bar is a prop's.

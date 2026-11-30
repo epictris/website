@@ -6,12 +6,15 @@
 // bundle: every file of every hash it holds (meta.json, geometry.glb,
 // rock.blend, the tiers), each under its store name `<hash>/<file>`, so a
 // bundle unpacks straight back into `public/generated/` and editing carries
-// on. A region is re-published when one of its formations changes; the rest
-// stay as they are.
+// on. A rock's stored decorations (a moss's glb, a texture moss's layer, a
+// material layer's mask and maps) go in its region's bundle with it, and the
+// level's light bake in a bundle of its own (`LIGHT_BUNDLE`), since it
+// changes whenever anything in the level does. A bundle is re-published when
+// one of its folders changes; the rest stay as they are.
 //
 // The release is where bundles are KEPT; the game never downloads one. Each is
 // unpacked into the loose store (`assets:fetch`), and the build keeps of each
-// formation only the file the game loads (`formationServedFile`).
+// folder only the files the game loads (`levelStoreFolders`' `drawn`).
 //
 // The container: "RFB1", a little-endian u32 length, that many bytes of JSON
 // `{files: [{name, offset, length}]}` (offsets from the end of the JSON),
@@ -19,20 +22,27 @@
 // same bytes and the same pin.
 
 import type { FormationData, LevelData } from "../level/levelFormat";
-import { formationDataOf, lookNodes } from "../level/nodes";
+import { formationDataOf, lookNodes, type DecorationNode } from "../level/nodes";
+import { decorationStoredFiles } from "./decoration";
 import { chosenTierOf } from "./tiers";
-import { geometryFile, tierFile } from "./store";
+import { geometryFile, LIGHT_FILE, META_FILE, tierFile } from "./store";
 
 export const REGION_WIDTH = 30;
 export const BUNDLE_MAGIC = "RFB1";
 
-// The release asset a bundle is kept as.
-export function bundleReleaseName(level: string, region: number): string {
-  return `formations-${level}-r${region}.bin`;
+// The bundle a level's light bake is kept in, beside its regions' (a
+// region's key is its number).
+export const LIGHT_BUNDLE = "light";
+
+// The release asset a bundle is kept as: a region's by its number, the light
+// bake's by `LIGHT_BUNDLE`.
+export function bundleReleaseName(level: string, bundle: string): string {
+  return `formations-${level}-${bundle === LIGHT_BUNDLE ? LIGHT_BUNDLE : `r${bundle}`}.bin`;
 }
 
 // What the manifest (`src/render3d/formationAssets.json`) pins, per level, per
-// region: the bundle's bytes and the hashes in it.
+// bundle (a region's number, or `LIGHT_BUNDLE`): the bundle's bytes and the
+// store folders (hashes) in it.
 export interface FormationBundlePin {
   sha256: string;
   bytes: number;
@@ -77,6 +87,44 @@ export function unpackBundle(bytes: Uint8Array): BundleFile[] {
 // The region a rock stands in.
 export function regionOf(x: number): number {
   return Math.floor(x / REGION_WIDTH);
+}
+
+// A store folder a level's look reads: the bundle it is kept in, the file
+// whose presence says the folder is all there (`META_FILE`, or a light bake's
+// `LIGHT_FILE`), and the store paths the game draws from it, or "all" for a
+// folder drawn whole (the light bake: its result, field and lightmaps).
+export interface StoreFolder {
+  hash: string;
+  bundle: string;
+  marker: string;
+  drawn: string[] | "all";
+}
+
+// Every store folder a level draws from: each built formation's (in its
+// region's bundle), each of its decorations' stored files' (in their rock's
+// region's bundle), and the level's light bake (`LIGHT_BUNDLE`). A folder two
+// things draw from is listed once, with both's files.
+export function levelStoreFolders(data: LevelData): StoreFolder[] {
+  const out = new Map<string, StoreFolder>();
+  const add = (hash: string, bundle: string, marker: string, drawn: string[] | "all"): void => {
+    const had = out.get(hash);
+    if (!had) out.set(hash, { hash, bundle, marker, drawn: drawn === "all" ? "all" : [...drawn] });
+    else if (had.drawn !== "all") had.drawn = drawn === "all" ? "all" : [...new Set([...had.drawn, ...drawn])];
+  };
+  const regions = new Map<string, number>();
+  const looks = lookNodes(data.tree ?? []);
+  for (const { formation, region } of levelFormations(data)) {
+    regions.set(formation.id, region);
+    add(formation.built!.hash, String(region), META_FILE, [formationServedFile(formation)!.path]);
+  }
+  for (const p of looks) {
+    if (p.node.type !== "Decoration3D") continue;
+    const region = p.formation !== null ? regions.get(p.formation) : undefined;
+    if (region === undefined) continue; // on a rock not built: nothing drawn
+    for (const f of decorationStoredFiles(p.node as DecorationNode)) add(f.hash, String(region), META_FILE, [f.file]);
+  }
+  if (data.bakedLight) add(data.bakedLight.hash, LIGHT_BUNDLE, LIGHT_FILE, "all");
+  return [...out.values()];
 }
 
 // Every built formation of a level (metres), with the region it stands in by

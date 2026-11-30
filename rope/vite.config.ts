@@ -16,7 +16,7 @@ import { join, relative, resolve } from "node:path";
 import { levelFileHash, treeStamp, type TreeStamp } from "./src/sim/treeStamp";
 import { DEFAULT_LEVEL, LEVELS } from "./src/level/registry";
 import type { RawLevelData } from "./src/level/levelFormat";
-import { levelFormationFiles, levelModelNames, levelStoredFiles } from "./src/render3d/levelAssets";
+import { levelModelNames, levelStoredFiles, levelStoreShipped } from "./src/render3d/levelAssets";
 import { MODEL_MESH_FILE, MODELS_DIR } from "./src/render3d/models";
 import { modelService } from "./src/server/models";
 import { formationService } from "./src/server/formations";
@@ -591,24 +591,32 @@ function exportsInBuild(): Plugin {
       };
       prune(MODELS_DIR, models, MODEL_MESH_FILE, "models");
       rmSync(join(outDir, "scenes"), { recursive: true, force: true });
-      // The formation store ships only the file each registered level's
-      // formations draw (docs/formations.md): not the sources, the meta, the
-      // other tiers, nor anything the retired generator service left there.
+      // The formation store ships only what each registered level draws
+      // from it (docs/formations.md, "Publishing"): the one file of each
+      // formation and each stored decoration (a moss's glb, a layer, a
+      // material layer's mask and maps), and the light bake's folder whole;
+      // not the sources, the meta, the other tiers, nor anything the retired
+      // generator service left there. Until 2026-11-30 only the formations
+      // were kept, and every moss shipped as nothing.
       const served = new Set<string>();
+      const servedFolders: string[] = [];
       for (const spec of Object.values(LEVELS)) {
-        for (const f of levelFormationFiles(levelData(spec))) served.add(f.file.slice(1));
+        const shipped = levelStoreShipped(levelData(spec));
+        for (const f of shipped.files) served.add(f.slice(1));
+        for (const d of shipped.folders) servedFolders.push(`${d.slice(1)}/`);
       }
       const generated = join(outDir, "generated");
       if (existsSync(generated)) {
         let kept = 0;
         let dropped = 0;
+        const keep = (file: string): boolean => served.has(file) || servedFolders.some((d) => file.startsWith(d));
         const walk = (dir: string): void => {
           for (const name of readdirSync(dir)) {
             const at = join(dir, name);
             if (statSync(at).isDirectory()) {
               walk(at);
               if (!readdirSync(at).length) rmSync(at, { recursive: true, force: true });
-            } else if (served.has(relative(outDir, at).split("\\").join("/"))) kept++;
+            } else if (keep(relative(outDir, at).split("\\").join("/"))) kept++;
             else {
               rmSync(at, { force: true });
               dropped++;
@@ -617,7 +625,7 @@ function exportsInBuild(): Plugin {
         };
         walk(generated);
         if (existsSync(generated) && !readdirSync(generated).length) rmSync(generated, { recursive: true, force: true });
-        const missing = [...served].filter((f) => !existsSync(join(outDir, f)));
+        const missing = [...served, ...servedFolders].filter((f) => !existsSync(join(outDir, f)));
         if (missing.length) this.warn(`formations: ${missing.length} drawn file(s) are not in public/generated (\`bun run assets:fetch\`): ${missing.slice(0, 5).join(", ")}`);
         this.info(`formations: ${kept} drawn files kept, ${dropped} other files dropped from ${outDir}`);
       }

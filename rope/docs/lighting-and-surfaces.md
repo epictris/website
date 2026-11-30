@@ -548,7 +548,7 @@ The editor's live lights are held steady the same way (`LightRig.reserve`): each
 Not the whole budget: every light is unrolled in every program and its link grows with them.
 A dark light costs a fragment the light read alone (`lightReach.ts`).
 
-**Not yet published.** The build ships only each formation's drawn file (`vite.config.ts`), and neither decorations nor a light bake are in the release bundles yet: a published level draws neither, and asks for its bake and warns once (`levelLight.ts`).
+**Published** since 2026-11-30: a level's light bake is a release bundle of its own (`formations-<level>-light.bin`) and the build ships its folder whole ([formations](formations.md#publishing)). Before, it was in no bundle, and a deployed level drew no bake and warned once (`levelLight.ts`).
 
 ## Fireflies (removed)
 
