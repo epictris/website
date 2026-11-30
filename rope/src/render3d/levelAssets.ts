@@ -29,10 +29,12 @@ import rootBakes from "./rootBakes.json";
 import { modelMeta } from "./modelMeta";
 import { MODEL_ASSETS, modelFile } from "./models";
 import { formationServedFile } from "../formation/bundle";
+import { isGrown } from "../formation/decoration";
 import {
   BALL_MESH,
   HDRI_ASSETS,
   IRON_SURFACE,
+  RAW_ASSETS,
   rootSurfaceFor,
   MESH_ASSETS,
   surfaceName,
@@ -126,6 +128,16 @@ export function levelStoredFiles(raw: LevelSource, controller?: string): StoredF
   // (docs/formations.md): a baked tier weighs what its bake recorded, an
   // unbaked rock's iteration mesh is unweighed.
   for (const f of levelFormationFiles(raw)) add(f);
+  // ...and the leaf atlases its grown plants and ivy are cut from
+  // (docs/foliage.md): a fern or a vine wears the foliage atlas, an ivy the
+  // leaf cards or, deep enough behind the plane, the clump cards.
+  const grown = new Set<string>();
+  for (const { node } of lookNodes(data.tree ?? [])) if (node.type === "Decoration3D" && !node.disabled && isGrown(node.kind)) grown.add(node.kind);
+  if (grown.has("fern") || grown.has("vine")) add(RAW_ASSETS["foliage-atlas"]);
+  if (grown.has("ivy")) {
+    add(RAW_ASSETS["ivy-cutout-atlas"]);
+    add(RAW_ASSETS["ivy-clump-atlas"]);
+  }
 
   // The level's roots, grown ahead of time (`rootBake.ts`): the bake that
   // holds any of its bodies. A body it does not hold is grown at load.

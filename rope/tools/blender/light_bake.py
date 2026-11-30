@@ -113,8 +113,8 @@ def simplify_emitters(emitters, log, budget=EMITTER_TRIANGLES):
 
 def emitted_power(ob):
     """What each material of `ob` emits, up to its own emission colour and
-    strength, by material index: the area of its faces, times their vertex
-    colour where the emission follows it (`emit_by_vertex_colour`). A map
+    strength, by material index: the area of its faces, times the vertex
+    colour or attribute the emission follows (`emission_follows`). A map
     read through the UVs is carried across by the decimation and taken as it
     is."""
     me = ob.data
@@ -134,20 +134,27 @@ def emitted_power(ob):
     me.vertices.foreach_get("co", co)
     co = co.reshape(-1, 3)
     area = np.linalg.norm(np.cross(co[tri[:, 1]] - co[tri[:, 0]], co[tri[:, 2]] - co[tri[:, 0]]), axis=1) / 2
-    paint = None
-    if len(me.color_attributes):
-        attr = me.color_attributes[0]
-        col = np.empty(len(attr.data) * 4, np.float32)
-        attr.data.foreach_get("color", col)
-        col = col.reshape(-1, 4)[:, :3].mean(axis=1)
-        paint = col[loops if attr.domain == "CORNER" else tri].mean(axis=1)
+    paints = {}
+
+    def paint_of(follows):
+        """Each triangle's mean of the attribute (its channels averaged)."""
+        if follows not in paints:
+            kind, name = follows
+            attr = me.color_attributes[name] if kind == "colour" else me.attributes[name]
+            width = 4 if kind == "colour" else len(attr.data[0].vector) if len(attr.data) else 3
+            col = np.empty(len(attr.data) * width, np.float32)
+            attr.data.foreach_get("color" if kind == "colour" else "vector", col)
+            col = col.reshape(-1, width)[:, :3].mean(axis=1)
+            paints[follows] = col[loops if attr.domain == "CORNER" else tri].mean(axis=1)
+        return paints[follows]
+
     out = {}
     for i, slot in enumerate(ob.material_slots):
         sel = mat == i
         if not sel.any():
             continue
-        follows = paint is not None and slot.material is not None and slot.material.get("emissionByVertexColor")
-        out[i] = float((area[sel] * (paint[sel] if follows else 1)).sum())
+        follows = emission_follows(ob, slot.material)
+        out[i] = float((area[sel] * (paint_of(follows)[sel] if follows else 1)).sum())
     return out
 
 
@@ -169,26 +176,46 @@ def scale_emission(mat, k):
             socket.default_value *= k
 
 
+def emission_follows(ob, mat):
+    """The attribute `mat`'s emission is multiplied by on `ob`, or None: the
+    mesh's colour attribute where the export marked the material
+    `emissionByVertexColor` (a bouncy mushroom's gills and stem), or the float
+    attribute it names in `emissionByAttribute` (a glow plant's `_GLOW`,
+    scripts/grownGlb.ts), as ("colour" | "attribute", name)."""
+    if not mat:
+        return None
+    if mat.get("emissionByVertexColor") and len(ob.data.color_attributes):
+        return ("colour", ob.data.color_attributes[0].name)
+    name = mat.get("emissionByAttribute")
+    if name and name in ob.data.attributes:
+        return ("attribute", name)
+    return None
+
+
 def emit_by_vertex_colour(meshes):
     """A bouncy mushroom's gills and stem glow by their vertex paint
-    (proceduralMushroom.ts `patch`), which glTF cannot say: the emission is
-    multiplied by the mesh's colour attribute here, as the game's shader does,
-    on every material the export marked (`emissionByVertexColor`)."""
+    (proceduralMushroom.ts `patch`), and a glow plant by its per-vertex glow
+    (render3d/glowFlora.ts), which glTF cannot say: the emission is multiplied
+    by the attribute here, as the game's shader does, on every material the
+    export marked (`emission_follows`)."""
     for ob in meshes:
-        attrs = ob.data.color_attributes
-        if not len(attrs):
-            continue
-        name = attrs[0].name
         for slot in ob.material_slots:
             mat = slot.material
-            if not mat or not mat.node_tree or not mat.get("emissionByVertexColor"):
+            follows = emission_follows(ob, mat)
+            if follows is None or not mat.node_tree:
                 continue
             nt = mat.node_tree
             bsdf = next((n for n in nt.nodes if n.type == "BSDF_PRINCIPLED"), None)
-            if bsdf is None or any(n.type == "VERTEX_COLOR" and n.get("light_bake") for n in nt.nodes):
+            if bsdf is None or any(n.type in ("VERTEX_COLOR", "ATTRIBUTE") and n.get("light_bake") for n in nt.nodes):
                 continue
-            paint = nt.nodes.new("ShaderNodeVertexColor")
-            paint.layer_name = name
+            kind, name = follows
+            if kind == "colour":
+                paint = nt.nodes.new("ShaderNodeVertexColor")
+                paint.layer_name = name
+            else:
+                paint = nt.nodes.new("ShaderNodeAttribute")
+                paint.attribute_type = "GEOMETRY"
+                paint.attribute_name = name
             paint["light_bake"] = True
             socket = bsdf.inputs["Emission Color"]
             mix = nt.nodes.new("ShaderNodeMix")
@@ -230,6 +257,28 @@ def import_piece(piece):
         ob["light_piece"] = piece["id"]
     bpy.context.view_layer.update()
     return [ob for ob in new if ob.type == "MESH"]
+
+
+def share_images():
+    """One image for every copy of the same one: each piece's file carries its
+    own maps, and every grown fern or ivy carries the whole leaf atlas
+    (scripts/grownGlb.ts), which Blender and Cycles would otherwise hold once
+    per plant. Images are the same when their packed bytes and the way they
+    are read (colour space, alpha) are."""
+    import hashlib
+    first = {}
+    shared = 0
+    for image in list(bpy.data.images):
+        if image.packed_file is None:
+            continue
+        key = (hashlib.sha256(image.packed_file.data).hexdigest(), image.colorspace_settings.name, image.alpha_mode)
+        if key not in first:
+            first[key] = image
+            continue
+        image.user_remap(first[key])
+        bpy.data.images.remove(image)
+        shared += 1
+    return shared
 
 
 def slate_material():
@@ -365,6 +414,7 @@ def main():
                     m.data.materials.append(slate_material())
             solids.extend(meshes)
         objects.extend(meshes)
+    log(f"{share_images()} images shared with an identical one")
     emitters = [ob for ob in objects if any(emission_bake.emits(m) for m in ob.data.materials)]
     log(f"{len(objects)} meshes, {len(rocks)} rocks, {len(emitters)} emitting, {time.monotonic() - t0:.1f}s")
     if not emitters:

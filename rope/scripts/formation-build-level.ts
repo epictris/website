@@ -9,9 +9,14 @@
 // change, or one written by a tool rather than built in the editor.
 // Formations whose recipe is built already are left alone (the store answers
 // at once), and so is a decoration grown already from the request it would
-// make now. Each other decoration is grown on its formation's new rock and lands on
-// it (decoration_prepare.py): a placed one's `onRock` is where it landed, a
-// painted one's strokes are carried onto it.
+// make now. A formation whose rock this run rebuilt has every decoration on
+// it carried to the nearest point of the new rock first, as the editor
+// carries them after a Generate (src/formation/decorationCarry.ts): a placed
+// one's `onRock`, an ivy's strokes in its node, a painted one's strokes in
+// the paint sidecar (written back); one that cannot follow is flagged lost
+// and left as it was. Each other decoration is then grown on its formation's
+// new rock and lands on it (decoration_prepare.py): a placed one's `onRock`
+// is where it landed.
 //
 // The level is read as a node tree (scripts/levelTree.ts): a formation is a
 // `Formation3D` node and its decorations are its `Decoration3D` children.
@@ -30,7 +35,10 @@ import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { PIXELS_PER_METER, PX } from "../src/engine/units";
-import { decorationHash, decorationRequest, isMaterialLayer, isPainted, isProcedural, materialOf } from "../src/formation/decoration";
+import { decorationHash, decorationRequest, isGrown, isMaterialLayer, isPainted, isProcedural, materialOf, paintSidecarText } from "../src/formation/decoration";
+import { carryPoint, carryStrokes, rockTree } from "../src/formation/decorationCarry";
+import { formationServedFile } from "../src/formation/bundle";
+import { readRockMesh } from "./grownGlb";
 import { materialLibraryFile } from "../src/formation/materialLayer";
 import { sha256Bytes } from "../src/formation/sha256";
 import { formationHash } from "../src/formation/recipe";
@@ -86,9 +94,9 @@ async function pool<T>(items: T[], n: number, work: (t: T) => Promise<void>): Pr
 const save = (): void => writeLevelTree(levelPath, disk);
 const label = (n: LevelNode): string => `${paths.get(n.id) ?? n.name} (${n.id})`;
 const diskOf = <T extends LevelNode>(n: T): T => onDisk.get(n.id) as T;
-// A decoration's anchor in metres as the file holds it, in pixels.
+// A decoration's point in metres as the file holds it, in pixels.
 const anchorOnDisk = (a: DecorationAnchor): DecorationAnchor =>
-  (scaleObject({ type: "decoration", id: "", kind: "moss", formation: "", anchor: a } as DecorationObjectData, PIXELS_PER_METER) as DecorationObjectData).anchor;
+  (scaleObject({ type: "decoration", id: "", kind: "moss", formation: "", onRock: a } as DecorationObjectData, PIXELS_PER_METER) as DecorationObjectData).onRock;
 
 const scratch = join(ROOT, ".cache", "formation-jobs");
 mkdirSync(scratch, { recursive: true });
@@ -124,19 +132,74 @@ const build = async (n: FormationNode, withBake: boolean): Promise<void> => {
   const meta = JSON.parse(readFileSync(join(store, hash, "meta.json"), "utf8")) as FormationMeta;
   // A record of the build, the same in either unit.
   const built = { hash, front: meta.bounds.max[2], generatorHash: meta.generatorHash, recipeVersion: meta.recipeVersion, tiers: meta.tiers };
+  const was = n.built?.hash;
   n.built = built;
   diskOf(n).built = built;
+  if (was !== undefined && was !== hash) await carryDecorations(n);
   console.log(`${TAG} ${label(n)}: ${withBake ? `baked, ${meta.tiers.length} tiers` : `${meta.triangles.toLocaleString()} triangles`} (${((performance.now() - t0) / 1000).toFixed(0)}s)`);
   save();
 };
+// Every decoration on `n` carried onto its rebuilt rock, the rock the game
+// draws (`formationServedFile`), as the editor's `afterRegenerate` carries
+// them; the paint sidecar written back when a stroke in it moved.
+let paintChanged = false;
+const lostHere = new Set<string>();
+async function carryDecorations(n: FormationNode): Promise<void> {
+  const served = formationServedFile(formationOf(n));
+  if (!served) return;
+  const tree = rockTree(await readRockMesh(join(ROOT, "public", served.path)));
+  let lost = 0;
+  for (const d of decorationsOf(n)) {
+    const written = diskOf(d);
+    const lose = (): void => {
+      lost++;
+      lostHere.add(d.id);
+      d.lost = written.lost = true;
+    };
+    if (isPainted(d.kind)) {
+      // An ivy's strokes are in its node, a moss's or a material layer's in
+      // the sidecar; metres in both.
+      const inNode = !!d.strokes?.length;
+      const strokes = inNode ? d.strokes! : paint[d.id];
+      if (!strokes?.length) continue;
+      const carried = carryStrokes(tree, strokes);
+      if (carried.lost) {
+        lose();
+        continue;
+      }
+      delete d.lost;
+      delete written.lost;
+      if (inNode) d.strokes = written.strokes = carried.strokes;
+      else {
+        paint[d.id] = carried.strokes;
+        paintChanged = true;
+      }
+    } else {
+      const r = carryPoint(tree, d.onRock);
+      if (r.lost) {
+        lose();
+        continue;
+      }
+      delete d.lost;
+      delete written.lost;
+      d.onRock = r.onRock;
+      written.onRock = anchorOnDisk(r.onRock);
+    }
+  }
+  console.log(`${TAG} ${label(n)}: ${decorationsOf(n).length} decorations carried onto the new rock${lost ? `, ${lost} LOST (no rock within reach: place them again)` : ""}`);
+}
+
 await pool(formations, slots, (n) => build(n, false));
+if (paintChanged) writeFileSync(paintPath, paintSidecarText(paint));
 if (bake) await pool(formations.filter((n) => n.built), 1, (n) => build(n, true));
 
 // Decorations, on the rocks just built, each told where its rock stands in
 // the scene (`decorationFrame`), as the editor tells it.
 // A procedural one (a bouncy-look mushroom) is drawn by the game and grows
-// nothing.
-const decorations = formations.flatMap((f) => (f.built ? decorationsOf(f).filter((d) => !isProcedural(d.kind)).map((d) => ({ f, d })) : []));
+// nothing, and one the game grows itself (the plants and ivy, `isGrown`,
+// docs/foliage.md) is grown where it is drawn.
+// One this run could not carry onto its rebuilt rock is left as it was.
+const decorations = formations.flatMap((f) => (f.built ? decorationsOf(f).filter((d) => !isProcedural(d.kind) && !isGrown(d.kind) && !lostHere.has(d.id)).map((d) => ({ f, d })) : []));
 const worlds = new Map(lookNodes(tree.nodes).map((l) => [l.node.id, l.world]));
 await pool(decorations, slots, async ({ f, d }: { f: FormationNode; d: DecorationNode }) => {
   const host = f.built!.hash;
@@ -144,7 +207,7 @@ await pool(decorations, slots, async ({ f, d }: { f: FormationNode; d: Decoratio
   // A material layer's material, as its library file is now.
   const libraryFile = isMaterialLayer(d) ? join(ROOT, materialLibraryFile(materialOf(d))) : null;
   const library = libraryFile && existsSync(libraryFile) ? sha256Bytes(new Uint8Array(readFileSync(libraryFile))) : null;
-  const request = decorationRequest({ ...d, onRock: d.anchor }, host, strokes, tree.camera?.focalLength, library, worlds.get(f.id));
+  const request = decorationRequest(d, host, strokes, tree.camera?.focalLength, library, worlds.get(f.id));
   const written = diskOf(d);
   if (!request) {
     failed++;
@@ -174,10 +237,10 @@ await pool(decorations, slots, async ({ f, d }: { f: FormationNode; d: Decoratio
   }
   const built = JSON.parse(line.slice("DECORATION_BUILT ".length)) as { hash: string; landed: { p: [number, number, number]; n: [number, number, number] } | null; maps?: string };
   // Where it is drawn, in pixels: a placed one where it landed, a painted one
-  // (or a placed one that did not land) at its anchor as the file holds it,
+  // (or a placed one that did not land) where it stood, as the file holds it,
   // so that is not rounded through metres and back.
   const landed = !isPainted(d.kind) && built.landed ? built.landed : null;
-  const at = landed ? anchorOnDisk(landed) : structuredClone(written.anchor);
+  const at = landed ? anchorOnDisk(landed) : structuredClone(written.onRock);
   delete written.lost;
   written.onRock = at;
   written.built = { hash: built.hash, host, at: structuredClone(at), ...(built.maps ? { maps: built.maps } : {}) };

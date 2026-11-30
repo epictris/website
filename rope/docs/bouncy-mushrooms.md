@@ -18,6 +18,10 @@ A mushroom is a static body containing a cap collision and a procedural model. A
 The mushroom glows by its own emission, always.
 The spots are the cap's emission map and nothing else: a pale cyan core with a deeper cyan halo spreading into the cap around each one, at emissive intensity 2.2.
 There is no bloom pass, so the halo is what makes a spot read as a light rather than as pale paint.
+The cap's three maps (colour, bump and roughness, emission; 1024 x 1024) are painted once per page and shared by every mushroom (`mushroomCapPaint.ts`).
+On a page they are painted in a worker (`mushroomCapWorker.ts`, `paintOffThread.ts`, since 2026-11-30): painted inline they were ~0.8 s of the editor's first build of `ball`, before anything could be drawn.
+Until the paint lands the maps stand in flat (the cap's middle colour, no spots, no glow), then are filled in place; the load is tracked, so a headless grab waits for the painted cap.
+A bun script (the light bake's `scripts/mushroomGlb.ts`, the tests) paints them where it runs, and the output is the same bytes either way.
 The gills glow by their vertex paint at intensity 2, cyan ridges bright and dark troughs barely, and the stem faintly (0.025); the game's shader multiplies their emission by the paint (`proceduralMushroom.ts` `patch`), and says so on the material (`emissionByVertexColor`) for what reads the emission without the shader.
 The three intensities are `MUSHROOM_EMISSION` (`level/mushroom.ts`).
 

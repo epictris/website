@@ -28,7 +28,9 @@ _None yet._
 
 ## Raw maps
 
-_None yet._
+- **foliage-atlas** - "karin-lu", [source](https://github.com/karin-lu/website), contributor's own artwork, used with permission
+- **ivy-clump-atlas** - "Tristan Bray", assets-src/scenes/textures/ivy-leaf-stamps.png, drawn by tools/blender/ivy/mesh_io.py, own artwork
+- **ivy-cutout-atlas** - "Tristan Bray", assets-src/scenes/textures/ivy-leaf-stamps.png, drawn by tools/blender/ivy/mesh_io.py, own artwork
 
 ## Sounds
 

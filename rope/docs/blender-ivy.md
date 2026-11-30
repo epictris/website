@@ -1,5 +1,9 @@
 # Ivy in Blender
 
+**Since 2026-11-30 the game grows ivy itself** ([foliage](foliage.md)): `src/foliage/ivy.ts` is a TypeScript port of this add-on's `build.py`, run live as the ivy is painted and in the game, from the strokes the level now carries on the ivy's node; `scripts/decoration-build.ts` refuses an ivy.
+This add-on is the reference that port was checked against (`scripts/foliage-parity/`), its registered properties are still where the editor's field labels and bounds are read from (`just decoration-schema`), and its atlases (`mesh_io.py`) are the ones the game draws from the store.
+What follows describes the add-on and the reasoning behind its numbers, which the port keeps; where it says a decoration is grown by the job below, read it as history.
+
 **The by-hand workflow is retired** (2026-11-26, with the Blender scenes, [blender-scenes](blender-scenes.md)): ivy is no longer painted into a level's `.blend` in Blender and shipped by `just scene <level>`, which is gone.
 An ivy is now a `Decoration3D` child of its rock, painted in the level editor's Decorations workspace and grown headless by `scripts/decoration-build.ts` ([formations](formations.md#decorations)).
 That job still runs this add-on's code, so the add-on lives on as a library.

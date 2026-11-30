@@ -952,14 +952,15 @@ export interface ModelObjectData extends ObjectPlacement {
 // ivy, foliage; docs/formations.md "Decorations"). Level content: its shape is
 // the rock's under it, so it is never reused.
 //
-// It is tied to the formation's GUIDE, which a regenerate leaves where it
-// was, and not to the rock, which a regenerate rearranges facet by facet: its
-// `anchor` is a point on the guide's surface with the guide's normal there,
-// in the formation's frame (the 3D view's: x right, y up, z toward the camera;
-// metres in memory, pixels on disk, as every length). Where it is drawn is
-// that point carried along the normal onto the rock (`onRock`), found again
-// by the editor whenever the rock or the anchor changes; one that finds no
-// rock near enough, or moves too far, is `lost` and stays where it was.
+// It stands on the formation's ROCK as drawn: `onRock` is a point of the
+// rock with the rock's normal there, in the formation's frame (the 3D view's:
+// x right, y up, z toward the camera; metres in memory, pixels on disk, as
+// every length). A regenerate carries it to the nearest point of the new rock
+// (src/formation/decorationCarry.ts); one with no rock near enough is `lost`
+// and stays where it was. Until 2026-11-30 it was tied to the GUIDE instead
+// (an `anchor` on the guide, carried onto the rock along the guide's normal),
+// which landed it on other faces than the one clicked; the gate folds such an
+// `anchor` into `onRock` (`dropGuideAnchors` in level/nodes.ts).
 //
 // A PLACED one (a fern, a vine, mushrooms, glow flora) is grown once where it
 // stands and only moved after. A PAINTED one (moss, ivy) is its strokes, kept
@@ -974,17 +975,16 @@ export interface DecorationObjectData extends ObjectPlacement {
   kind: DecorationKind;
   // The id of the formation (`FormationData.id`) in this body it grows on.
   formation: string;
-  anchor: DecorationAnchor;
-  // Where it is drawn: the anchor carried onto the rock that is drawn now.
-  onRock?: DecorationAnchor;
+  // Where it stands: a point of the rock and the rock's normal there.
+  onRock: DecorationAnchor;
   // A placed one's own turn and size, about where it stands and on top of
-  // the anchor's frame (`anchorFrame`: its normal as z), so it keeps them as
+  // its point's frame (`anchorFrame`: its normal as z), so it keeps them as
   // it is moved over the rock: a quaternion [x, y, z, w] and a factor per
   // axis of its turned frame. Drawn, never grown: a turn or a size regrows
   // nothing. Absent is unturned and full size.
   turn?: [number, number, number, number];
   scale?: [number, number, number];
-  // The anchor could not be carried onto the rock after its last change.
+  // Its point could not be carried onto the rock after its last change.
   lost?: boolean;
   seed?: number;
   // The add-on's own settings by property name, as it names them; absent
@@ -993,8 +993,15 @@ export interface DecorationObjectData extends ObjectPlacement {
   // What is drawn: the store's hash, the formation build it grew on, and where
   // it was grown (a placed one is drawn moved from there to `onRock`). A
   // material layer's also names the baked library material its mask lays on
-  // the rock (`maps`: scripts/material-layer-build.ts's hash).
+  // the rock (`maps`: scripts/material-layer-build.ts's hash). A kind the game
+  // grows itself (`isGrown`: plants and ivy, docs/foliage.md) has none since
+  // 2026-11-30; one left from before is read only to find an ivy's strokes.
   built?: { hash: string; host: string; at: DecorationAnchor; maps?: string };
+  // A painted decoration the game grows itself (ivy): its strokes, which the
+  // game grows it from, so they ship in the level rather than in the paint
+  // sidecar (which only the editor reads). Metres in the formation's frame,
+  // as the sidecar's are, so never scaled with the level.
+  strokes?: PaintStamp[];
 }
 
 // `material` is a MATERIAL LAYER (docs/formations.md "Material layers"): a
@@ -3797,14 +3804,15 @@ export function scaleObject(o: SceneObjectData, factor: number): SceneObjectData
       kind: o.kind,
       formation: o.formation,
       ...placed,
-      anchor: anchor(o.anchor),
-      ...(o.onRock ? { onRock: anchor(o.onRock) } : {}),
+      onRock: anchor(o.onRock),
       ...(o.turn ? { turn: [...o.turn] } : {}),
       ...(o.scale ? { scale: [...o.scale] } : {}),
       ...(o.lost ? { lost: true } : {}),
       ...(o.seed !== undefined ? { seed: o.seed } : {}),
       ...(o.settings ? { settings: { ...o.settings } } : {}),
       ...(o.built ? { built: { hash: o.built.hash, host: o.built.host, at: anchor(o.built.at), ...(o.built.maps ? { maps: o.built.maps } : {}) } } : {}),
+      // Metres already (`DecorationObjectData.strokes`).
+      ...(o.strokes ? { strokes: o.strokes.map((s) => ({ p: [...s.p], n: [...s.n], r: s.r, s: s.s }) as PaintStamp) } : {}),
     };
   }
   // Every kind is above. A retired geometry object never reaches here:

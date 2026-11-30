@@ -34,10 +34,13 @@ import { MaterialMask, MASK_SIDE, rasterizePaintUv, type PaintUvMesh } from "../
 import { decorationFrame, decorationHash, decorationRequest, type DecorationRequest } from "../src/formation/decoration";
 import { poseMatrix } from "../src/editor/space3d";
 import { readPaintUvMeshes } from "./paintUvMesh";
+import { readRockMesh } from "./grownGlb";
+import { grow, prepareHost, type RockMesh } from "../src/foliage/grow";
+import { carryPoint, carryStrokes, MOVE_LIMIT, rockTree } from "../src/formation/decorationCarry";
 import { decorationDelta } from "../src/render3d/formations";
 import { alignCollisionToGuide, collisionMatchesGuide, formationItemOf, guideFromCollision } from "../src/editor/formationEdit";
 import { modelFromDisk, modelToDisk, modelToFlatDisk } from "../src/editor/model";
-import { formationDataOf, frameOf, lookNodes, poseOfFrame, scaleLevelTree, type DecorationNode, type FormationNode, type LevelTree } from "../src/level/nodes";
+import { formationDataOf, frameOf, lookNodes, poseOfFrame, scaleLevelTree, walkNodes, type DecorationNode, type FormationNode, type LevelTree } from "../src/level/nodes";
 import { PaintCoverage, samplesOf } from "../src/editor/paintCoverage";
 import { PaintCursor } from "../src/editor/paintCursor";
 import { isGroup, moveEntry, setMode, stackOf, treeOf } from "../src/formation/solidStack";
@@ -288,7 +291,7 @@ const level: LevelData = {
 {
   const at = { p: [0.1, 0.2, 0.3] as [number, number, number], n: [0, 1, 0] as [number, number, number] };
   const turn: [number, number, number, number] = [0, 0, Math.sin(Math.PI / 6), Math.cos(Math.PI / 6)];
-  const dec: DecorationObjectData = { type: "decoration", id: "fern-t", kind: "fern", formation: "f1", anchor: at, onRock: at, turn, scale: [2, 2, 2], built: { hash: "h", host: "f", at } };
+  const dec: DecorationObjectData = { type: "decoration", id: "fern-t", kind: "fern", formation: "f1", onRock: at, turn, scale: [2, 2, 2], built: { hash: "h", host: "f", at } };
   // Across the disk as the file holds it, a tree, the decoration read back
   // from the tree (it is the look, not the sim's).
   const decorationOf = (data: LevelData): DecorationNode => {
@@ -305,9 +308,61 @@ const level: LevelData = {
   check("a turn and a size are drawn about the root", root.distanceTo(new THREE.Vector3(...at.p)) < 1e-9 && Math.abs(up.distanceTo(root) - 2) < 1e-9, `root ${root.toArray()}, up ${up.toArray()}`);
   // A material layer's build names its baked material (`built.maps`), which
   // the disk's field list must carry as it carries the rest.
-  const layerDec: DecorationObjectData = { type: "decoration", id: "material-t", kind: "material", formation: "f1", anchor: at, settings: { material: "dirt" }, built: { hash: "h", host: "f", at, maps: "m" } };
+  const layerDec: DecorationObjectData = { type: "decoration", id: "material-t", kind: "material", formation: "f1", onRock: at, settings: { material: "dirt" }, built: { hash: "h", host: "f", at, maps: "m" } };
   const layerBack = decorationOf({ ...level, bodies: [{ ...level.bodies[0]!, objects: [layerDec] }] });
   check("a material layer's baked material crosses the disk", layerBack.built?.maps === "m" && layerBack.settings?.["material"] === "dirt", JSON.stringify(layerBack.built));
+}
+
+// 4c2. A decoration stands on the ROCK (`onRock`), and a regenerate carries
+// it to the nearest point of the new rock, among the faces turned its way
+// (formation/decorationCarry.ts). Until 2026-11-30 it was tied to the GUIDE
+// and carried back along the guide's normal, which landed a fifth of the
+// clicks on ball's collision rocks on another face, tilted past 30 degrees.
+{
+  const box = (w: number, h: number, d: number, at: [number, number, number]): RockMesh => {
+    const g = new THREE.BoxGeometry(w, h, d).translate(...at);
+    return { position: g.getAttribute("position").array as Float32Array, index: Uint32Array.from(g.getIndex()!.array) };
+  };
+  const near = (a: readonly number[], b: readonly number[]): boolean => a.every((v, k) => Math.abs(v - b[k]!) < 1e-6);
+  const front = { p: [0.3, 0.2, 1] as [number, number, number], n: [0, 0, 1] as [number, number, number] };
+  // The rock's front came 20 cm closer to its middle: the decoration follows.
+  const thinner = carryPoint(rockTree(box(2, 2, 1.6, [0, 0, 0])), front);
+  check("a regenerate carries a decoration to the nearest point of the new rock", !thinner.lost && near(thinner.onRock.p, [0.3, 0.2, 0.8]) && near(thinner.onRock.n, [0, 0, 1]), JSON.stringify(thinner));
+  // A fin whose back is a centimetre away and whose front ten: it stays on
+  // the front, the side it was on.
+  const fin = carryPoint(rockTree(box(2, 2, 0.1, [0, 0, -0.15])), { p: [0, 0, -0.21], n: [0, 0, 1] });
+  check("a carried decoration keeps to the side it faced", !fin.lost && near(fin.onRock.p, [0, 0, -0.1]) && near(fin.onRock.n, [0, 0, 1]), JSON.stringify(fin));
+  // Nothing within MOVE_LIMIT: lost, and left where it was.
+  const gone = carryPoint(rockTree(box(2, 2, 2, [0, 0, -3])), front);
+  check("a decoration with no rock within MOVE_LIMIT is lost where it was", gone.lost && near(gone.onRock.p, front.p), `limit ${MOVE_LIMIT} m: ${JSON.stringify(gone)}`);
+  // A painted one's strokes, each the same way, radius and strength kept.
+  const strokes: PaintStamp[] = [{ ...front, r: 0.2, s: 1 }, { p: [0, 0, 3], n: [0, 0, 1], r: 0.1, s: -1 }];
+  const carried = carryStrokes(rockTree(box(2, 2, 1.6, [0, 0, 0])), strokes);
+  check(
+    "a painted decoration's strokes are carried stroke by stroke",
+    carried.lost === 1 && near(carried.strokes[0]!.p, [0.3, 0.2, 0.8]) && carried.strokes[0]!.r === 0.2 && carried.strokes[1] === strokes[1],
+    JSON.stringify(carried),
+  );
+
+  // The gate folds a retired guide `anchor` into `onRock`, keeping where it
+  // was drawn: its `onRock` when it had one, the anchor when it had none -
+  // from a flat level (`decorationNode`) and from a tree (`upgradeTree`).
+  const onRock = { p: [4, 5, 6] as [number, number, number], n: [0, 1, 0] as [number, number, number] };
+  const guide = { p: [1, 2, 3] as [number, number, number], n: [0, 0, 1] as [number, number, number] };
+  const legacy = (fields: object): DecorationObjectData => ({ type: "decoration", id: "fern-g", kind: "fern", formation: "f1", ...fields }) as DecorationObjectData;
+  const decorationsIn = (t: LevelTree): DecorationNode[] => lookNodes(t.nodes).flatMap((p) => (p.node.type === "Decoration3D" ? [p.node as DecorationNode] : []));
+  const flat = (fields: object): DecorationNode => decorationsIn(loadLevelTree({ ...level, bodies: [{ ...level.bodies[0]!, objects: [legacy(fields)] }] }))[0]!;
+  const both = flat({ anchor: guide, onRock });
+  const only = flat({ anchor: guide });
+  check("a flat level's guide anchor folds into onRock", !("anchor" in both) && near(both.onRock.p, onRock.p) && !("anchor" in only) && near(only.onRock.p, guide.p), JSON.stringify([both, only]));
+  const clean = loadLevelTree({ ...level, bodies: [{ ...level.bodies[0]!, objects: [legacy({ onRock })] }] });
+  const stale = structuredClone(clean);
+  walkNodes(stale.nodes, (n) => {
+    if (n.type === "Decoration3D") Object.assign(n, { anchor: guide, onRock: undefined });
+  });
+  const upgraded = decorationsIn(loadLevelTree(stale))[0]!;
+  check("a tree's guide anchor folds into onRock", !("anchor" in upgraded) && near(upgraded.onRock.p, guide.p), JSON.stringify(upgraded));
+  check("a tree with no guide anchor upgrades to itself", loadLevelTree(clean).nodes === clean.nodes);
 }
 
 // 4d. Where a decoration's rock stands (`decorationFrame`): a rock square on
@@ -316,7 +371,7 @@ const level: LevelData = {
 // it with - and its place in the plane never. 2026-11-28: no request carried
 // one, so a moss on Formation5 (17.5 m back) grew at full detail as a mound.
 {
-  const d = { kind: "moss" as const, seed: 1, anchor: { p: [0, 0, 0] as [number, number, number], n: [0, 0, 1] as [number, number, number] } };
+  const d = { kind: "moss" as const, seed: 1, onRock: { p: [0, 0, 0] as [number, number, number], n: [0, 0, 1] as [number, number, number] } };
   const stroke: PaintStamp[] = [{ p: [0.1, 0.2, 0.3], n: [0, 0, 1], r: 0.25, s: 1 }];
   const bare = decorationRequest(d, "h", stroke, 70)!;
   const square = decorationRequest(d, "h", stroke, 70, undefined, frameOf({ x: 4, y: -2 }))!;
@@ -503,7 +558,7 @@ if (!process.argv.includes("--no-blender")) {
         copyFileSync(library, join(materials, "const.blend"));
         const stroke: PaintStamp = { p: [0.4, -1.2, 0.6], n: [0, 0, 1], r: 0.3, s: 1 };
         const layerRequest = decorationRequest(
-          { kind: "material", settings: { material: "const" }, anchor: { p: stroke.p, n: stroke.n } },
+          { kind: "material", settings: { material: "const" }, onRock: { p: stroke.p, n: stroke.n } },
           hash,
           [stroke],
           undefined,
@@ -532,20 +587,31 @@ if (!process.argv.includes("--no-blender")) {
         }
       }
 
-      // A decoration on a rock off the plane (`frame`, decoration_prepare.py):
-      // grown against the world as the game draws it - far behind the plane
-      // the detail budget thins it - and shipped back in the rock's own frame,
-      // so it lands, and is drawn, where the same fern square on the plane is.
-      const fern = (frame?: DecorationRequest["frame"]): { landed: number[]; position: number[]; triangles: number } | string => {
-        const ask: DecorationRequest = { version: 1, host: hash, kind: "fern", seed: 5, lens: 70, at: { p: [0.4, -1.2, 0.6], n: [0, 0, 1] }, ...(frame ? { frame } : {}) };
-        const file = join(store, `fern-${frame ? "framed" : "square"}.json`);
-        writeFileSync(file, JSON.stringify(ask));
-        const run = spawnSync("bun", ["run", join(import.meta.dirname, "decoration-build.ts"), file, "--store", store], { encoding: "utf8", timeout: 60_000 });
-        const line = /DECORATION_BUILT (.*)/.exec(run.stdout)?.[1];
-        if (!line) return (run.stdout + run.stderr).split("\n").slice(-6).join("\n        ");
-        const out = JSON.parse(line) as { hash: string; landed: { p: number[] } };
-        const node = (JSON.parse(readFileSync(join(store, out.hash, "meta.json"), "utf8")) as { nodes: { position: number[]; triangles: number }[] }).nodes[0]!;
-        return { landed: out.landed.p, position: node.position, triangles: node.triangles };
+      // A decoration on a rock off the plane (`frame`): grown against the
+      // world as the game draws it - far behind the plane the detail budget
+      // thins it - and carried back into the rock's own frame, so it lands,
+      // and is drawn, where the same fern square on the plane is. Grown as the
+      // game grows it since 2026-11-30 (docs/foliage.md), on the rock file the
+      // game draws; until then by decoration-build.ts in Blender. `rooted`
+      // is how far what grew is from where it landed (its crown sits on the
+      // root): the export's object origin, which this case compared, is gone,
+      // and the fern's middle is not the thing to compare - it leans toward
+      // the camera, which a turned rock sees from another side.
+      const rockMesh = await readRockMesh(join(store, hash, "geometry.glb"));
+      const fern = (frame?: DecorationRequest["frame"]): { landed: number[]; rooted: number; triangles: number } | string => {
+        try {
+          const r = grow(prepareHost(rockMesh, frame), { kind: "fern", seed: 5, lens: 70, at: { p: [0.4, -1.2, 0.6], n: [0, 0, 1] } });
+          const [x, y, z] = r.landed!.p;
+          let rooted = Infinity;
+          let triangles = 0;
+          for (const p of r.parts) {
+            triangles += p.index.length / 3;
+            for (let i = 0; i < p.position.length; i += 3) rooted = Math.min(rooted, Math.hypot(p.position[i]! - x, p.position[i + 1]! - y, p.position[i + 2]! - z));
+          }
+          return { landed: r.landed!.p, rooted, triangles };
+        } catch (e) {
+          return e instanceof Error ? e.message : String(e);
+        }
       };
       const square = fern();
       const framed = fern(decorationFrame(frameOf({ rot: 0.5, z: -17.5, tilt: [0.2, 0] })));
@@ -554,9 +620,9 @@ if (!process.argv.includes("--no-blender")) {
       } else {
         const apart = (a: number[], b: number[]): number => Math.hypot(...a.map((v, i) => v - b[i]!));
         check(
-          "a fern on a rock off the plane lands and ships in the rock's frame, where it does square on the plane",
-          apart(square.landed, framed.landed) < 1e-4 && apart(square.position, framed.position) < 1e-3,
-          `landed ${square.landed} vs ${framed.landed}, shipped at ${square.position} vs ${framed.position}`,
+          "a fern on a rock off the plane lands and is drawn in the rock's frame, where it does square on the plane",
+          apart(square.landed, framed.landed) < 1e-4 && square.rooted < 0.03 && framed.rooted < 0.03,
+          `landed ${square.landed} vs ${framed.landed}, nearest vertex ${square.rooted} and ${framed.rooted} m from the root`,
         );
         check("17.5 m behind the plane the detail budget thins the fern", framed.triangles < square.triangles, `${framed.triangles} triangles there, ${square.triangles} on the plane`);
       }

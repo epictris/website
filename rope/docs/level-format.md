@@ -73,7 +73,7 @@ Every node has `id`, `name`, and optionally `children`, `grouped` (what a canvas
 | `Environment` | the level's sky and fill, at most one, not spatial | `skyColor`, `groundColor`, `fillIntensity`, `envIntensity`, `hdri`, `hdriRotation`, `hdriBackground` |
 | `Node3D` | a frame in the scene | `x`, `y`, `z`, `rot`, `tilt: [x, y]` |
 | `Formation3D` | rock ([formations](formations.md)) | 3D pose, and a formation's recipe, guide and `built` |
-| `Decoration3D` | moss, ivy, a fern... grown on its parent, always a `Formation3D` | a decoration's fields; no pose (its anchor is in the formation's frame) |
+| `Decoration3D` | moss, ivy, a fern... grown on its parent, always a `Formation3D` | a decoration's fields; no pose (its point on the rock, `onRock`, is in the formation's frame) |
 | `Model3D` | a model of the library ([blender-models](blender-models.md)) | a model object's fields, `scale` among them |
 | `Light3D` | a light | a light object's fields |
 | `Chain`, `Vine` | strung between anchors, not spatial | `order`, and the anchors' node ids (`a`, `b`, `via`, `through`; `anchor`, `anchor2`) |

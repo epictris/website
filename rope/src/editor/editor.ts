@@ -268,7 +268,7 @@ import { LightBakeButton } from "./lightBake";
 import { addShapeToGuide, applyJobResult, buildFormationSection, createBackdrop, guideCentre, requestFormationBuild, SHAPE_KINDS, type FormationHost } from "./formationPanel";
 import { enclosingItem } from "./formationEdit";
 import { formationHash, isStale, newFormationId } from "../formation/recipe";
-import { decorationHash, isPainted, isProcedural } from "../formation/decoration";
+import { decorationHash, growsItself, isGrown, isPainted, isProcedural } from "../formation/decoration";
 import { carryTree, frameBetween, guideBounds, SolidGuideView, type SolidSel } from "./solidGuides";
 import { SculptController } from "./sculpt";
 import { appendEntry, type StackMode } from "../formation/solidStack";
@@ -352,6 +352,7 @@ import {
 import { decomposeConvex, isSimpleLoop, normalizeWinding } from "../lib/polygon";
 import { deleteLevel, listLevels, listPrefabs, loadLevel, loadPrefab, saveLevel, savePrefab } from "./api";
 import {
+  assetsInFlight,
   HDRI_ASSETS,
   hdriNames,
   SOLID_SURFACE,
@@ -4366,6 +4367,15 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
           const o = { type: "decoration", formation: formation ?? "", ...fields } as DecorationObjectData;
           // A bouncy-look mushroom is built from its settings, not grown: they
           // are what it draws (its place, turn and size move in place).
+          // A kind the game grows (docs/foliage.md) is grown again in place
+          // when its settings, seed, place or strokes change
+          // (`TreeLook.moveDecorations`), so only whether it grows at all - an
+          // old ivy is drawn from its export until its strokes are in the
+          // level - is the scene's.
+          if (isGrown(n.kind)) {
+            const grown = growsItself(n);
+            return { id: n.id, kind: n.kind, formation, grown, ...(grown ? {} : { built: n.built }) };
+          }
           return { id: n.id, kind: n.kind, formation, built: n.built, ...(n.kind === "material" ? { live: materialMasks.drawKey(o) } : {}), ...(isProcedural(n.kind) ? { settings: n.settings } : {}) };
         }
       }
@@ -4933,8 +4943,8 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
   //   way. The system cursor moves on regardless, and the button's own hover
   //   is all the page has to show for it.
   // - when the editor has been idle for `PREBUILD_QUIET_MS` - no edit, no
-  //   press, no key, no wheel, no pointer moving, no SpaceMouse flying, and
-  //   so no drag or orbit - the level and, on a
+  //   press, no key, no wheel, no pointer moving, no SpaceMouse flying, no
+  //   file still loading, and so no drag or orbit - the level and, on a
   //   later frame, its scene (two shorter frames rather than one of both).
   //   Long enough that an author mid-edit is not met by it after every
   //   change: at 0.6 s it landed after every pause in a run of nudges.
@@ -4987,6 +4997,11 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
       stillRev = modelRev;
       stillSince = now;
     }
+    // A level still loading is not idle either: an author watching it load
+    // made the prebuild land in the middle of it (~0.4 s and a second scene
+    // build among the first frames of `ball`, trace 2026-11-30). The clock
+    // starts once the last file has landed.
+    if (!eager && assetsInFlight()) stillSince = now;
     if (!eager && (drag || buttonsHeld || now - stillSince < PREBUILD_QUIET_MS)) return;
     const spawn = testSpawn();
     const wantScene = sceneShown() && scene3d !== null;
@@ -13725,7 +13740,8 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
     const strokes: Record<string, PaintStamp[]> = {};
     for (const i of model.items) {
       const own = i.decoration?.strokes;
-      if (!own?.length || inheritedPaint.get(i.decoration!.id) === JSON.stringify(own)) continue;
+      // A kind the game grows keeps its strokes in the level (model.ts `toTree`).
+      if (!own?.length || isGrown(i.decoration!.kind) || inheritedPaint.get(i.decoration!.id) === JSON.stringify(own)) continue;
       strokes[i.decoration!.id] = own;
     }
     const text = JSON.stringify(strokes);
@@ -13758,10 +13774,38 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
     }
     for (const i of model.items) {
       if (!i.decoration) continue;
+      // Strokes the level carries are the ones grown (`toTree`); the
+      // sidecar's are older.
+      if (isGrown(i.decoration.kind) && i.decoration.strokes?.length) continue;
       const list = strokes[i.decoration.id] ?? inherited[i.decoration.id];
       if (list) i.decoration = { ...i.decoration, strokes: list };
     }
     savedPaint = JSON.stringify(strokes);
+  }
+  // An ivy grown by Blender before 2026-11-30 whose strokes are in neither
+  // the level nor the sidecar (the river's, migrated from its Blender scene)
+  // still has them in its old growth's request (`meta.json` in the store):
+  // they are taken from there into the level, which then grows it itself.
+  async function adoptGrownStrokes(): Promise<void> {
+    let adopted = 0;
+    for (const i of model.items) {
+      const d = i.decoration;
+      if (!d || !isGrown(d.kind) || !isPainted(d.kind) || d.strokes?.length || !d.built) continue;
+      try {
+        const res = await fetch(`/generated/${d.built.hash}/meta.json`, { cache: "no-store" });
+        const meta = res.ok ? ((await res.json()) as { request?: { stamps?: PaintStamp[] } }) : null;
+        const stamps = meta?.request?.stamps;
+        if (!stamps?.length) continue;
+        i.decoration = { ...d, strokes: stamps };
+        adopted++;
+      } catch {
+        // Not in this store: it stays drawn from its old growth.
+      }
+    }
+    if (adopted) {
+      console.log(`[editor] ${adopted} ivy patch${adopted === 1 ? "" : "es"} took ${adopted === 1 ? "its" : "their"} strokes from ${adopted === 1 ? "its" : "their"} old growth`);
+      markDirty();
+    }
   }
 
   async function doLoad(name: string): Promise<void> {
@@ -13789,6 +13833,9 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
       poseFromCameraNow();
       rebuildInspector();
       updateTitle();
+      // After the load is done, so what it carries into the level is an edit
+      // the autosave writes.
+      await adoptGrownStrokes();
     } catch (e) {
       // A toast, not a modal: a modal blocks the page outright (and with it
       // any tool driving it) for news that needs no answer.

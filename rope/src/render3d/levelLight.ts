@@ -16,25 +16,33 @@ import { FORMATION_STORE } from "../formation/store";
 import type { BakedLightRef } from "../level/levelFormat";
 import { BakedField, validateBakedField, wearLightmap } from "./bakedLighting";
 
+type Lightmaps = Map<string, { entry: LightBakeLightmap; texture: THREE.Texture }>;
+
+// Every lit rock's map of the bake, their downloads started.
+function loadLightmaps(result: LightBakeResult): Lightmaps {
+  const maps: Lightmaps = new Map();
+  const loader = new THREE.TextureLoader();
+  for (const entry of result.lightmaps) {
+    const texture = loader.load(`${FORMATION_STORE}/${result.hash}/${entry.file}`);
+    // Written by Blender as a glTF image is (row 0 at the top, the UV's v
+    // flipped by the importer), and sRGB-encoded (lightmap_encoding.py).
+    texture.flipY = false;
+    texture.colorSpace = THREE.SRGBColorSpace;
+    texture.channel = 0;
+    texture.anisotropy = 4;
+    maps.set(entry.id, { entry, texture });
+  }
+  return maps;
+}
+
 export class LevelLight {
   readonly field: BakedField | null;
-  private readonly maps = new Map<string, { entry: LightBakeLightmap; texture: THREE.Texture }>();
 
-  // `coefficients`: the field's, read from its file (`loadLevelLight`).
-  constructor(readonly result: LightBakeResult, coefficients: Float32Array | null) {
+  // `coefficients`: the field's, read from its file; `maps`: the lightmaps,
+  // already on their way (`loadLevelLight`).
+  constructor(readonly result: LightBakeResult, coefficients: Float32Array | null, private readonly maps: Lightmaps) {
     const f = result.field;
     this.field = f && coefficients ? new BakedField(validateBakedField({ version: f.version, min: f.min, max: f.max, size: f.size, coefficients })) : null;
-    const loader = new THREE.TextureLoader();
-    for (const entry of result.lightmaps) {
-      const texture = loader.load(`${FORMATION_STORE}/${result.hash}/${entry.file}`);
-      // Written by Blender as a glTF image is (row 0 at the top, the UV's v
-      // flipped by the importer), and sRGB-encoded (lightmap_encoding.py).
-      texture.flipY = false;
-      texture.colorSpace = THREE.SRGBColorSpace;
-      texture.channel = 0;
-      texture.anisotropy = 4;
-      this.maps.set(entry.id, { entry, texture });
-    }
   }
 
   /** Light the rock of node `id`, built as `formation`, wherever it has the
@@ -80,12 +88,21 @@ export function loadLevelLight(ref: BakedLightRef): Promise<LevelLight | null> {
       .then((r) => (r.ok ? (r.json() as Promise<LightBakeResult>) : Promise.reject(new Error(`${r.status}`))))
       .then(async (result) => {
         if (result.version !== LIGHT_BAKE_VERSION) throw new Error(`made by bake version ${result.version}, not ${LIGHT_BAKE_VERSION}`);
-        if (!result.field) return new LevelLight(result, null);
-        const r = await fetch(`${FORMATION_STORE}/${result.hash}/${result.field.file}`);
-        if (!r.ok) throw new Error(`its probe field: ${r.status}`);
-        // Little-endian float32 (light_bake.py), which every platform the game
-        // runs on reads natively.
-        return new LevelLight(result, new Float32Array(await r.arrayBuffer()));
+        // The lightmaps start downloading with the field rather than after it:
+        // waiting for the field (2.7 MB on `ball`) first put the maps ~2.5 s
+        // later on the editor's load (trace 2026-11-30).
+        const maps = loadLightmaps(result);
+        if (!result.field) return new LevelLight(result, null, maps);
+        try {
+          const r = await fetch(`${FORMATION_STORE}/${result.hash}/${result.field.file}`);
+          if (!r.ok) throw new Error(`its probe field: ${r.status}`);
+          // Little-endian float32 (light_bake.py), which every platform the
+          // game runs on reads natively.
+          return new LevelLight(result, new Float32Array(await r.arrayBuffer()), maps);
+        } catch (e) {
+          for (const { texture } of maps.values()) texture.dispose();
+          throw e;
+        }
       })
       .catch((e: unknown) => {
         console.warn(`[render3d] the level's baked light ${ref.hash.slice(0, 12)} is not drawn: ${(e as Error).message}`);

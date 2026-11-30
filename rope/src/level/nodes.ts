@@ -43,6 +43,7 @@ import type {
   CheckpointData,
   CollisionGuide,
   CollisionObjectData,
+  DecorationAnchor,
   DecorationObjectData,
   EnvironmentData,
   FogRegionData,
@@ -1051,9 +1052,39 @@ export const FOG_EVERYWHERE_SIZE = 1e7;
 // frame, since fog now lives in fog nodes. Pure, and the identity on a tree
 // already at format 4; the ids it mints are derived from the tree's own, so a
 // file read twice upgrades to the same nodes. It also folds out the retired
-// fireflies (`dropFireflies`), whatever the format.
+// fireflies (`dropFireflies`) and decorations' guide anchors
+// (`dropGuideAnchors`), whatever the format.
 export function upgradeTree(tree: LevelTree): LevelTree {
-  return dropFireflies(upgradeLight(tree));
+  return dropGuideAnchors(dropFireflies(upgradeLight(tree)));
+}
+
+// GUIDE ANCHORS, RETIRED 2026-11-30. A decoration was tied to its formation's
+// guide: `anchor` a point on the guide, `onRock` (optional) where that landed
+// on the rock along the guide's normal, which was drawn when it was there and
+// the anchor when not. It now stands on the rock alone (`onRock`, required;
+// docs/formations.md "Decorations"), so the place it was drawn is kept: its
+// `onRock`, or its anchor when it had none. Render-only, so nothing a replay
+// reads changes. The identity on a tree that holds none.
+type WithGuideAnchor = { onRock?: DecorationAnchor; anchor?: DecorationAnchor };
+function onRockOf(d: WithGuideAnchor): DecorationAnchor {
+  return d.onRock ?? d.anchor!;
+}
+function dropGuideAnchors(tree: LevelTree): LevelTree {
+  const stale = (n: LevelNode): boolean => n.type === "Decoration3D" && "anchor" in n;
+  let found = false;
+  walkNodes(tree.nodes, (n) => void (found ||= stale(n)));
+  if (!found) return tree;
+  const fold = (list: readonly LevelNode[]): LevelNode[] =>
+    list.map((n) => {
+      let out = { ...n } as LevelNode;
+      if (stale(n)) {
+        const { anchor: _a, ...rest } = n as LevelNode & WithGuideAnchor;
+        out = { ...rest, onRock: onRockOf(n as LevelNode & WithGuideAnchor) } as LevelNode;
+      }
+      if (n.children) out.children = fold(n.children);
+      return out;
+    });
+  return { ...tree, nodes: fold(tree.nodes) };
 }
 
 // FIREFLIES, REMOVED 2026-11-26. A swarm was a point light with `fireflies`
@@ -1187,8 +1218,10 @@ function objectNode(o: SceneObjectData, mint: () => string): LevelNode | null {
 }
 
 function decorationNode(o: DecorationObjectData): DecorationNode {
-  const { type: _t, id, formation: _f, node: _n, ...rest } = o;
-  return { type: "Decoration3D", id, name: capitalised(o.kind), ...rest };
+  // A flat level's decoration may still carry its retired guide anchor
+  // (`dropGuideAnchors`).
+  const { type: _t, id, formation: _f, node: _n, anchor: _a, ...rest } = o as DecorationObjectData & WithGuideAnchor;
+  return { type: "Decoration3D", id, name: capitalised(o.kind), ...rest, onRock: onRockOf(o) };
 }
 
 function formationNodeOf(

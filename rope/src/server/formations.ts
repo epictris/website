@@ -1,9 +1,10 @@
 // The formation store and the job runner, in dev (docs/formations.md, "The
 // job runner").
 //
-//   GET    /generated/<hash>/<file>       the store, `no-store` (a bake adds
-//                                         tiers and rewrites meta.json under
-//                                         one hash)
+//   GET    /generated/<hash>/<file>       the store, `no-cache` with a
+//                                         validator (a bake adds tiers and
+//                                         rewrites meta.json under one hash;
+//                                         storeFile.ts)
 //   POST   /api/jobs                      {kind, formation, label?} -> {id};
 //                                         the formation a `Formation3D` node
 //                                         or a compiled `FormationData`
@@ -30,13 +31,14 @@
 
 import { spawn, type ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
-import { createReadStream, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { stat } from "node:fs/promises";
 import { join } from "node:path";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Plugin } from "vite";
+import { serveStoreFile } from "./storeFile";
 import { canonical, formationHash } from "../formation/recipe";
-import { decorationHash, type DecorationRequest } from "../formation/decoration";
+import { decorationHash, paintSidecarText, type DecorationRequest } from "../formation/decoration";
 import { MATERIAL_LAYER_FILES, MATERIAL_LIBRARY_DIR, MATERIAL_NAME, MATERIALS_API, materialLayerHash, materialLibraryFile, type MaterialLayerRequest, type MaterialLibraryEntry } from "../formation/materialLayer";
 import { sha256Hex } from "../formation/sha256";
 import { isLightBakeQuality, LIGHT_BAKE_VERSION, LIGHT_FILE, lightBakeHash, type LightBakeManifest, type LightBakeQuality, type LightBakeResult } from "../formation/lightBake";
@@ -125,11 +127,7 @@ export function formationService(): Plugin {
         stat(path).then(
           (info) => {
             const type = file.endsWith(".json") ? "application/json" : file.endsWith(".bin") ? "application/octet-stream" : file.endsWith(".png") ? "image/png" : "model/gltf-binary";
-            res.setHeader("Content-Type", type);
-            res.setHeader("Content-Length", info.size);
-            res.setHeader("Cache-Control", "no-store");
-            if (req.method === "HEAD") res.end();
-            else createReadStream(path).on("error", () => res.destroy()).pipe(res);
+            serveStoreFile(req, res, path, info, type);
           },
           () => {
             res.statusCode = 404;
@@ -162,9 +160,7 @@ export function formationService(): Plugin {
               const empty = !Object.keys(strokes).length;
               if (empty && !existsSync(path)) return json(res, 200, { ok: true });
               mkdirSync(paintDir, { recursive: true });
-              // One stroke a line: text a diff can read.
-              const text = `{\n${Object.keys(strokes).sort().map((id) => `  ${JSON.stringify(id)}: [\n${(strokes[id] as unknown[]).map((s) => `    ${JSON.stringify(s)}`).join(",\n")}\n  ]`).join(",\n")}\n}\n`;
-              writeFileSync(path, text);
+              writeFileSync(path, paintSidecarText(strokes as Record<string, unknown[]>));
               json(res, 200, { ok: true });
             },
             (e: Error) => json(res, 400, { error: e.message }),

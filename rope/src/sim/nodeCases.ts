@@ -456,7 +456,7 @@ export function runNodeTreeCases(): NodeCaseResult[] {
     refuses("2d-under-3d", [{ type: "Node3D", id: "n", name: "N", children: [{ type: "Node2D", id: "m", name: "M" }] } as LevelNode], "under a 3D node");
     refuses("body-under-rigid", [{ type: "RigidBody2D", id: "r", name: "R", order: 0, children: [rect("s"), { type: "StaticBody2D", id: "b", name: "B", order: 1, children: [rect("t")] }] } as LevelNode], "moves or can vanish");
     refuses("body-under-breakable", [{ type: "StaticBody2D", id: "r", name: "R", order: 0, breakForce: 5, children: [rect("s"), { type: "StaticBody2D", id: "b", name: "B", order: 1, children: [rect("t")] }] } as LevelNode], "moves or can vanish");
-    refuses("decoration-off-rock", [{ type: "Node3D", id: "n", name: "N", children: [{ type: "Decoration3D", id: "d", name: "D", kind: "fern", anchor: { p: [0, 0, 0], n: [0, 0, 1] } }] } as LevelNode], "not a Formation3D");
+    refuses("decoration-off-rock", [{ type: "Node3D", id: "n", name: "N", children: [{ type: "Decoration3D", id: "d", name: "D", kind: "fern", onRock: { p: [0, 0, 0], n: [0, 0, 1] } }] } as LevelNode], "not a Formation3D");
     refuses("anchor-on-area", [{ type: "Area2D", id: "k", name: "K", order: 0, area: "killzone", children: [rect("s"), { type: "Anchor2D", id: "a", name: "A" }] } as LevelNode], "anchor on an area");
     refuses("camera-on-mover", [{ type: "AnimatableBody2D", id: "m", name: "M", order: 0, children: [rect("s"), { type: "CameraRegion2D", id: "c", name: "C", x: 0, y: 0, rot: 0, shape: { kind: "rect", w: 1, h: 1 } }] } as LevelNode], "sits under something that moves");
     refuses("dangling-chain", [{ type: "Chain", id: "c", name: "C", order: 0, a: "nope", b: "nada" } as LevelNode], "not in the level");

@@ -55,7 +55,7 @@ export async function writeMushroomGlb(p: MushroomParameters, glow: number, path
     }
     return out;
   };
-  const accessor = (array: Float32Array | Uint32Array, type: "VEC3" | "VEC2" | "SCALAR") =>
+  const accessor = (array: Float32Array<ArrayBuffer> | Uint32Array<ArrayBuffer>, type: "VEC3" | "VEC2" | "SCALAR") =>
     doc.createAccessor().setBuffer(buffer).setType(type).setArray(array);
   let k = 0;
   for (const child of group.children) {

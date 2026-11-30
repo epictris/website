@@ -1102,7 +1102,7 @@ function decorationPoint(model: EdModel, d: EdItem): { x: number; y: number; z: 
   if (!dec) return null;
   const f = model.items.find((i) => i.object === "formation" && i.formation?.id === dec.formation);
   if (!f) return null;
-  const p = (dec.onRock ?? dec.anchor).p;
+  const p = dec.onRock.p;
   const w = new THREE.Vector3(p[0], p[1], p[2]).applyMatrix4(itemMatrix(f));
   return { x: w.x, y: -w.y, z: w.z };
 }

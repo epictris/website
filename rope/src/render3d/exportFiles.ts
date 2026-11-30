@@ -111,91 +111,7 @@ export function loadExportFile(file: string, bytes: number, label: string): Prom
   const p = trackPending(
     withDownload(file, bytes, (href) => loading.then((loader) => loader.loadAsync(href)))
       .then((gltf) => {
-        let ivyMeshes = 0;
-        let foliageMeshes = 0;
-        let mossMeshes = 0;
-        let glowMeshes = 0;
-        const blendedMoss = new Set<THREE.Material>();
-        // Taken after the walk, so the walk never meets a stand-in it has
-        // just added (and casts it a shadow).
-        const prepass: THREE.Mesh[] = [];
-        gltf.scene.traverse((o) => {
-          const mesh = o as THREE.Mesh;
-          if (!mesh.isMesh) return;
-          // Ivy (the Blender ivy add-on's `<host>.ivy` objects) casts since
-          // 2026-09-30: the ivy's leaves are alpha-cut cards, and the depth
-          // pass cuts them by the same mask, so a leaf throws a leaf-shaped
-          // shadow on the leaves and the stone below it, which is the look
-          // asked for ("shadows between leaves"). Its shadow decal (the
-          // `.ivy.shadow` child, a blended skin on the rock) casts nothing:
-          // a translucent sheet 3 mm off a surface would shadow that surface
-          // entirely. glTF has no flag for either, so the rule lives here.
-          // Tested on the Blender names of the mesh AND its ancestors, as the
-          // loader kept them. GLTFLoader strips the dots from a node's name
-          // (`rock.ivy` arrives as `rockivy`) and keeps the original in
-          // `userData.name`; and the optimiser's quantisation moves the mesh
-          // of any node that has children onto a new, unnamed child of it (the
-          // rock carries its ivy, the ivy its decal), so the mesh itself has
-          // no Blender name at all - only its parent does. (A test on
-          // `mesh.name` never matched, so until 2026-09-30 the ivy cast all along.)
-          // Until 2026-10-02 the ivy add-on was "moss", and an export made
-          // before then named its ivy `.moss` and `.moss.shadow`; that name
-          // now belongs to the painterly moss mound, and nothing exported
-          // before then is still drawn, so a `.moss` mesh is a mound. A mound
-          // with a printed edge is alpha-cut and wears mossMound.ts (the
-          // anti-aliased cut and the lip's shading); one with a mesh edge is
-          // opaque and needs nothing.
-          const names = blenderNames(mesh);
-          const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
-          for (const mat of mats) restoreLightmap(mat);
-          const decal = names.some((n) => /\.(ivy|moss)\.shadow$/.test(n));
-          const ivy = !decal && names.some((n) => /\.ivy$/.test(n));
-          if (isPrintedMoss(names, mats)) {
-            for (const m of mats) if (m.alphaTest > 0) wearMossMound(m);
-            mossMeshes++;
-          }
-          // A blended moss sheet is drawn in one pass, not three's two.
-          for (const m of mats) if (drawMossInOnePass(m)) blendedMoss.add(m);
-          // Plants (the Blender foliage add-on's ferns, sprig bushes and
-          // hanging vines) are leaves too, and wear one material, `Foliage`,
-          // found by its name, which glTF and the optimiser keep: whatever
-          // the plant's object is called, its cards are alpha-cut leaves.
-          const foliage = mats.some((m) => /^Foliage(?:\.LOD[248])?(\.\d+)?$/.test(m.name));
-          // Glow flora (the foliage add-on's glow patches) carry their
-          // shader's inputs as vertex attributes, and wear the glow shader
-          // in place of whatever material the optimiser left them; it sways,
-          // so it keeps out of the depth prepass (its material is patched).
-          if (isGlowFlora(mesh) && wearGlowFlora(mesh)) glowMeshes++;
-          mesh.castShadow = !decal;
-          mesh.receiveShadow = true;
-          // ...and the leaves receive with finer biases than the sun's, so a
-          // leaf shadows the leaf below it; two-sided and translucent
-          // (ivyLeaves.ts). A plant keeps none of the sun in shadow: the
-          // ivy's lit-through floor made it look lit by itself in the dark.
-          if (ivy || foliage) {
-            for (const m of mats) wearIvyLeaves(m, ivy ? {} : { litThrough: 0 });
-            if (ivy) ivyMeshes++;
-            else foliageMeshes++;
-          }
-          // What of it is opaque lays its depth first, and a picture lays
-          // its own after it is drawn (depthPrepass.ts).
-          prepass.push(mesh);
-        });
-        const pictures = prepass.filter(joinPictureDepth).length;
-        const depthFirst = prepass.filter((m) => !isPicture(m) && joinDepthPrepass(m)).length;
-        // This changes only colour, so keep the eligible meshes' existing
-        // depth prepass before adding the fragment shader hook.
-        for (const mesh of prepass) {
-          const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
-          for (const mat of mats) wearBackgroundLift(mat);
-        }
-        if (depthFirst > 0) console.log(`[render3d] ${label}: ${depthFirst} meshes lay their depth first`);
-        if (pictures > 0) console.log(`[render3d] ${label}: ${pictures} pictures lay their depth after them`);
-        if (ivyMeshes > 0) console.log(`[render3d] ${label}: ${ivyMeshes} ivy meshes cast and receive leaf shadows`);
-        if (foliageMeshes > 0) console.log(`[render3d] ${label}: ${foliageMeshes} plant meshes cast and receive leaf shadows`);
-        if (glowMeshes > 0) console.log(`[render3d] ${label}: ${glowMeshes} glow flora meshes glow and sway`);
-        if (mossMeshes > 0) console.log(`[render3d] ${label}: ${mossMeshes} moss mounds cut and lipped by their print`);
-        if (blendedMoss.size > 0) console.log(`[render3d] ${label}: ${blendedMoss.size} blended moss materials drawn in one pass`);
+        prepareExportMeshes(gltf.scene, label);
         return gltf.scene as THREE.Object3D;
       })
       .catch((err: unknown) => {
@@ -210,6 +126,102 @@ export function loadExportFile(file: string, bytes: number, label: string): Prom
   );
   files.set(file, p);
   return p;
+}
+
+// Prepare the meshes of an export for the game, by the rules every export's
+// meshes share (below). A loaded file goes through it, and so do the plants
+// the game grows itself (render3d/grownLook.ts), which are built as the glTF
+// loader would have built their export, Blender names and all, so they are
+// dressed by the one rule rather than a copy of it.
+// `quiet` leaves out the log lines, for the plants grown live, which would
+// otherwise log on every edit.
+export function prepareExportMeshes(scene: THREE.Object3D, label: string, quiet = false): void {
+  let ivyMeshes = 0;
+  let foliageMeshes = 0;
+  let mossMeshes = 0;
+  let glowMeshes = 0;
+  const blendedMoss = new Set<THREE.Material>();
+  // Taken after the walk, so the walk never meets a stand-in it has
+  // just added (and casts it a shadow).
+  const prepass: THREE.Mesh[] = [];
+  scene.traverse((o) => {
+    const mesh = o as THREE.Mesh;
+    if (!mesh.isMesh) return;
+    // Ivy (the Blender ivy add-on's `<host>.ivy` objects) casts since
+    // 2026-09-30: the ivy's leaves are alpha-cut cards, and the depth
+    // pass cuts them by the same mask, so a leaf throws a leaf-shaped
+    // shadow on the leaves and the stone below it, which is the look
+    // asked for ("shadows between leaves"). Its shadow decal (the
+    // `.ivy.shadow` child, a blended skin on the rock) casts nothing:
+    // a translucent sheet 3 mm off a surface would shadow that surface
+    // entirely. glTF has no flag for either, so the rule lives here.
+    // Tested on the Blender names of the mesh AND its ancestors, as the
+    // loader kept them. GLTFLoader strips the dots from a node's name
+    // (`rock.ivy` arrives as `rockivy`) and keeps the original in
+    // `userData.name`; and the optimiser's quantisation moves the mesh
+    // of any node that has children onto a new, unnamed child of it (the
+    // rock carries its ivy, the ivy its decal), so the mesh itself has
+    // no Blender name at all - only its parent does. (A test on
+    // `mesh.name` never matched, so until 2026-09-30 the ivy cast all along.)
+    // Until 2026-10-02 the ivy add-on was "moss", and an export made
+    // before then named its ivy `.moss` and `.moss.shadow`; that name
+    // now belongs to the painterly moss mound, and nothing exported
+    // before then is still drawn, so a `.moss` mesh is a mound. A mound
+    // with a printed edge is alpha-cut and wears mossMound.ts (the
+    // anti-aliased cut and the lip's shading); one with a mesh edge is
+    // opaque and needs nothing.
+    const names = blenderNames(mesh);
+    const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+    for (const mat of mats) restoreLightmap(mat);
+    const decal = names.some((n) => /\.(ivy|moss)\.shadow$/.test(n));
+    const ivy = !decal && names.some((n) => /\.ivy$/.test(n));
+    if (isPrintedMoss(names, mats)) {
+      for (const m of mats) if (m.alphaTest > 0) wearMossMound(m);
+      mossMeshes++;
+    }
+    // A blended moss sheet is drawn in one pass, not three's two.
+    for (const m of mats) if (drawMossInOnePass(m)) blendedMoss.add(m);
+    // Plants (ferns, sprig bushes and hanging vines) are leaves too, and
+    // wear one material, `Foliage`, found by its name, which glTF and the
+    // optimiser keep: whatever the plant's object is called, its cards
+    // are alpha-cut leaves.
+    const foliage = mats.some((m) => /^Foliage(?:\.LOD[248])?(\.\d+)?$/.test(m.name));
+    // Glow flora (the foliage add-on's glow patches) carry their
+    // shader's inputs as vertex attributes, and wear the glow shader
+    // in place of whatever material the optimiser left them; it sways,
+    // so it keeps out of the depth prepass (its material is patched).
+    if (isGlowFlora(mesh) && wearGlowFlora(mesh)) glowMeshes++;
+    mesh.castShadow = !decal;
+    mesh.receiveShadow = true;
+    // ...and the leaves receive with finer biases than the sun's, so a
+    // leaf shadows the leaf below it; two-sided and translucent
+    // (ivyLeaves.ts). A plant keeps none of the sun in shadow: the
+    // ivy's lit-through floor made it look lit by itself in the dark.
+    if (ivy || foliage) {
+      for (const m of mats) wearIvyLeaves(m, ivy ? {} : { litThrough: 0 });
+      if (ivy) ivyMeshes++;
+      else foliageMeshes++;
+    }
+    // What of it is opaque lays its depth first, and a picture lays
+    // its own after it is drawn (depthPrepass.ts).
+    prepass.push(mesh);
+  });
+  const pictures = prepass.filter(joinPictureDepth).length;
+  const depthFirst = prepass.filter((m) => !isPicture(m) && joinDepthPrepass(m)).length;
+  // This changes only colour, so keep the eligible meshes' existing
+  // depth prepass before adding the fragment shader hook.
+  for (const mesh of prepass) {
+    const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+    for (const mat of mats) wearBackgroundLift(mat);
+  }
+  if (quiet) return;
+  if (depthFirst > 0) console.log(`[render3d] ${label}: ${depthFirst} meshes lay their depth first`);
+  if (pictures > 0) console.log(`[render3d] ${label}: ${pictures} pictures lay their depth after them`);
+  if (ivyMeshes > 0) console.log(`[render3d] ${label}: ${ivyMeshes} ivy meshes cast and receive leaf shadows`);
+  if (foliageMeshes > 0) console.log(`[render3d] ${label}: ${foliageMeshes} plant meshes cast and receive leaf shadows`);
+  if (glowMeshes > 0) console.log(`[render3d] ${label}: ${glowMeshes} glow flora meshes glow and sway`);
+  if (mossMeshes > 0) console.log(`[render3d] ${label}: ${mossMeshes} moss mounds cut and lipped by their print`);
+  if (blendedMoss.size > 0) console.log(`[render3d] ${label}: ${blendedMoss.size} blended moss materials drawn in one pass`);
 }
 
 // What each file's promise above settled to, once it has (see `decodedFile`).

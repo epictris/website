@@ -1,5 +1,9 @@
 # Foliage in Blender
 
+**Since 2026-11-30 the game grows these plants itself** ([foliage](foliage.md)): `src/foliage/` is a TypeScript port of this add-on's generators, run live in the editor and in the game, and `scripts/decoration-build.ts` refuses a plant.
+This add-on is the reference that port was checked against (`scripts/foliage-parity/`), its registered properties are still where the editor's field labels and bounds are read from (`just decoration-schema`), and the scene exporter still grows a plant a model's `.blend` holds.
+What follows describes the add-on and the reasoning behind its numbers, which the port keeps; where it says a decoration is grown by the job below, read it as history.
+
 **The by-hand workflow is retired** (2026-11-26, with the Blender scenes, [blender-scenes](blender-scenes.md)): plants are no longer placed in a level's `.blend` in Blender and shipped by `just scene <level>`, which is gone.
 A fern, a hanging vine, mushrooms, orbs or glow flora is now a placed `Decoration3D` child of its rock, placed in the level editor's Decorations workspace and grown headless by `scripts/decoration-build.ts` ([formations](formations.md#decorations)).
 That job still runs this add-on's code, so the add-on lives on as a library.

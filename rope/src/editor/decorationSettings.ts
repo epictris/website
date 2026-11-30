@@ -83,6 +83,19 @@ export function hasSettings(kind: DecorationKind): boolean {
   return !!SCHEMA.kinds[kind];
 }
 
+// `settings` with `over` laid on them, each key left out where it lands on
+// the add-on's default, as a field's edit leaves it out (a fern's variety
+// bringing that variety's shape, settings.py `_variety_changed`).
+export function withSettings(kind: DecorationKind, settings: DecorationSettings | undefined, over: DecorationSettings): DecorationSettings | undefined {
+  const meta = SCHEMA.fields[SCHEMA.kinds[kind]?.group ?? ""] ?? {};
+  const next: DecorationSettings = { ...(settings ?? {}) };
+  for (const [k, v] of Object.entries(over)) {
+    if (meta[k] && same(v, meta[k].default)) delete next[k];
+    else next[k] = v;
+  }
+  return Object.keys(next).length ? next : undefined;
+}
+
 export function buildDecorationSettings(parent: HTMLElement, kind: DecorationKind, host: SettingsHost): void {
   const spec = SCHEMA.kinds[kind];
   if (!spec) return;

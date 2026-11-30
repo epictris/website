@@ -452,6 +452,7 @@ A level whose manifest has changed since - a rock moved, a decoration grown agai
 Out of date rocks and decorations do not block a bake (it lights them as they are drawn, and the tooltip says how many), but one that is building does: the button waits for the jobs to finish.
 Left out of the scene: anything a moving body carries (a rigid body, a mover, a breakable), whose light would stay where it was baked.
 A bouncy mushroom has no file - the renderer builds it from its parameters - so the bake builds it the same way (`scripts/mushroomGlb.ts`, [bouncy-mushrooms](bouncy-mushrooms.md#its-light)), at the level's **Mushroom glow ×** (`mushroomGlow`), which is how a level dims the light its mushrooms throw without touching the other emitters or the cast gain.
+Nor has a plant or an ivy the game grows (since 2026-11-30): the bake grows it on its rock as the renderer does and writes it for Cycles (`scripts/grownGlb.ts`, [foliage](foliage.md#the-levels-light)).
 Glow a **waking light** drives stays in the scene as an occluder but casts nothing: it is dark until the ball comes near and lights through its light.
 
 **The job** (`scripts/light-bake.ts`, kind `light` in the job runner, one GPU job at a time with rock and material bakes): the drawn files are unpacked into plain GLBs Blender's importer reads (`light-bake-prep.mjs`: meshopt decoded, dequantised, maps to PNG); `tools/blender/light_bake.py` builds the scene from them and runs `emission_bake.py` over it, the same bake the retired scene export used: a black world, every lamp hidden, every emitter at the cast gain (`tools/blender/emission_gain.json`, 50x what it shows), the quality's adaptive samples, OIDN's lightmap denoiser.
@@ -501,7 +502,7 @@ It makes:
   The first version (the scene export's: 2 m apart over a fixed slab round the plane, at most 4096 probes, nothing done about probes in rock) put nothing on the ball: under a glowing ledge in the river its rock read E 40 and the ball E 0.011, 71% of it interpolated from a probe inside the ledge (2026-11-29).
 
 Everything lands in `public/generated/<hash>/` (`light.json`, `lightmap-<node id>.png`, `field.bin`), whole or not at all.
-`render3d/levelLight.ts` loads it once per page; `TreeLook` puts each map on its rock as the rock lands (a copy of the rock's materials, per mount, matched by node id AND build hash, since a rock generated again has a different paint UV), and `Scene3D` hands the field to `useBakedLighting` every frame.
+`render3d/levelLight.ts` loads it once per page, the lightmaps and the field downloading together once `light.json` is read (until 2026-11-30 the maps waited for the field, ~2.5 s later on the editor's load of `ball`); `TreeLook` puts each map on its rock as the rock lands (a copy of the rock's materials, per mount, matched by node id AND build hash, since a rock generated again has a different paint UV), and `Scene3D` hands the field to `useBakedLighting` every frame.
 The editor's **baked light** toggle (Preview settings) hides both, to compare.
 
 Measured 2026-11-29 on a slice of the river (11 rocks in reach of 7 glowing mushroom patches, 2048 maps, RTX 4070 SUPER): 72 s at 64 samples, but OIDN turned that little light into wormy green blotches on a ledge's underside, seen at close range in the editor; 256 samples (bake version 2) is smooth there, at 108 s and 6.8 MB of maps.
@@ -512,6 +513,10 @@ The light is derived from the piece's own emission: at the emission's power-weig
 Its reach is the bake's 8 m.
 It is not the bake: a patch along a ledge is one point, it casts no shadow (it lights through the rock it grows on), and a light that close to a surface makes a hotspot the bake does not.
 It is an editor setting only, never written into a level and never drawn by the game.
+The lights are a **fixed pool** of 16 (`GlowLightPool`, `GLOW_PREVIEW_LIGHTS`), held for as long as the preview is on and given every frame to the glowing pieces whose 8 m reach meets the view, nearest the eye first; a light with no piece is at intensity 0, and past 16 pieces in view the farthest light nothing.
+In view rather than merely near: chosen by distance to the eye alone, a pool of 8 went to pieces beside and behind the camera, and a glowing plant in the middle of the view lit nothing.
+three writes the number of point lights into every lit program and keys the program by it, so with one light per piece (until 2026-11-30) each piece landing relinked every material in the frame, the ball's probe and the pool's mirror, at ~300 ms a program with ~34 lights unrolled: four such relinks froze the editor's load of `ball` for ~40 s, and each regrow of a glowing plant cost two more.
+With the pool the programs are linked once, when the preview is turned on, and the driver's cache keeps them from load to load.
 
 **Not yet published.** The build ships only each formation's drawn file (`vite.config.ts`), and neither decorations nor a light bake are in the release bundles yet: a published level draws neither, and asks for its bake and warns once (`levelLight.ts`).
 

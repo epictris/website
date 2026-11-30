@@ -1,6 +1,7 @@
 // A decoration's build request and the hash that names its result
 // (docs/formations.md, "Decorations"); DOM-free and wasm-free, as recipe.ts.
 
+import type { GrowRequest } from "../foliage/grow";
 import type { DecorationAnchor, DecorationKind, DecorationObjectData, DecorationSettings, PaintStamp } from "../level/levelFormat";
 import { PAINTED_DECORATIONS } from "../level/levelFormat";
 import type { Frame3D } from "../level/nodes";
@@ -73,6 +74,47 @@ export function isProcedural(kind: DecorationKind): boolean {
   return kind === "bouncy";
 }
 
+// A decoration the game GROWS itself from its settings, on the rock it draws
+// (src/foliage/, docs/foliage.md, since 2026-11-30): the plants and the ivy,
+// once grown by the Blender add-ons as a job. Nothing is stored or published
+// for one, and it is never stale: what is drawn is what its settings, its
+// place or its strokes grow now.
+export const GROWN_KINDS: readonly DecorationKind[] = ["fern", "vine", "mushroom", "orbs", "glow", "ivy"];
+export function isGrown(kind: DecorationKind): boolean {
+  return GROWN_KINDS.includes(kind);
+}
+
+// Whether the game grows `d` (`isGrown`) rather than drawing a stored export:
+// every grown kind, but two from before 2026-11-30 that still have one are
+// drawn (and baked) from it: an ivy whose strokes the editor has not yet
+// carried into the level, and a decoration LOST by a regenerate (its place no
+// longer on its rock), which is left as it was until it is moved back onto
+// the rock, as a lost one always has been - grown where it is, it would grow
+// nothing.
+export function growsItself(d: Pick<DecorationObjectData, "kind" | "strokes" | "lost" | "built">): boolean {
+  if (!isGrown(d.kind)) return false;
+  if (d.lost && d.built) return false;
+  return !isPainted(d.kind) || !!d.strokes?.length;
+}
+
+// What growing `d` asks of the generators (`foliage/grow.ts` `grow`): its
+// kind, seed and settings, where it stands (`onRock`) or its strokes, and the
+// level's lens (`LevelCameraData.focalLength`, mm). The rock and its frame
+// are the grower's to give. One function, so the renderer (`TreeLook`) and the
+// light bake (`lightBakeManifest`, scripts/grownGlb.ts) grow the same plant.
+export function grownRequest(
+  d: Pick<DecorationObjectData, "kind" | "seed" | "settings" | "onRock" | "strokes">,
+  lens: number | undefined,
+): GrowRequest {
+  return {
+    kind: d.kind,
+    ...(d.seed !== undefined ? { seed: d.seed } : {}),
+    ...(d.settings ? { settings: d.settings } : {}),
+    ...(isPainted(d.kind) ? { stamps: d.strokes ?? [] } : { at: d.onRock }),
+    ...(lens !== undefined ? { lens } : {}),
+  };
+}
+
 // What growing `d` on the build `host` asks for. A placed decoration is grown
 // where it is drawn (`onRock`); a painted one from its strokes. A material
 // layer is its material (`library`: the library file's sha256; null when it is
@@ -81,14 +123,14 @@ export function isProcedural(kind: DecorationKind): boolean {
 // (`decorationFrame`); a material layer, painted in the rock's own UV, has no
 // use for it.
 export function decorationRequest(
-  d: Pick<DecorationObjectData, "kind" | "seed" | "settings" | "anchor" | "onRock">,
+  d: Pick<DecorationObjectData, "kind" | "seed" | "settings" | "onRock">,
   host: string,
   strokes: readonly PaintStamp[] | undefined,
   lens?: number,
   library?: string | null,
   world?: Frame3D | null,
 ): DecorationRequest | null {
-  if (isProcedural(d.kind)) return null;
+  if (isProcedural(d.kind) || isGrown(d.kind)) return null;
   const frame = isMaterialLayer(d) ? undefined : decorationFrame(world);
   const material = isMaterialLayer(d);
   if (material && !library) return null;
@@ -99,11 +141,19 @@ export function decorationRequest(
     ...(d.seed !== undefined && !material ? { seed: d.seed } : {}),
     ...(d.settings ? { settings: d.settings } : {}),
     ...(lens !== undefined && !material ? { lens } : {}),
-    ...(isPainted(d.kind) ? { stamps: strokes ?? [] } : { at: d.onRock ?? d.anchor }),
+    ...(isPainted(d.kind) ? { stamps: strokes ?? [] } : { at: d.onRock }),
     ...(isTextureLayer(d) ? { layer: true } : {}),
     ...(material ? { library } : {}),
     ...(frame ? { frame } : {}),
   }) as DecorationRequest;
+}
+
+// A level's paint sidecar (`levels/paint/<level>.json`: strokes by
+// decoration id) as the file holds it: one stroke a line, text a diff can
+// read. The dev server's paint PUT and scripts/formation-build-level.ts write
+// it alike.
+export function paintSidecarText(strokes: Readonly<Record<string, readonly unknown[]>>): string {
+  return `{\n${Object.keys(strokes).sort().map((id) => `  ${JSON.stringify(id)}: [\n${strokes[id]!.map((s) => `    ${JSON.stringify(s)}`).join(",\n")}\n  ]`).join(",\n")}\n}\n`;
 }
 
 export function decorationHash(r: DecorationRequest): string {

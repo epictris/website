@@ -15,16 +15,17 @@
 //   its emission's middle, in its colour.
 
 import * as THREE from "three";
-import { lightBakeHash, lightBakeManifest, lightManifestHash, lightmapFileName, LIGHTMAP_FILE } from "../formation/lightBake";
-import { decorationFile, decorationRequest } from "../formation/decoration";
+import { grownBakeFile, lightBakeHash, lightBakeManifest, lightManifestHash, lightmapFileName, LIGHTMAP_FILE } from "../formation/lightBake";
+import { decorationFile, decorationFrame, decorationRequest, grownRequest, growsItself } from "../formation/decoration";
+import { decorationDelta } from "../formation/decorationFrame";
 import { decorationMushroom, mushroomParameters, MUSHROOM_VARIANTS } from "../level/mushroom";
 import { tierFile } from "../formation/store";
 import { scaleLevelData } from "../level/levelFormat";
 import { PX } from "../engine/units";
-import { compileLevel, prefabLibrary, TREE_FORMAT, type LevelNode, type LevelTree } from "../level/nodes";
+import { compileLevel, lookNodes, prefabLibrary, TREE_FORMAT, type DecorationNode, type LevelNode, type LevelTree } from "../level/nodes";
 import { modelFromTree, toTree } from "../editor/model";
 import { seedDecodedFile } from "../render3d/exportFiles";
-import { approximateGlow, CAST_GAIN } from "../render3d/glowLights";
+import { approximateGlow, CAST_GAIN, GLOW_PREVIEW_LIGHTS, GlowLightPool, type WorldGlow } from "../render3d/glowLights";
 import { BakedField, useBakedLighting } from "../render3d/bakedLighting";
 import { modelFile } from "../render3d/models";
 import { TreeLook } from "../render3d/treeLook";
@@ -34,7 +35,10 @@ import type { CaseResult } from "./render3dCases";
 const ROCK = "a".repeat(64);
 const LOOSE = "b".repeat(64);
 const GROWN = "c".repeat(64);
+const OLD_IVY = "d".repeat(64);
 const MODEL = "__light-bake-case";
+const LENS = 50;
+const STORED = () => [tierFile(ROCK, 0), tierFile(LOOSE, 0), decorationFile(GROWN), decorationFile(OLD_IVY), modelFile(MODEL)];
 
 function fixture(bodyX = 100): LevelTree {
   const tier = { triangles: 1, colour: 128, normal: 64, bytes: 1 };
@@ -44,6 +48,7 @@ function fixture(bodyX = 100): LevelTree {
   const model = (id: string): LevelNode => ({ type: "Model3D", id, name: "Model", model: MODEL, x: 5, y: 5, rot: 0.1, z: 10, rotX: 0.3, rotY: -0.2, scale: 2 }) as LevelNode;
   return {
     format: TREE_FORMAT,
+    camera: { focalLength: LENS },
     nodes: [
       { type: "Spawn2D", id: "spawn", name: "Spawn", x: 0, y: -300, radius: 8 } as LevelNode,
       {
@@ -53,9 +58,11 @@ function fixture(bodyX = 100): LevelTree {
           formation("rock", ROCK, {
             x: 10, y: -20, z: -30, rot: 0.15, tilt: [0.1, -0.05],
             children: [
+              // A glowing plant the game grows (left from before 2026-11-30
+              // with an export, which nothing reads any more): grown by the
+              // bake where it stands.
               {
                 type: "Decoration3D", id: "glow", name: "Mushrooms", kind: "mushroom",
-                anchor: { p: [1, 2, 3], n: [0, 0, 1] },
                 onRock: { p: [4, 5, 6], n: [0, 1, 0] },
                 turn: [0, 0, 0.3826834, 0.9238795],
                 scale: [1.5, 1.5, 1.5],
@@ -65,12 +72,25 @@ function fixture(bodyX = 100): LevelTree {
               // about its own stem.
               {
                 type: "Decoration3D", id: "scenery", name: "Scenery mushroom", kind: "bouncy",
-                anchor: { p: [7, 8, 9], n: [0, 1, 0] },
                 onRock: { p: [7, 8.5, 9.5], n: [0.6, 0.8, 0] },
                 turn: [0, 0.3826834, 0, 0.9238795],
                 scale: [1.2, 1.2, 1.2],
                 settings: { model: "bouncy-mushroom-round", capHeight: 0.3 },
               } as LevelNode,
+              // Ivies: one with its strokes in the level (grown), one from
+              // before them with only its export (drawn and baked from it),
+              // and one with neither (nothing).
+              {
+                type: "Decoration3D", id: "ivy-new", name: "Ivy", kind: "ivy", seed: 4,
+                onRock: { p: [0, 0, 0], n: [0, 0, 1] },
+                strokes: [{ p: [0.1, 0.2, 0.3], n: [0, 0, 1], r: 0.2, s: 1 }],
+              } as LevelNode,
+              {
+                type: "Decoration3D", id: "ivy-old", name: "Ivy", kind: "ivy",
+                onRock: { p: [0, 0, 0], n: [0, 0, 1] },
+                built: { hash: OLD_IVY, host: ROCK, at: { p: [0, 0, 0], n: [0, 0, 1] } },
+              } as LevelNode,
+              { type: "Decoration3D", id: "ivy-none", name: "Ivy", kind: "ivy", onRock: { p: [0, 0, 0], n: [0, 0, 1] } } as LevelNode,
             ],
           }),
           model("still-model"),
@@ -86,17 +106,28 @@ function fixture(bodyX = 100): LevelTree {
 
 function placement(): CaseResult[] {
   // The files, so the look mounts without asking the network.
-  for (const f of [tierFile(ROCK, 0), tierFile(LOOSE, 0), decorationFile(GROWN), modelFile(MODEL)]) seedDecodedFile(f, new THREE.Group());
+  for (const f of STORED()) seedDecodedFile(f, new THREE.Group());
   const tree = fixture();
   const manifest = lightBakeManifest(tree);
   const data = scaleLevelData(tree, PX);
-  const look = new TreeLook(data.tree ?? [], { bodyFrame: () => null });
+  const look = new TreeLook(data.tree ?? [], { bodyFrame: () => null, lens: LENS });
   look.root.updateMatrixWorld(true);
   // What each piece is drawn in: a rock's scaled group, a decoration's inner
-  // group, a model's holder (treeLook.ts).
-  const drawn = (id: string): THREE.Matrix4 | null => look.objects.get(id)?.children[0]?.matrixWorld ?? null;
+  // group, a model's holder (treeLook.ts). A grown decoration's inner group
+  // is carried once its growth lands, by `decorationDelta` about the place
+  // its growth was asked for (`drawGrowth`), which a case cannot wait for: it
+  // is that, under the piece the look puts it in.
+  const drawn = (id: string): THREE.Matrix4 | null => {
+    const piece = look.objects.get(id);
+    const node = findNode(data.tree ?? [], id);
+    if (piece && node?.type === "Decoration3D" && growsItself(node as DecorationNode)) {
+      const d = node as DecorationNode;
+      return piece.matrixWorld.clone().multiply(decorationDelta(d, grownRequest(d, LENS).at));
+    }
+    return piece?.children[0]?.matrixWorld ?? null;
+  };
   const results: CaseResult[] = [];
-  for (const id of ["rock", "glow", "still-model", "waking-model", "bouncy", "scenery"]) {
+  for (const id of ["rock", "glow", "still-model", "waking-model", "bouncy", "scenery", "ivy-new", "ivy-old"]) {
     const piece = manifest.pieces.find((p) => p.id === id);
     const want = drawn(id);
     const err = piece && want ? Math.max(...piece.matrix.map((v, i) => Math.abs(v - want.elements[i]!))) : Infinity;
@@ -258,6 +289,67 @@ function glowLight(): CaseResult[] {
       pass: Math.abs(byPaint - 0.25 * plain) < 1e-9 * plain && plain > 0,
       detail: `by paint ${byPaint.toFixed(4)}, plain ${plain.toFixed(4)}`,
     },
+    ...glowPool(),
+  ];
+}
+
+// The preview's lights are a fixed pool (glowLights.ts `GlowLightPool`): three
+// keys every lit program by its number of point lights, so a count that
+// followed the glowing pieces relinked the whole scene as each one landed
+// (~40 s frozen on `ball`, 2026-11-30). However many pieces glow, the pool
+// holds the same lights, the nearest pieces' and the rest dark.
+function glowPool(): CaseResult[] {
+  const pool = new GlowLightPool();
+  const lightCount = (): number => pool.root.children.filter((o) => (o as THREE.PointLight).isPointLight).length;
+  const glowAt = (x: number, intensity: number): WorldGlow => ({
+    position: new THREE.Vector3(x, 0, 0),
+    glow: { position: new THREE.Vector3(), color: new THREE.Color(1, 0.5, 0), intensity },
+  });
+  // A view of x in [-1, 1000] along the row of pieces, looking down -z from
+  // the eye.
+  const camera = new THREE.OrthographicCamera(-1, 1000, 10, -10, 0.1, 100);
+  camera.position.set(0, 0, 10);
+  camera.updateMatrixWorld();
+  const view = new THREE.Frustum().setFromProjectionMatrix(new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
+  const eye = camera.position;
+  const counts: number[] = [];
+  const lit = (): number[] => pool.root.children.map((o) => (o as THREE.PointLight).intensity);
+  pool.assign([], eye, view);
+  counts.push(lightCount());
+  const darkWhenNone = lit().every((i) => i === 0);
+  // Twice as many pieces as lights, the farther ones brighter, so a pick by
+  // brightness would choose the wrong half.
+  const many = Array.from({ length: GLOW_PREVIEW_LIGHTS * 2 }, (_, i) => glowAt(i, 1 + i));
+  pool.assign([...many].reverse(), eye, view);
+  counts.push(lightCount());
+  const nearest = lit().slice().sort((a, b) => a - b);
+  const wantNearest = many.slice(0, GLOW_PREVIEW_LIGHTS).map((g) => g.glow.intensity);
+  pool.assign(many.slice(0, 3), eye, view);
+  counts.push(lightCount());
+  const someDark = lit().filter((i) => i === 0).length === GLOW_PREVIEW_LIGHTS - 3;
+  // Pieces nearer the eye but out of view (reach 8 m short of the view's
+  // edge at x = -1) must not take the lights from one in view.
+  const behind = Array.from({ length: GLOW_PREVIEW_LIGHTS }, () => glowAt(-12, 5));
+  const inView = glowAt(400, 7);
+  pool.assign([...behind, inView], eye, view);
+  const viewLit = lit().filter((i) => i > 0);
+  pool.dispose();
+  return [
+    {
+      name: "glow lights: the preview's light count is fixed, whatever the number of glowing pieces",
+      pass: counts.every((c) => c === GLOW_PREVIEW_LIGHTS) && darkWhenNone && someDark,
+      detail: `lights with 0, ${GLOW_PREVIEW_LIGHTS * 2} and 3 pieces: ${counts.join(", ")}; dark with none ${darkWhenNone}; unused dark with 3 ${someDark}`,
+    },
+    {
+      name: "glow lights: the pool's lights go to the pieces nearest the eye",
+      pass: JSON.stringify(nearest) === JSON.stringify(wantNearest),
+      detail: `lit ${nearest.join(", ")} (want ${wantNearest.join(", ")})`,
+    },
+    {
+      name: "glow lights: ...of those whose reach is in view, however near the others are",
+      pass: viewLit.length === 1 && viewLit[0] === 7,
+      detail: `lit ${viewLit.join(", ") || "none"} (want 7: the piece in view, not the ${GLOW_PREVIEW_LIGHTS} nearer ones out of it)`,
+    },
   ];
 }
 
@@ -290,7 +382,7 @@ function fieldReceivers(): CaseResult[] {
 // A BOUNCY-LOOK MUSHROOM decoration: drawn by the game from its settings,
 // standing upright on its rock, baked as a mushroom, never grown.
 function scenery(): CaseResult[] {
-  for (const f of [tierFile(ROCK, 0), tierFile(LOOSE, 0), decorationFile(GROWN), modelFile(MODEL)]) seedDecodedFile(f, new THREE.Group());
+  for (const f of STORED()) seedDecodedFile(f, new THREE.Group());
   const tree = fixture();
   const node = (tree.nodes[1]!.children![1]!.children!.find((c) => c.id === "scenery")) as LevelNode & { onRock: { p: number[]; n: number[] }; settings: Record<string, unknown> };
   const want = decorationMushroom(node.settings);
@@ -310,7 +402,7 @@ function scenery(): CaseResult[] {
     if (o instanceof THREE.Mesh && (o.material as THREE.MeshStandardMaterial).emissiveIntensity > 0) glowing++;
   });
   look.dispose();
-  const asked = decorationRequest({ kind: "bouncy", anchor: { p: [0, 0, 0], n: [0, 0, 1] } }, "h", undefined, 70);
+  const asked = decorationRequest({ kind: "bouncy", onRock: { p: [0, 0, 0], n: [0, 0, 1] } }, "h", undefined, 70);
   const first = decorationMushroom(undefined);
   const unknown = decorationMushroom({ model: "no-such-mushroom" });
   return [
@@ -332,6 +424,82 @@ function scenery(): CaseResult[] {
   ];
 }
 
+// A GROWN DECORATION (a plant or an ivy the game grows itself,
+// docs/foliage.md): no file to bake, so the bake grows it as the renderer
+// does (scripts/grownGlb.ts), from what the manifest carries. Its file name
+// is its growth: what changes the plant changes it, and what only moves it
+// does not.
+function grownPieces(): CaseResult[] {
+  const tree = fixture();
+  const manifest = lightBakeManifest(tree);
+  const pieceOf = (m: typeof manifest, id: string) => m.pieces.find((p) => p.id === id);
+  const glow = pieceOf(manifest, "glow");
+  const ivy = pieceOf(manifest, "ivy-new");
+  const data = scaleLevelData(tree, PX);
+  const rock = lookNodes(data.tree ?? []).find((p) => p.node.id === "rock");
+  const node = findNode(data.tree ?? [], "glow") as DecorationNode;
+  const ivyNode = findNode(data.tree ?? [], "ivy-new") as DecorationNode;
+  const frame = decorationFrame(rock?.world);
+  // The renderer's request (treeLook.ts `regrow`), on the file it draws the
+  // rock from, in the frame it reads (`formationWorlds`).
+  const asks = (p: typeof glow, d: DecorationNode): boolean =>
+    p?.kind === "grown" && !!p.grown && p.grown.rock === tierFile(ROCK, 0) && JSON.stringify(p.grown.frame) === JSON.stringify(frame) && JSON.stringify(p.grown.request) === JSON.stringify(grownRequest(d, LENS));
+  // A plant's own settings: a new plant, a new file, a new bake; nothing else
+  // in the manifest changes.
+  const tuned = fixture();
+  const tunedGlow = findNode(tuned.nodes, "glow") as DecorationNode;
+  tunedGlow.settings = { ...tunedGlow.settings, glow_strength: 7 };
+  const tunedManifest = lightBakeManifest(tuned);
+  const othersSame = manifest.pieces.filter((p) => p.id !== "glow").every((p) => JSON.stringify(p) === JSON.stringify(pieceOf(tunedManifest, p.id)));
+  // Moved across the play plane its rock keeps its frame: the same plant,
+  // moved.
+  const moved = pieceOf(lightBakeManifest(fixture(101)), "glow");
+  // A turn or a size of its own is drawn, not grown.
+  const turned = fixture();
+  (findNode(turned.nodes, "glow") as DecorationNode).turn = [0, 0, 0, 1];
+  const turnedGlow = pieceOf(lightBakeManifest(turned), "glow");
+  // The rock carried off the plane is a new frame, which the generators read.
+  const deeper = fixture();
+  (findNode(deeper.nodes, "rock") as unknown as { z: number }).z = -60;
+  const deeperGlow = pieceOf(lightBakeManifest(deeper), "glow");
+  return [
+    {
+      name: "light bake: a grown plant is grown by the bake from the renderer's request, on the rock file and frame the renderer grows it on",
+      pass: asks(glow, node) && glow?.grown?.request.at !== undefined && glow.grown.request.lens === LENS && glow.file === grownBakeFile(glow.grown) && glow.file.startsWith("grown:"),
+      detail: JSON.stringify(glow ?? null).slice(0, 300),
+    },
+    {
+      name: "light bake: a grown plant's file and matrix are the same from the same level",
+      pass: !!glow && JSON.stringify(glow) === JSON.stringify(pieceOf(lightBakeManifest(fixture()), "glow")),
+      detail: glow?.file ?? "none",
+    },
+    {
+      name: "light bake: a grown plant's settings are a new file and a new bake, and nothing else",
+      pass: !!glow && pieceOf(tunedManifest, "glow")?.file !== glow.file && lightManifestHash(tunedManifest) !== lightManifestHash(manifest) && othersSame,
+      detail: `${glow?.file} -> ${pieceOf(tunedManifest, "glow")?.file}, others unchanged ${othersSame}`,
+    },
+    {
+      name: "light bake: a grown plant moved with its rock across the plane, or turned, is the same growth moved; its rock carried off the plane grows it anew",
+      pass: !!glow && moved?.file === glow.file && JSON.stringify(moved.matrix) !== JSON.stringify(glow.matrix) && turnedGlow?.file === glow.file && JSON.stringify(turnedGlow.matrix) !== JSON.stringify(glow.matrix) && deeperGlow?.file !== glow.file,
+      detail: `moved ${moved?.file}, turned ${turnedGlow?.file}, deeper ${deeperGlow?.file}, at rest ${glow?.file}`,
+    },
+    {
+      name: "light bake: an ivy with its strokes is grown, one with only its old export is baked from it, one with neither is not baked",
+      pass: asks(ivy, ivyNode) && ivy?.grown?.request.stamps?.length === 1 && pieceOf(manifest, "ivy-old")?.kind === "decoration" && pieceOf(manifest, "ivy-old")?.file === decorationFile(OLD_IVY) && !pieceOf(manifest, "ivy-none"),
+      detail: ["ivy-new", "ivy-old", "ivy-none"].map((id) => `${id} ${pieceOf(manifest, id)?.kind ?? "absent"}`).join(", "),
+    },
+  ];
+}
+
+function findNode(nodes: readonly LevelNode[], id: string): LevelNode | undefined {
+  for (const n of nodes) {
+    if (n.id === id) return n;
+    const inner = findNode(n.children ?? [], id);
+    if (inner) return inner;
+  }
+  return undefined;
+}
+
 // The level's mushroom glow is carried by the file, the build and the editor,
 // which rewrites the whole file every 750 ms: a field it drops is a field it
 // deletes the moment the level is opened.
@@ -349,5 +517,5 @@ function mushroomGlowCarried(): CaseResult[] {
 }
 
 export function lightBakeCases(): CaseResult[] {
-  return [...placement(), ...hashing(), ...mushroomGlowCarried(), ...scenery(), ...glowLight(), ...fieldReceivers()];
+  return [...placement(), ...hashing(), ...grownPieces(), ...mushroomGlowCarried(), ...scenery(), ...glowLight(), ...fieldReceivers()];
 }

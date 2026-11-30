@@ -31,6 +31,12 @@
 // A BOUNCY MUSHROOM (`render3d/proceduralMushroom.ts`) has no file: the
 // renderer builds it from its parameters, and so does the bake
 // (scripts/mushroomGlb.ts), so it glows into the bake like any decoration.
+//
+// Nor has a GROWN decoration (`growsItself`: the plants and the ivy, grown by
+// the game on the rock it draws since 2026-11-30, docs/foliage.md): the bake
+// grows it as the renderer does, from the same request on the same rock file
+// in the same frame (scripts/grownGlb.ts), so a glowing mushroom, orb cluster
+// or glow plant lights the bake and a fern's leaves shade it.
 
 import * as THREE from "three";
 import { isMover, type LevelBodyData, type LevelSource } from "../level/levelFormat";
@@ -45,7 +51,8 @@ import modelAssets from "../render3d/modelAssets.json";
 import { decorationMushroom, MUSHROOM_EMISSION, mushroomGlowOf, mushroomParameters, type MushroomParameters } from "../level/mushroom";
 import { objectDepth } from "../level/buildBodies";
 import { formationServedFile } from "./bundle";
-import { decorationFile, isProcedural, isTextureLayer } from "./decoration";
+import { decorationFile, decorationFrame, grownRequest, growsItself, isProcedural, isTextureLayer, type DecorationFrame } from "./decoration";
+import type { GrowRequest } from "../foliage/grow";
 import { decorationDelta } from "./decorationFrame";
 import { canonical } from "./recipe";
 import { sha256Hex } from "./sha256";
@@ -99,19 +106,43 @@ export function isLightBakeQuality(q: unknown): q is LightBakeQuality {
 
 export const LIGHT_FILE = "light.json";
 
+// Bumped when what the bake grows from the same request changes: the
+// generators (src/foliage/) grow a plant differently, or scripts/grownGlb.ts
+// hands it to Blender differently. It is in every grown piece's file name
+// (`grownBakeFile`), so every bake with a grown plant in it goes out of date,
+// and no rock's cached map (light_bake.py `RockCache`) outlives the change.
+export const GROWN_BAKE_VERSION = 1;
+
+// What the bake grows a grown decoration from: what the renderer grows it
+// from (treeLook.ts `regrow`).
+export interface GrownBakeSource {
+  // The rock's served file (`formationServedFile`), the one the renderer
+  // grows on, and what of its build would tell a file rebuilt at the same
+  // path (the store's files are named by the recipe, not their content).
+  rock: string;
+  rockBytes: number;
+  generatorHash: string;
+  // Where the rock stands in the scene (`decorationFrame` of its world).
+  frame?: DecorationFrame;
+  request: GrowRequest;
+}
+
 // One placed file of the bake's scene.
 export interface LightBakePiece {
   // The node it is drawn for.
   id: string;
-  kind: "formation" | "decoration" | "model" | "mushroom";
+  kind: "formation" | "decoration" | "model" | "mushroom" | "grown";
   // The store path the renderer loads (`/generated/...`, `/models/...`); a
   // bouncy mushroom's names its shape and its glow (`mushroomBakeFile`), which
   // the bake builds from `mushroom` and `mushroomGlow` as the renderer does
-  // (scripts/mushroomGlb.ts).
+  // (scripts/mushroomGlb.ts); a grown decoration's names its growth
+  // (`grownBakeFile`), which the bake grows from `grown`
+  // (scripts/grownGlb.ts).
   file: string;
   mushroom?: MushroomParameters;
   // A bouncy mushroom's glow: the level's `mushroomGlowOf(mushroomGlow)`.
   mushroomGlow?: number;
+  grown?: GrownBakeSource;
   // Where it is drawn: three's world matrix, column-major (`Matrix4.elements`).
   matrix: number[];
   // Whether its own emission lights the bake (false: a waking light drives it).
@@ -192,6 +223,14 @@ export function mushroomBakeFile(p: MushroomParameters, glow: number): string {
   return `mushroom:${sha256Hex(JSON.stringify(canonical({ shape: p, emission }))).slice(0, 16)}`;
 }
 
+// A grown decoration, as the bake's name for the GLB it grows: everything the
+// growth depends on (the rock file and its build, its frame, the request) and
+// GROWN_BAKE_VERSION. Two decorations that grow the same plant on the same
+// rock share a file, which the bake grows once.
+export function grownBakeFile(g: GrownBakeSource): string {
+  return `grown:${sha256Hex(JSON.stringify(canonical({ version: GROWN_BAKE_VERSION, ...g }))).slice(0, 16)}`;
+}
+
 // What the bake saw: the level's static look. A level whose manifest hash has
 // changed since its bake has an out-of-date bake, whatever its quality.
 export function lightManifestHash(m: LightBakeManifest): string {
@@ -214,8 +253,12 @@ export function lightBakeManifest(raw: LevelSource): LightBakeManifest {
   for (const b of data.bodies) if (b.node) bodies.set(b.node.id, b);
   const glows = carrierGlows(tree);
   const mushroomGlow = mushroomGlowOf(data.mushroomGlow);
+  const lens = data.camera?.focalLength;
   const pieces: LightBakePiece[] = [];
   const formationMatrix = new Map<string, THREE.Matrix4>();
+  // What a grown decoration on each rock is grown on: the rock's file and
+  // build, and its frame (treeLook.ts `formationWorlds`).
+  const formationHost = new Map<string, Omit<GrownBakeSource, "request">>();
   for (const p of lookNodes(tree)) {
     const body = p.body ? bodies.get(p.body) : undefined;
     // A body the build made nothing of (a disabled shape's) is drawn where it
@@ -229,6 +272,8 @@ export function lightBakeManifest(raw: LevelSource): LightBakeManifest {
       if (!served || !n.built) continue;
       const m = world.clone().scale(new THREE.Vector3().setScalar(n.placedScale ?? 1));
       formationMatrix.set(n.id, m);
+      const frame = decorationFrame(p.world);
+      formationHost.set(n.id, { rock: served.path, rockBytes: served.bytes, generatorHash: n.built.generatorHash, ...(frame ? { frame } : {}) });
       pieces.push({ id: n.id, kind: "formation", file: served.path, matrix: m.toArray(), glow, formation: n.built.hash });
     } else if (p.node.type === "Decoration3D") {
       const n = p.node as DecorationNode;
@@ -241,6 +286,19 @@ export function lightBakeManifest(raw: LevelSource): LightBakeManifest {
         pieces.push({ id: n.id, kind: "mushroom", file: mushroomBakeFile(mushroom, mushroomGlow), mushroom, mushroomGlow, matrix: m.toArray(), glow });
         continue;
       }
+      // A plant or an ivy the game grows: grown by the bake from the request
+      // the renderer grows it from, on the same rock in the same frame, and
+      // carried as the renderer carries it (`decorationDelta` about the
+      // place it was grown at, `onRock`).
+      const host = p.formation ? formationHost.get(p.formation) : undefined;
+      if (rock && host && growsItself(n)) {
+        const grown: GrownBakeSource = { ...host, request: grownRequest(n, lens) };
+        const m = rock.clone().multiply(decorationDelta(n));
+        pieces.push({ id: n.id, kind: "grown", file: grownBakeFile(grown), grown, matrix: m.toArray(), glow });
+        continue;
+      }
+      // A grown kind the game draws nothing of (an ivy with neither strokes
+      // nor an old export) is nothing to the bake either.
       if (!rock || !n.built || isTextureLayer(n)) continue;
       const m = rock.clone().multiply(decorationDelta(n));
       pieces.push({ id: n.id, kind: "decoration", file: decorationFile(n.built.hash), matrix: m.toArray(), glow });

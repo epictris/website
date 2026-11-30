@@ -32,13 +32,17 @@ import glowLook from "../../tools/blender/foliage/glow_look.json";
 // patched material (depthPrepass.ts). The non-black `emissive` is the
 // emission's overall multiplier here.
 
+// The fresnel rim's weight, as drawn and as the light bake takes it
+// (scripts/grownGlb.ts).
+export const GLOW_RIM = 0.3;
+
 const look = {
   // Shared with the Blender source material so visible glow and baked spill
   // agree. The live override below remains a preview until the next bake.
   uGlow: { value: glowLook.emissionStrength },
   uPulse: { value: 0.18 },
   uSway: { value: 1 },
-  uRim: { value: 0.3 },
+  uRim: { value: GLOW_RIM },
 };
 
 /** The patch's look, live, for every glow plant at once (the generator's setGlowshroomLook). */

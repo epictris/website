@@ -7,7 +7,7 @@
 import * as THREE from "three";
 import type { DecorationAnchor, DecorationObjectData } from "../level/levelFormat";
 import { decorationMushroom, type MushroomParameters } from "../level/mushroom";
-import { isPainted, isProcedural } from "./decoration";
+import { isGrown, isPainted, isProcedural } from "./decoration";
 
 // A frame at an anchor: its point, its normal as z, x level where it can be.
 // Any consistent choice serves: only the change from one anchor's frame to
@@ -21,20 +21,20 @@ export function anchorFrame(a: DecorationAnchor): THREE.Matrix4 {
 }
 
 // The frame a placed decoration's own turn is about, in its formation's: its
-// anchor's (`anchorFrame`, the rock's normal as z) for one that grows out of
+// point's (`anchorFrame`, the rock's normal as z) for one that grows out of
 // the rock. A procedural one (a bouncy-look mushroom) stands UPRIGHT where it
 // lands: a mushroom grows against gravity, not out of the face it is on, so
 // its frame is the formation's own axes at the point (y up, as the rock
 // stands); along the normal, one on a face toward the camera pointed its stem
 // at the camera.
-export function standFrame(d: Pick<DecorationObjectData, "kind" | "anchor" | "onRock">): THREE.Matrix4 {
-  const a = d.onRock ?? d.anchor;
+export function standFrame(d: Pick<DecorationObjectData, "kind" | "onRock">): THREE.Matrix4 {
+  const a = d.onRock;
   return isProcedural(d.kind) ? new THREE.Matrix4().makeTranslation(...a.p) : anchorFrame(a);
 }
 
 // A placed decoration's frame in its formation's: where it stands
 // (`standFrame`), turned and sized by its own `turn` and `scale`.
-export function placedFrame(d: Pick<DecorationObjectData, "kind" | "anchor" | "onRock" | "turn" | "scale">): THREE.Matrix4 {
+export function placedFrame(d: Pick<DecorationObjectData, "kind" | "onRock" | "turn" | "scale">): THREE.Matrix4 {
   const own = new THREE.Matrix4().compose(
     new THREE.Vector3(),
     d.turn ? new THREE.Quaternion(...d.turn).normalize() : new THREE.Quaternion(),
@@ -48,9 +48,19 @@ export function placedFrame(d: Pick<DecorationObjectData, "kind" | "anchor" | "o
 // stands now, turned and sized; a painted one, grown on the rock where it is,
 // left alone. A procedural one (a bouncy-look mushroom) has no growth: the
 // mesh the game builds is stood on its placed frame (`standingMushroom`).
-export function decorationDelta(d: Pick<DecorationObjectData, "kind" | "built" | "anchor" | "onRock" | "turn" | "scale" | "settings">): THREE.Matrix4 {
+//
+// A kind the game grows itself (`isGrown`) is grown where it stands, at
+// `grownAt` (the place its growth was asked for, which trails the place it
+// stands only while a drag's regrowth is on its way), so it is carried by its
+// own turn and size about that point and nothing else.
+export function decorationDelta(
+  d: Pick<DecorationObjectData, "kind" | "built" | "onRock" | "turn" | "scale" | "settings">,
+  grownAt?: DecorationAnchor,
+): THREE.Matrix4 {
   if (isProcedural(d.kind)) return placedFrame(d).multiply(standingMushroom(decorationMushroom(d.settings)));
-  if (!d.built || isPainted(d.kind)) return new THREE.Matrix4();
+  if (isPainted(d.kind)) return new THREE.Matrix4();
+  if (isGrown(d.kind)) return placedFrame(d).multiply(anchorFrame(grownAt ?? d.onRock).invert());
+  if (!d.built) return new THREE.Matrix4();
   return placedFrame(d).multiply(anchorFrame(d.built.at).invert());
 }
 

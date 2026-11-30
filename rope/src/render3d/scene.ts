@@ -69,6 +69,7 @@ import {
 } from "./space";
 import { glassProbeFar, PROBE_FAR, ReflectionProbe } from "./reflectionProbe";
 import { PlanarReflection } from "./planarReflection";
+import { GlowLightPool, type WorldGlow } from "./glowLights";
 import type { DepthOfFieldLevel } from "../render/settings";
 import { DepthOfField } from "./depthOfField";
 import { isDepthStandIn } from "./depthPrepass";
@@ -238,6 +239,11 @@ export class Scene3D {
   private sceneShown = true;
   private bakedLightShown = true;
   private glowLightsShown = false;
+  // The glow-light preview's lights while it is on, in the scene, given to
+  // the shown level's glowing pieces every frame (glowLights.ts
+  // `GlowLightPool`, which says why they are a pool), and scratch for them.
+  private glowPool: GlowLightPool | null = null;
+  private readonly glowSources: WorldGlow[] = [];
   // Whether EVERY piece's debug geometry is drawn, switched on or not
   // (`setAllDebugShown`). Held here for the same reason.
   private allDebugShown = false;
@@ -451,7 +457,29 @@ export class Scene3D {
   setGlowLightsShown(on: boolean): void {
     this.glowLightsShown = on;
     this.current?.look?.setGlowLightsShown(on);
+    if (on && !this.glowPool) {
+      this.glowPool = new GlowLightPool();
+      this.scene.add(this.glowPool.root);
+    } else if (!on && this.glowPool) {
+      this.glowPool.dispose();
+      this.glowPool = null;
+    }
   }
+
+  // The preview's lights to the shown level's glowing pieces in view, nearest
+  // the eye first.
+  private assignGlowLights(): void {
+    if (!this.glowPool) return;
+    const sources = this.glowSources;
+    sources.length = 0;
+    this.current?.look?.glowSources(sources);
+    const camera = this.camera;
+    camera.updateMatrixWorld();
+    this.glowView.setFromProjectionMatrix(this.glowViewProjection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
+    this.glowPool.assign(sources, camera.position, this.glowView);
+  }
+  private readonly glowView = new THREE.Frustum();
+  private readonly glowViewProjection = new THREE.Matrix4();
 
   // Hides every pool's water, for measuring what drawing it costs (the shot
   // bench's `benchpools`).
@@ -516,6 +544,7 @@ export class Scene3D {
       shown: this.sceneShown,
       ...(level.visualSource.data.bakedLight ? { bakedLight: level.visualSource.data.bakedLight } : {}),
       mushroomGlow: mushroomGlowOf(level.visualSource.data.mushroomGlow),
+      ...(level.visualSource.data.camera?.focalLength !== undefined ? { lens: level.visualSource.data.camera.focalLength } : {}),
     });
     slot.look.setBakedLightShown(this.bakedLightShown);
     slot.look.setGlowLightsShown(this.glowLightsShown);
@@ -1654,6 +1683,8 @@ export class Scene3D {
     // created, and it costs a traverse only while something is selected.
     this.syncHighlight();
     this.syncHidden();
+    // Before the matrix update below: the preview's lights are posed here.
+    this.assignGlowLights();
     // ONE world-matrix update a frame, here, once every visual is posed. The
     // frame walks this scene up to six times - the sun's fit, the pool's
     // mirror, a face of the ball's probe, the view and its overlays - and three
@@ -1897,6 +1928,8 @@ export class Scene3D {
     this.env.dispose();
     this.reflectionProbe.dispose();
     this.poolMirror.dispose();
+    this.glowPool?.dispose();
+    this.glowPool = null;
     this.depthOfField.dispose();
     this.lightShafts.dispose();
     this.frame.dispose();

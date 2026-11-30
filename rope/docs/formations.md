@@ -38,7 +38,7 @@ Blender's (x, y, z) is the 3D view's (x, z, -y): the play plane is Blender y = 0
 
 ## The store
 
-`public/generated/<hash>/` (gitignored), served by `src/server/formations.ts` with `no-store`:
+`public/generated/<hash>/` (gitignored), served by `src/server/formations.ts` with `no-cache` and a size-and-time validator (`src/server/storeFile.ts`), so a file rewritten under its hash (a bake adding tiers, a Generate of an older rock) is never served stale and an unchanged one is answered 304 (until 2026-11-30 it was `no-store`, and every reload of the editor downloaded the whole level's store again, ~130 MB on `ball`):
 
 - `geometry.glb`: the rock without a bake, the iteration look's mesh (at most 150,000 triangles, Decimate), carrying `_facet`, `_edge`, `_crease`, and each corner's normal its face's (so a facet's triangles shade as one plane; since 2026-11-23, before which the slate was flat shaded per triangle);
 - `rock.blend`: the rock as the worker built it, with the bake's caps set (what a bake and a decoration start from);
@@ -213,6 +213,7 @@ The box's rocks came out about the size they were (22,282 and 23,418 triangles f
 
 A rock that is not baked is drawn in `src/render3d/formationSlate.ts`, the painted slate's graph where the game can evaluate it: the drift, the per-facet tone, the grain and the stains from object-space Perlin noise, the edge line from the Bevel node's geometry (each point's distance to its triangle's edges and each edge's dihedral angle, computed when the geometry is made), and the concave creases' short occlusion.
 It cannot draw the 0.5 m occlusion, the shading Bevel's rounding, the chamfer strips or the detail map's chips.
+Its `geometry.glb` is downloaded through the byte store as a baked tier is (`withDownload`, `render3d/formations.ts`), so the request goes out while the scene is still being built; asked from the GLTF loader directly (until 2026-11-30) it waited for the loader's module, a task after the build, which on `ball` put 48 rocks' ~95 MB behind the editor's 3 s first build.
 It has not yet been judged against the bake by Tris.
 
 ## Decorations
@@ -220,16 +221,19 @@ It has not yet been judged against the bake by Tris.
 A decoration is a `Decoration3D` node, always a child of the `Formation3D` it grows on: the parent link is what ties it to its rock (the compiled `DecorationObjectData.formation` is that parent's id), and placing or painting one creates it there.
 Its id is what its paint is filed under, and was kept through the move to the node tree, so no paint sidecar changed.
 
-A decoration is tied to its formation's guide, which a regenerate leaves where it was: its `anchor` is the nearest point of the guide's surface to where the rock was clicked, with the guide's normal there.
-Where it is drawn (`onRock`) is the anchor carried along the normal onto the rock that is drawn now (`src/editor/decorations.ts`).
+A decoration stands on its formation's **rock**, as drawn: its `onRock` is the point of the rock that was clicked, with the rock's normal there, in the formation's frame (`src/editor/decorations.ts`).
+A drag stands it wherever the pointer meets the rock, on that face, and the gizmo's move lands the point it is carried to on the nearest point of the rock turned the decoration's way.
+Until 2026-11-30 it was tied to the **guide** instead: its `anchor` was the nearest point of the guide's surface to the click, and it was drawn where that point, carried along the guide's normal, met the rock.
+On a collision guide (an outline pushed through the rock's depth) that put the decoration on another face than the one clicked: measured over ball's collision rocks, 18% of clicks stood tilted more than 30 degrees from the clicked face, some upside down, and some 46 cm from the click.
+The gate folds a retired `anchor` into `onRock`, keeping where it was drawn (`dropGuideAnchors` in `src/level/nodes.ts`).
 The overlay marks a decoration's point on its rock only while it is selected (since 2026-11-23; a mark on every one was a scatter of glyphs that told nothing the growth does not, and a decoration is picked by what grew, never by its mark).
 Decorations are made and edited in the **Decorations workspace** ([editor](editor.md#workspaces-2d-formations-decorations-texturing)): its palette arms a kind for a click on any generated rock, a rock's panel lists what grows on it (with a `+` per kind for that rock alone), and **Grow N out of date** grows every stale one.
 Its toolbar's **Select** (on whenever no kind is armed; picking it disarms, as Esc does) is how one is picked: a click on what grew selects that decoration, not its rock's body first as the editor's click-the-body-then-into-it would (since 2026-11-25); a click on bare rock selects the rock.
 
-- **Placed** (a fern, a vine, mushrooms, orbs, glow flora): grown once where it stands, then only moved: dragging it moves the anchor over the guide and lands it on the rock every frame, moved in place without rebuilding the scene.
+- **Placed** (a fern, a vine, mushrooms, orbs, glow flora): grown by the game where it stands, live, and grown again as it is dragged, as its settings change and as its seed does ([foliage](foliage.md), since 2026-11-30; until then grown once by a Blender job and only moved after): dragging it stands it where the pointer meets the rock every frame, moved in place without rebuilding the scene.
   A **bouncy-look mushroom** is placed and moved the same way but never grown: the game draws it from its settings (`isProcedural`, [bouncy-mushrooms](bouncy-mushrooms.md#as-scenery)).
   **Its gizmo** (since 2026-11-25, `DecorationController.gizmo`) stands on it in 3D, turned as it is; before, it had the 2D object's handles, on its mark carried onto the gameplay plane, and moved only the mark.
-  Its move slides it over the rock (the handles' point landed on the rock as a drag lands it); its turn and its size are the decoration's own `turn` (a quaternion) and `scale` (a factor per axis), on top of the anchor's frame, about its root.
+  Its move slides it over the rock (the handles' point landed on the rock as a drag lands it); its turn and its size are the decoration's own `turn` (a quaternion) and `scale` (a factor per axis), on top of the frame of its point on the rock (its normal as z), about its root.
   They are drawn, never grown (`placedFrame` in `render3d/formations.ts`, through `decorationDelta`), so turning or sizing one regrows nothing and it keeps both as it moves over the rock; **G**, **R** and **S** do the same through the same handlers.
   The disk keeps them unscaled (`scaleLevelData` lists a decoration's fields, and dropped both until a case in `test-formations.ts` caught it).
   A painted one has no gizmo, nor the 2D rect's corner and turn handles any decoration had (`computeHandles`): it is moved by painting.
@@ -253,12 +257,16 @@ Its toolbar's **Select** (on whenever no kind is armed; picking it disarms, as E
   While the brush is on, what the paint covers is drawn as the Blender stamp brush draws it: a field of dots over the rock where the composited paint reaches the grower's threshold (`src/editor/paintCoverage.ts`, a port of stampbrush's `Coverage` and `composite`, matched to it at 6.5e-8), so the region on screen is the region that grows, erasing included.
   The dots are the brush's and nothing else's: the brush ends with Done, Enter with nothing to grow, Esc, a press off the rock, or the selection moving off its decoration (`DecorationController.followSelection`, checked once a frame; placing ends likewise when the selection leaves the formation's body).
   Before 2026-11-23 a change of selection left the brush on with no panel to say so, and Esc or a press off the rock ended it but left its dots drawn (the preview's "stale" key was the same `""` as its "nothing to show" key).
-- **After a regenerate** every anchor on that guide is carried onto the new rock; a painted one's strokes are carried too and it is grown again.
-  One that finds no rock within 0.75 m of its guide point, or would move further than 0.5 m, is flagged lost and left as it was.
+- **After a regenerate** every decoration on that rock is carried to the **nearest point of the new rock**, among the faces turned the way it faced (so one on the front of a thin fin does not land on its back), with that face's normal; a painted one's strokes are carried stroke by stroke and it is grown again (`src/formation/decorationCarry.ts`, a nearest-point query on the foliage grower's `TriangleTree`).
+  The editor does it when a Generate lands (`DecorationController.afterRegenerate`), and `formation:build-level` for every rock it rebuilds, writing the carried strokes back to the paint sidecar; before 2026-11-30 the headless build carried nothing the game grows.
+  One with no rock within 0.5 m (`MOVE_LIMIT`), or a painted one with any such stroke, is flagged lost and left as it was.
   A large edit to a guide means placing its decorations again.
 
 A decoration's panel offers its add-on's settings as fields, the same sections and fields the add-on's Blender panel shows for its kind and under the same conditions (`src/editor/decorationSettings.ts`), with each field's label, description, type, bounds and options read off the add-on's registered properties into `src/level/decorationSchema.json` by `tools/blender/decoration_schema_export.py` (`just decoration-schema`; a field renamed in an add-on stops it).
 A value at its default is not written; colours are kept linear, as Blender's are. A change marks the decoration stale and **Grow again** builds it.
+
+**Plants and ivy are grown by the game** since 2026-11-30, in TypeScript, from these settings, live ([foliage](foliage.md)): what follows is how a moss is still grown, and how every decoration was until then.
+A decoration's panel also offers **Copy parameters** and **Paste parameters**, to give one decoration another of its kind's settings ([foliage](foliage.md#the-editor)).
 
 Growth (`scripts/decoration-build.ts`) prepares a `.blend` (`tools/blender/decoration_prepare.py`): the formation's rock as it is drawn, named `formation` and hidden from the render; `guide.camera` at the level's lens for the detail budget; the decoration made through its add-on (`create_moss`, `create_ivy`, `create_plant`) with its settings and seed; a placed one landed on the rock by a ray along its normal.
 The scene exporter (`tools/blender/scene_export.py`, through `blendExport.ts`) then grows and exports it with the add-on's own code, exactly as it grew a level's Blender scene until those were retired on 2026-11-26, so what the editor shows is what ships.

@@ -1,10 +1,43 @@
 import * as THREE from 'three';
 import { MUSHROOM_EMISSION, type MushroomParameters } from '../level/mushroom';
+import { CAP_PAINT_SIZE, capPaintStandIn, paintMushroomCap } from './mushroomCapPaint';
+import { onPage, paintOffThread } from './paintOffThread';
 
 // One shared procedural paint map; dimensions only change the mesh.
 let capPaint: THREE.DataTexture | undefined;
 let capDetail: THREE.DataTexture | undefined;
 let capEmission: THREE.DataTexture | undefined;
+
+// The cap's three maps (mushroomCapPaint.ts), made once for the page. On a
+// page they are painted in a worker - about 0.8 s that used to hold up the
+// first draw of every level with a mushroom in it - and stand in flat until
+// the paint lands (paintOffThread.ts). A bun script (the light bake's export,
+// the tests) paints them where it is.
+function makeCapMaps(): void {
+  const page = onPage();
+  const maps = page ? capPaintStandIn() : paintMushroomCap();
+  const makeTexture = (data: Uint8Array<ArrayBuffer>) => {
+    const texture = new THREE.DataTexture(data,CAP_PAINT_SIZE,CAP_PAINT_SIZE);
+    texture.magFilter = THREE.LinearFilter;
+    texture.minFilter = THREE.LinearMipmapLinearFilter;
+    texture.generateMipmaps = true;
+    texture.needsUpdate = true;
+    return texture;
+  };
+  const paint = capPaint = makeTexture(maps.paint);
+  const detail = capDetail = makeTexture(maps.detail);
+  const emission = capEmission = makeTexture(maps.emission);
+  if (!page) return;
+  paintOffThread(
+    [{ data: maps.paint, texture: paint }, { data: maps.detail, texture: detail }, { data: maps.emission, texture: emission }],
+    () => new Worker(new URL('./mushroomCapWorker.ts', import.meta.url), { type: 'module' }),
+    () => {
+      const painted = paintMushroomCap();
+      return [painted.paint, painted.detail, painted.emission];
+    },
+    'mushroom cap paint',
+  );
+}
 
 // THE MUSHROOM'S OWN LIGHT sits inside its cap (`mushroomCapCentre`) and is
 // for what is AROUND it: the mushroom itself glows by its emission alone. So a
@@ -154,93 +187,8 @@ export function proceduralMushroom(p: MushroomParameters, glow = 1): THREE.Group
       thickness+(p.capHeight-thickness)*crown+edgeY(a)*r*r,
       radius*Math.sin(a)+p.width*.012*crown*crown], color: purple };
   }, MUSHROOM_EMISSION.cap * glow, true);
-  // A high-resolution, procedurally painted map keeps circular spots smooth
-  // independently of mesh tessellation. Positions are fixed across edits.
-  if (!capPaint) {
-    const size = 1024;
-    const pixels = new Uint8Array(size * size * 4);
-    const detail = new Uint8Array(size * size * 4);
-    const emission = new Uint8Array(size * size * 4);
-    const dots = [
-      [-.16, .12, .095], [.25, .28, .085], [-.44, .39, .075],
-      [.04, -.32, .10], [.48, -.17, .075], [-.48, -.26, .09],
-      [.15, .67, .065], [-.20, -.65, .07], [.66, .30, .065],
-      [-.70, .05, .065], [.43, -.57, .06], [-.30, .68, .06],
-    ];
-    const spot = new THREE.Color('#ced5f2');
-    const paint = new THREE.Color();
-    let seed = 1937;
-    const pigment = Array.from({ length: 32 * 32 }, () => {
-      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
-      return seed / 4294967296;
-    });
-    const wash = (x: number, y: number): number => {
-      const ix = Math.floor(x), iy = Math.floor(y);
-      const fx = x - ix, fy = y - iy;
-      const sx = fx * fx * (3 - 2 * fx), sy = fy * fy * (3 - 2 * fy);
-      const at = (a: number, b: number) => pigment[(b & 31) * 32 + (a & 31)]!;
-      return THREE.MathUtils.lerp(
-        THREE.MathUtils.lerp(at(ix, iy), at(ix+1, iy), sx),
-        THREE.MathUtils.lerp(at(ix, iy+1), at(ix+1, iy+1), sx), sy);
-    };
-    const center = new THREE.Color('#514481'), rim = new THREE.Color('#426f9b');
-    const edgeViolet = new THREE.Color('#7961a7');
-    for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
-      const u = 2 * x / (size - 1) - 1, v = 2 * y / (size - 1) - 1;
-      const radius = Math.hypot(u,v), angle = Math.atan2(v,u);
-      const soft = wash((u+1)*12+11, (v+1)*12+2);
-      const tooth = wash((u+1)*65+5, (v+1)*65+17);
-      const streak = Math.sin(angle*83+radius*15+2*soft)*THREE.MathUtils.smoothstep(radius,.15,.8);
-      paint.copy(center).lerp(rim, THREE.MathUtils.smoothstep(radius,.1,1));
-      const edgeBlend = THREE.MathUtils.smoothstep(radius, .76+.025*Math.sin(5*angle), .98);
-      paint.lerp(edgeViolet, edgeBlend*(.55+.15*Math.sin(5*angle+.8)+.10*Math.sin(9*angle)));
-      paint.multiplyScalar(.94+.10*soft+.035*(tooth-.5)+.025*streak);
-      let coverage = 0;
-      // How far each spot's light spreads into the cap around it: 1 at its
-      // edge, falling off over about half its radius.
-      let halo = 0;
-      for (const [dx, dy, r] of dots) {
-        const a = Math.atan2(v-dy,u-dx);
-        const shape = 1+.12*Math.sin(3*a+dx*17)+.07*Math.sin(5*a+dy*13)+.12*(soft-.5);
-        const distance = Math.hypot((u-dx)*(1+dy*.3),(v-dy)*(1-dx*.25));
-        const edge = THREE.MathUtils.clamp((r*shape-distance)/.025+.5,0,1);
-        coverage = Math.max(coverage, edge * edge * (3 - 2 * edge));
-        halo = Math.max(halo, Math.exp(-Math.max(0, distance - r*shape) / (r * .45)));
-      }
-      paint.lerp(spot, coverage * (.78 + .12*soft));
-      const i = (y * size + x) * 4;
-      pixels[i] = Math.round(paint.r * 255);
-      pixels[i+1] = Math.round(paint.g * 255);
-      pixels[i+2] = Math.round(paint.b * 255);
-      pixels[i+3] = 255;
-      // Bump height in red, roughness in green: raised satin spots.
-      detail[i] = Math.round(90+coverage*80+tooth*16+streak*5);
-      detail[i+1] = Math.round(210-coverage*60+tooth*12);
-      detail[i+3] = 255;
-      // The spots are what glow on the cap: a pale cyan core, and around it
-      // a deeper cyan halo where their light spreads into the cap. There is
-      // no bloom pass, so the halo is what makes a spot read as a light
-      // rather than as pale paint. The map is nothing else, so the cap's
-      // emissive intensity is the spots' brightness.
-      const around = halo * (1 - coverage) * .35;
-      emission[i] = Math.round(Math.min(255, coverage*150 + around*40));
-      emission[i+1] = Math.round(Math.min(255, coverage*235 + around*170));
-      emission[i+2] = Math.round(Math.min(255, coverage*255 + around*255));
-      emission[i+3] = 255;
-    }
-    const makeTexture = (data: Uint8Array) => {
-      const texture = new THREE.DataTexture(data,size,size);
-      texture.magFilter = THREE.LinearFilter;
-      texture.minFilter = THREE.LinearMipmapLinearFilter;
-      texture.generateMipmaps = true;
-      texture.needsUpdate = true;
-      return texture;
-    };
-    capPaint = makeTexture(pixels);
-    capDetail = makeTexture(detail);
-    capEmission = makeTexture(emission);
-  }
-  const texture = capPaint;
+  if (!capPaint) makeCapMaps();
+  const texture = capPaint!;
   const projectPaint = (geometry: THREE.BufferGeometry) => {
     const positions = geometry.getAttribute('position');
     const uv = new Float32Array(positions.count*2);

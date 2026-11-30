@@ -10,19 +10,23 @@
 // strokes or its rock change.
 
 import * as THREE from "three";
-import { decorationHash, decorationRequest, isMaterialLayer, isPainted, isProcedural, materialOf } from "../formation/decoration";
+import { decorationHash, decorationRequest, growsItself, isGrown, isMaterialLayer, isPainted, isProcedural, materialOf } from "../formation/decoration";
+import { FERN_VARIETY_DEFAULTS } from "../foliage/fern";
+import { growthStatus, onGrowthChange } from "../render3d/growth";
+import { copiedSettings, copySettings } from "./settingsClipboard";
 import { materialLabel } from "../formation/materialLayer";
-import { PAINTED_DECORATIONS, type DecorationAnchor, type DecorationKind, type PaintStamp } from "../level/levelFormat";
+import { PAINTED_DECORATIONS, type DecorationAnchor, type DecorationKind, type DecorationSettings, type PaintStamp } from "../level/levelFormat";
 import { decorationMushroom, MUSHROOM_VARIANTS, type MushroomParameters } from "../level/mushroom";
 import { showToast } from "../render/toast";
-import { anchorAt, formationMatrix, formationWorld, markPos, projectOnRock, reproject, reprojectStrokes, rockOf, toFormation, v3 } from "./decorations";
+import { formationMatrix, formationWorld, landOnRock, markPos, rockOf, rockSurface, toFormation, v3 } from "./decorations";
+import { carryPoint, carryStrokes } from "../formation/decorationCarry";
 import type { FormationJobs, JobState } from "./formationJobs";
 import { addItem, bodyMembers, newBodyId, removeItems, type EdDecoration, type EdItem, type EdModel } from "./model";
 import { DEFAULT_THRESHOLD, PaintCoverage, samplesOf } from "./paintCoverage";
 import { PaintCursor } from "./paintCursor";
 import type { GizmoHandlers } from "./gizmo";
 import { placedFrame, standFrame } from "../render3d/formations";
-import { buildDecorationSettings } from "./decorationSettings";
+import { buildDecorationSettings, withSettings } from "./decorationSettings";
 import { describe, fieldRow } from "./panelUi";
 
 export const DECORATION_LABELS: Record<DecorationKind, string> = {
@@ -220,7 +224,8 @@ export class DecorationController {
   // so that is stale.
   stale(d: EdItem): boolean {
     const dec = d.decoration;
-    if (!dec || isProcedural(dec.kind)) return false;
+    // A kind the game grows is what it asks for, always (docs/foliage.md).
+    if (!dec || isProcedural(dec.kind) || isGrown(dec.kind)) return false;
     if (!dec.built) return true;
     if (isPainted(dec.kind)) {
       const r = this.request(d);
@@ -232,8 +237,9 @@ export class DecorationController {
   }
 
   grow(d: EdItem): void {
-    // The game draws it as it stands: there is nothing to grow.
-    if (d.decoration && isProcedural(d.decoration.kind)) return;
+    // The game draws it as it stands, or grows it as it stands: there is no
+    // job to ask for.
+    if (d.decoration && (isProcedural(d.decoration.kind) || isGrown(d.decoration.kind))) return;
     const r = this.request(d);
     if (!r) {
       showToast(
@@ -264,7 +270,7 @@ export class DecorationController {
       if (!r || decorationHash(r) !== job.hash || d.decoration.built?.hash === job.hash) continue;
       d.decoration = {
         ...d.decoration,
-        built: { hash: job.hash, host: r.host, at: r.at ?? d.decoration.onRock ?? d.decoration.anchor, ...(job.result?.maps ? { maps: job.result.maps } : {}) },
+        built: { hash: job.hash, host: r.host, at: r.at ?? d.decoration.onRock, ...(job.result?.maps ? { maps: job.result.maps } : {}) },
       };
       changed = true;
     }
@@ -272,19 +278,21 @@ export class DecorationController {
   }
 
   // The rock of `f` changed (a Generate landed): carry every decoration on it
-  // onto the new rock (docs/formations.md): a placed one is moved, a painted
-  // one has its strokes carried and is grown again; one that cannot follow is
+  // to the nearest point of the new rock (docs/formations.md,
+  // src/formation/decorationCarry.ts): a placed one is moved, a painted one
+  // has its strokes carried and is grown again; one that cannot follow is
   // lost and left where it was. Waits for the new rock to load.
   afterRegenerate(f: EdItem): void {
     const rock = rockOf(f, () => this.afterRegenerate(f));
     if (!rock) return;
+    const tree = rockSurface(rock);
     let changed = false;
     let lost = 0;
     for (const d of this.decorationsOn(f)) {
       if (!d.decoration) continue;
       const dec = d.decoration;
       if (isPainted(dec.kind)) {
-        const carried = reprojectStrokes(rock, dec.strokes ?? []);
+        const carried = carryStrokes(tree, dec.strokes ?? []);
         changed = true;
         if (carried.lost) {
           // Left as it was, strokes and growth, and flagged: a large edit
@@ -297,7 +305,7 @@ export class DecorationController {
         d.decoration = { ...rest, strokes: carried.strokes };
         this.grow(d);
       } else {
-        const r = reproject(rock, dec.anchor, dec.onRock);
+        const r = carryPoint(tree, dec.onRock);
         if (r.lost) lost++;
         const { lost: _was, ...rest } = dec;
         d.decoration = { ...rest, onRock: r.onRock, ...(r.lost ? { lost: true } : {}) };
@@ -432,7 +440,9 @@ export class DecorationController {
           showToast(
             material
               ? `Painting ${materialLabel(material).toLowerCase()}: drag to paint, right-drag to erase; Enter bakes it for the game, Esc throws the strokes away.`
-              : `Painting ${DECORATION_LABELS[kind].toLowerCase()}: drag to paint, right-drag to erase; Enter grows it, Esc throws the strokes away.`,
+              : isGrown(kind)
+                ? `Painting ${DECORATION_LABELS[kind].toLowerCase()}: drag to paint, right-drag to erase; it grows as you paint. Enter stops, Esc throws the strokes away.`
+                : `Painting ${DECORATION_LABELS[kind].toLowerCase()}: drag to paint, right-drag to erase; Enter grows it, Esc throws the strokes away.`,
           );
         }
         this.session.add(d.id);
@@ -605,10 +615,10 @@ export class DecorationController {
   // A new decoration of `kind` on `f` where `hit` is, selected when `select`;
   // a material layer of `material`.
   private place(f: EdItem, kind: DecorationKind, hit: SurfaceHit, select: boolean, material?: string): EdItem {
+    // Where the pointer met the rock, as it is: the decoration stands on the
+    // face that was clicked, turned as it is.
     const local = toFormation(f, hit.point, hit.normal);
-    const anchor = anchorAt(f, local.p) ?? { p: v3(local.p), n: v3(local.n) };
-    const rock = rockOf(f, () => {});
-    const onRock = (rock && projectOnRock(rock, anchor)) ?? { p: v3(local.p), n: v3(local.n.normalize()) };
+    const onRock = { p: v3(local.p), n: v3(local.n.normalize()) };
     const model = this.host.model();
     const taken = new Set(model.items.flatMap((i) => (i.decoration ? [i.decoration.id] : [])));
     let id = "";
@@ -617,7 +627,6 @@ export class DecorationController {
       id,
       kind,
       formation: f.formation!.id,
-      anchor,
       onRock,
       ...(isProcedural(kind) ? proceduralStart() : { seed: Math.floor(Math.random() * 100000) }),
       ...(isPainted(kind) ? { strokes: [] } : {}),
@@ -641,26 +650,21 @@ export class DecorationController {
     return item;
   }
 
-  // A placed decoration dragged along its rock: the anchor follows the guide,
-  // and what is drawn lands on the rock under it every frame.
+  // A placed decoration dragged along its rock: it stands where the pointer
+  // meets the rock, every frame, on that face.
   private moveTo(d: EdItem, hit: SurfaceHit): void {
     const f = this.formationOf(d);
     if (!f || !d.decoration) return;
     const local = toFormation(f, hit.point, hit.normal);
-    this.landAt(d, f, local);
+    this.standAt(d, f, { p: v3(local.p), n: v3(local.n.normalize()) });
   }
 
-  // A placed decoration carried to the rock nearest `local` (the formation's
-  // frame): its anchor the guide's nearest point, drawn where that lands on
-  // the rock.
-  private landAt(d: EdItem, f: EdItem, local: { p: THREE.Vector3; n: THREE.Vector3 }): void {
+  // A placed decoration stood at `onRock` (a point of its rock, in the
+  // formation's frame), found again if it was lost.
+  private standAt(d: EdItem, f: EdItem, onRock: DecorationAnchor): void {
     if (!d.decoration) return;
-    const anchor = anchorAt(f, local.p);
-    if (!anchor) return;
-    const rock = rockOf(f, () => {});
-    const onRock = (rock && projectOnRock(rock, anchor)) ?? { p: v3(local.p), n: v3(local.n.normalize()) };
     const { lost: _l, ...rest } = d.decoration;
-    d.decoration = { ...rest, anchor, onRock };
+    d.decoration = { ...rest, onRock };
     d.pos = markPos(f, onRock);
     this.host.markDirty();
   }
@@ -678,7 +682,7 @@ export class DecorationController {
       return d?.decoration && f && !isPainted(d.decoration.kind) ? { d, f, dec: d.decoration } : null;
     };
     if (!now()) return null;
-    // The decoration's whole frame in the world, and its anchor's alone (the
+    // The decoration's whole frame in the world, and where it stands alone (the
     // turn is measured against it).
     const frameOf = (c: { f: EdItem; dec: EdDecoration }, own: boolean): { pos: THREE.Vector3; quat: THREE.Quaternion } => {
       const m = formationMatrix(c.f).multiply(own ? placedFrame(c.dec) : standFrame(c.dec));
@@ -703,8 +707,12 @@ export class DecorationController {
         const c = now();
         if (!c || !base) return;
         if (mode === "translate") {
-          const { p, n } = toFormation(c.f, pos, new THREE.Vector3(...(c.dec.onRock ?? c.dec.anchor).n).transformDirection(formationMatrix(c.f)));
-          this.landAt(c.d, c.f, { p, n });
+          // The point the handles were carried to, landed on the nearest
+          // point of the rock turned the decoration's way.
+          const rock = rockOf(c.f, () => {});
+          if (!rock) return;
+          const p = pos.clone().applyMatrix4(formationMatrix(c.f).invert());
+          this.standAt(c.d, c.f, landOnRock(rock, { p: v3(p), n: c.dec.onRock.n }));
         } else if (mode === "rotate") {
           const turn = frameOf(c, false).quat.invert().multiply(quat).normalize();
           c.d.decoration = { ...c.d.decoration!, turn: [turn.x, turn.y, turn.z, turn.w] };
@@ -868,7 +876,7 @@ export class DecorationController {
       const dec = d.decoration!;
       const job = dec.built ? null : this.request(d) ? this.host.jobs.latest(decorationHash(this.request(d)!)) : null;
       const unbuilt = materials ? "not baked" : "not grown";
-      const state = dec.lost ? "LOST" : isProcedural(dec.kind) ? "" : !dec.built ? (job && job.state !== "done" ? job.state : unbuilt) : this.stale(d) ? "stale" : "";
+      const state = dec.lost ? "LOST" : isProcedural(dec.kind) ? "" : isGrown(dec.kind) ? (growthStatus(dec.id).failure ? "did not grow" : "") : !dec.built ? (job && job.state !== "done" ? job.state : unbuilt) : this.stale(d) ? "stale" : "";
       const row = div("ed-solid-row", `${decorationLabel(dec)} ${dec.id}${state ? ` (${state})` : ""}`);
       row.classList.toggle("ed-stale", !!dec.lost);
       row.addEventListener("click", () => this.host.select([d.id]));
@@ -890,10 +898,12 @@ export class DecorationController {
         this.painting = null;
         showToast(`Click the rock to ${PAINTED_DECORATIONS.includes(kind) ? "start painting" : "place"} the ${DECORATION_LABELS[kind].toLowerCase()}.`);
       }, PAINTED_DECORATIONS.includes(kind)
-        ? "Painted onto the rock, grown again whenever the paint or the rock changes."
+        ? isGrown(kind)
+          ? "Painted onto the rock, and grown as it is painted."
+          : "Painted onto the rock, grown again whenever the paint or the rock changes."
         : isProcedural(kind)
           ? "Placed on the rock and dragged along it; drawn by the game as a bouncy mushroom is, with nothing to grow, and bounces nothing."
-          : "Placed on the rock, grown once, then dragged along the rock."));
+          : "Placed on the rock and dragged along it; grown where it stands, again as its parameters change."));
     }
     parent.appendChild(adds);
   }
@@ -906,8 +916,14 @@ export class DecorationController {
       return;
     }
     const status = div("ed-hint ed-formation-status");
+    const grown = isGrown(dec.kind);
     const refresh = (): void => {
       const now = d.decoration!;
+      if (grown) {
+        status.textContent = this.formationOf(d)?.formation?.built ? grownStatus(now) : "Generate the formation first: it grows on its rock.";
+        status.classList.toggle("ed-stale", !!now.lost || !!growthStatus(now.id).failure);
+        return;
+      }
       const r = this.request(d);
       const job = r ? this.host.jobs.latest(decorationHash(r)) : null;
       const running = job && (job.state === "queued" || job.state === "running");
@@ -925,6 +941,14 @@ export class DecorationController {
     refresh();
     status.addEventListener("refresh", refresh);
     parent.appendChild(status);
+    // A growth landing, starting or failing says so here, for as long as the
+    // panel is up.
+    if (grown) {
+      const off = onGrowthChange(() => {
+        if (!status.isConnected) off();
+        else refresh();
+      });
+    }
 
     // A material layer is its material, any of the library's: a change keeps
     // the strokes and lays the other material there. It has no seed.
@@ -945,24 +969,44 @@ export class DecorationController {
     } else {
       const seedRow = fieldRow("seed");
       const seed = Object.assign(document.createElement("input"), { type: "number", className: "ed-num", step: "1", value: String(dec.seed ?? 0) });
-      seed.addEventListener("change", () => {
+      const setSeed = (v: number): void => {
         this.host.beginAction();
-        d.decoration = { ...d.decoration!, seed: Math.round(Number(seed.value) || 0) };
+        d.decoration = { ...d.decoration!, seed: v };
+        seed.value = String(v);
         this.host.markDirty();
         refresh();
-      });
+      };
+      seed.addEventListener("change", () => setSeed(Math.round(Number(seed.value) || 0)));
       seedRow.appendChild(seed);
+      // A grown kind shows a new seed at once: worth a button.
+      if (grown) {
+        const dice = button("New", () => setSeed(Math.floor(Math.random() * 100000)), "A new seed: the same parameters, grown another way.");
+        dice.classList.add("ed-btn-inline");
+        seedRow.appendChild(dice);
+      }
       parent.appendChild(seedRow);
     }
 
     // The add-on's own settings: the fields its Blender panel shows for this
-    // kind (decorationSettings.ts). A change marks the decoration stale; Grow
-    // again builds it with them.
+    // kind (decorationSettings.ts). A kind the game grows grows again with
+    // them as they change; any other is marked stale, and Grow again builds
+    // it with them.
     let growButton: HTMLButtonElement | null = null;
     buildDecorationSettings(parent, dec.kind, {
       settings: () => d.decoration!.settings,
       begin: () => this.host.beginAction(),
-      write: (next, structural) => {
+      write: (next0, structural) => {
+        let next = next0;
+        // A fern that changes variety takes that variety's starting shape, as
+        // the add-on's panel gave it (settings.py `_variety_changed`).
+        const variety = next?.["variety"];
+        if (dec.kind === "fern" && variety !== d.decoration!.settings?.["variety"]) {
+          const shape = (FERN_VARIETY_DEFAULTS as Record<string, DecorationSettings | undefined>)[String(variety ?? "PAINTED")];
+          if (shape) {
+            next = withSettings(dec.kind, next, shape);
+            structural = true;
+          }
+        }
         const { settings: _s, ...rest } = d.decoration!;
         d.decoration = next ? { ...rest, settings: next } : rest;
         this.host.markDirty();
@@ -975,20 +1019,25 @@ export class DecorationController {
     });
 
     const actions = div("ed-row");
-    const verb = isMaterialLayer(dec) ? "Bake" : "Grow";
-    growButton = button(dec.built ? `${verb} again` : verb, () => this.grow(d));
-    growButton.classList.toggle("ed-attention", this.stale(d));
-    actions.appendChild(growButton);
+    if (!grown) {
+      const verb = isMaterialLayer(dec) ? "Bake" : "Grow";
+      growButton = button(dec.built ? `${verb} again` : verb, () => this.grow(d));
+      growButton.classList.toggle("ed-attention", this.stale(d));
+      actions.appendChild(growButton);
+    }
     if (isPainted(dec.kind)) {
       const on = this.painting?.itemId === d.id;
       actions.append(
         button(on ? "Painting…" : "Paint", () => {
           this.painting = { itemId: d.id, radius: this.radius };
           this.host.rebuildInspector();
-        }, "Drag on the rock to paint and right-drag to erase, as many strokes as you like; Enter grows it (again to stop), Esc throws away the strokes since the last Enter."),
+        }, grown
+          ? "Drag on the rock to paint and right-drag to erase: it grows as you paint. Enter or Done stops, Esc throws away the strokes since the brush came on."
+          : "Drag on the rock to paint and right-drag to erase, as many strokes as you like; Enter grows it (again to stop), Esc throws away the strokes since the last Enter."),
       );
-      if (on) actions.appendChild(button("Done", () => this.end(), "Stop painting, keeping the strokes as they are, grown or not."));
+      if (on) actions.appendChild(button("Done", () => this.end(), grown ? "Stop painting, keeping the strokes." : "Stop painting, keeping the strokes as they are, grown or not."));
     }
+    if (!isMaterialLayer(dec)) this.settingsClipboard(actions, d);
     parent.appendChild(actions);
     if (this.painting?.itemId === d.id) {
       const r = fieldRow("brush (m)");
@@ -1003,6 +1052,43 @@ export class DecorationController {
     parent.appendChild(div("ed-hint", isPainted(dec.kind)
       ? `${(dec.strokes ?? []).length} strokes.`
       : "Drag it along its rock: it stays on the rock as it moves."));
+  }
+
+  // Copy parameters / Paste parameters (settingsClipboard.ts): the settings
+  // of one decoration onto another of its kind, in one undo step. The seed,
+  // the place, turn and size and a painted one's strokes stay its own.
+  private settingsClipboard(row: HTMLElement, d: EdItem): void {
+    const dec = d.decoration!;
+    row.appendChild(
+      button("Copy parameters", () => {
+        const now = d.decoration!;
+        copySettings({ kind: now.kind, from: `${decorationLabel(now)} ${now.id}`, settings: { ...(now.settings ?? {}) } });
+        showToast(`Copied the parameters of ${decorationLabel(now).toLowerCase()} ${now.id}.`);
+        this.host.rebuildInspector();
+      }, `Copy this ${decorationLabel(dec).toLowerCase()}'s parameters, to paste onto another.`),
+    );
+    const copied = copiedSettings();
+    const paste = button("Paste parameters", () => {
+      const c = copiedSettings();
+      const now = d.decoration!;
+      if (!c) return;
+      if (c.kind !== now.kind) {
+        showToast(`The copied parameters are a ${DECORATION_LABELS[c.kind].toLowerCase()}'s; this is a ${DECORATION_LABELS[now.kind].toLowerCase()}.`, "warn");
+        return;
+      }
+      this.host.beginAction();
+      const { settings: _s, ...rest } = now;
+      d.decoration = Object.keys(c.settings).length ? { ...rest, settings: { ...c.settings } } : rest;
+      this.host.markDirty();
+      this.host.rebuildInspector();
+    });
+    paste.disabled = !copied || copied.kind !== dec.kind;
+    paste.title = !copied
+      ? "Nothing copied yet: Copy parameters on another decoration first."
+      : copied.kind !== dec.kind
+        ? `The copied parameters are a ${DECORATION_LABELS[copied.kind].toLowerCase()}'s (${copied.from}).`
+        : `Take the parameters copied from ${copied.from}; its seed, place and size stay this one's.`;
+    row.appendChild(paste);
   }
 
   // A bouncy-look mushroom's panel: which of the bouncy mushroom's variants it
@@ -1059,8 +1145,35 @@ export class DecorationController {
       this.host.markDirty();
     }, "Its size against the proportions above, as the gizmo's scale sets it.");
 
+    const actions = div("ed-row");
+    this.settingsClipboard(actions, d);
+    parent.appendChild(actions);
     parent.appendChild(div("ed-hint", "Drawn by the game as a bouncy mushroom is, glowing at the level's Mushroom glow; it bounces nothing. Drag it along its rock: it stays on the rock as it moves."));
   }
+}
+
+// What a grown decoration's panel says: growing, what its last growth came to,
+// or why it did not grow.
+function grownStatus(d: EdDecoration): string {
+  const s = growthStatus(d.id);
+  const parts: string[] = [];
+  if (d.lost) parts.push("LOST: it could not follow its rock's last change. Drag it back onto the rock, or delete it.");
+  if (!growsItself(d)) {
+    parts.push(isPainted(d.kind) && !d.lost ? "Drawn from its old Blender growth until its strokes are found." : "Drawn from its old Blender growth until it is back on its rock.");
+    return parts.join(" ");
+  }
+  if (s.failure) parts.push(`Did not grow: ${s.failure}`);
+  else if (s.last) {
+    // What it has none of is not news (a painted fern's leaves, a decoration's
+    // ivy vines), and would read as a fault.
+    const counts = Object.entries(s.last.stats)
+      .filter(([k, v]) => k !== "triangles" && v > 0)
+      .map(([k, v]) => `${v.toLocaleString()} ${k}`);
+    parts.push(`Grown live: ${[...counts, `${(s.last.stats["triangles"] ?? 0).toLocaleString()} triangles`].join(", ")} in ${Math.round(s.last.ms)} ms.`);
+    if (s.last.warning) parts.push(s.last.warning);
+  } else if (!s.growing) parts.push("Grows once its rock has loaded.");
+  if (s.growing) parts.push("Growing…");
+  return parts.join(" ");
 }
 
 // A bouncy mushroom variant by what sets it apart: "bouncy-mushroom-flat" is Flat.

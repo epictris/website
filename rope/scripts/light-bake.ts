@@ -30,6 +30,7 @@ import { join, relative, resolve } from "node:path";
 import { isLightBakeQuality, LIGHT_BAKE_QUALITIES, LIGHT_BAKE_VERSION, LIGHT_FIELD_FILE, LIGHT_FILE, type LightBakeField, lightBakeHash, lightBakeManifest, lightmapFileName, type LightBakeManifest, type LightBakeResult } from "../src/formation/lightBake";
 import { FORMATION_STORE, META_FILE, ROCK_FILE, type FormationMeta } from "../src/formation/store";
 import { ROOT } from "./blendExport";
+import { writeGrownGlb } from "./grownGlb";
 import { writeMushroomGlb } from "./mushroomGlb";
 import { StepProgress } from "./stepProgress";
 
@@ -99,9 +100,12 @@ console.log(`${TAG} ${hash.slice(0, 12)}: ${manifest.pieces.length} pieces, ${qu
 // never generated, is a level not ready to bake.
 const local = (file: string): string =>
   file.startsWith(`${FORMATION_STORE}/`) ? join(store, file.slice(FORMATION_STORE.length + 1)) : join(ROOT, "public", file);
-// A bouncy mushroom has no file: it is built here (`writeMushroomGlb`).
-const stored = manifest.pieces.filter((p) => p.kind !== "mushroom");
-const absent = [...new Set(stored.map((p) => p.file))].filter((f) => !existsSync(local(f)));
+// A bouncy mushroom has no file: it is built here (`writeMushroomGlb`); nor
+// has a grown decoration, which is grown here on its rock's file
+// (`writeGrownGlb`), so that rock must be there too.
+const stored = manifest.pieces.filter((p) => p.kind !== "mushroom" && p.kind !== "grown");
+const needed = [...stored.map((p) => p.file), ...manifest.pieces.flatMap((p) => (p.grown ? [p.grown.rock] : []))];
+const absent = [...new Set(needed)].filter((f) => !existsSync(local(f)));
 if (absent.length) fail(`${absent.length} file(s) the level draws are not in the store (grow, generate or fetch them first): ${absent.slice(0, 5).join(", ")}`);
 
 const progress = new StepProgress(TAG, [
@@ -150,7 +154,8 @@ function failRun(what: string, r: Run, log: string): never {
 }
 
 // 1. Each drawn file once, however many pieces draw it; each mushroom shape
-// once, built as the renderer builds it.
+// once, built as the renderer builds it; each growth once, grown as the
+// renderer grows it.
 progress.start("prepare", `${new Set(manifest.pieces.map((p) => p.file)).size} files`);
 const glbs = new Map<string, string>();
 for (const p of manifest.pieces) if (!glbs.has(p.file)) glbs.set(p.file, join(scratch, `piece-${glbs.size}.glb`));
@@ -164,6 +169,15 @@ for (const p of manifest.pieces) {
   built.add(p.file);
   await writeMushroomGlb(p.mushroom!, p.mushroomGlow ?? 1, glbs.get(p.file)!);
 }
+const grownFiles = manifest.pieces.filter((p, i, all) => p.kind === "grown" && all.findIndex((q) => q.file === p.file) === i);
+if (grownFiles.length) progress.log(`${TAG} growing ${grownFiles.length} plants`);
+const grownT0 = performance.now();
+for (const p of grownFiles) {
+  const g = await writeGrownGlb(p.grown!, local(p.grown!.rock), glbs.get(p.file)!);
+  // A growth that fails is drawn by the game as nothing, and baked so.
+  if (g.warning) progress.log(`${TAG} ${p.grown!.request.kind} ${p.id}: ${g.warning}`);
+}
+if (grownFiles.length) progress.log(`${TAG} grown in ${((performance.now() - grownT0) / 1000).toFixed(1)}s`);
 
 // 2-4. The scene, the bake and the maps, in Blender. A rock's paint UV side
 // is its build's record, or asked of the rock itself (`paint_side`).
@@ -174,7 +188,8 @@ const pieces = manifest.pieces.map((p) => {
     if (meta.paintMap) extra["side"] = meta.paintMap;
     else extra["rock"] = join(store, p.formation!, ROCK_FILE);
   }
-  if (p.kind === "mushroom") extra["vertex_colour_emission"] = true;
+  // Emission that follows a vertex attribute (light_bake.py `emission_follows`).
+  if (p.kind === "mushroom" || p.kind === "grown") extra["vertex_colour_emission"] = true;
   return { ...p, ...extra };
 });
 writeFileSync(join(scratch, "input.json"), JSON.stringify({

@@ -16,6 +16,7 @@ import * as THREE from "three";
 import type { FormationData } from "../level/levelFormat";
 import { formationServedFile } from "../formation/bundle";
 import { gltfLoader, trackPending } from "./assets";
+import { withDownload } from "./download";
 import { prepareSlateGeometry } from "./formationSlate";
 import { loadExportFile, decodedFile, forgetFiles } from "./exportFiles";
 
@@ -40,12 +41,19 @@ const decodedGeometry = new Map<string, THREE.Object3D | null>();
 
 // The iteration look's file: every mesh folded into the rock's frame and
 // dressed in the slate.
+//
+// Downloaded through the byte store (`withDownload`), as a baked tier is
+// (`loadExportFile`): the request goes out on the call, while the loader's own
+// module is still on its way. Asked straight from the loader, it went out only
+// once `gltfLoader()` had resolved, a task after the scene build that asked
+// for it - on `ball` (48 unbaked rocks, ~95 MB) that put every rock's download
+// behind the 3 s of the editor's first build (trace 2026-11-30).
 function loadGeometryFile(file: string): Promise<THREE.Object3D | null> {
   const cached = geometry.get(file);
   if (cached) return cached;
+  const loading = gltfLoader();
   const p = trackPending(
-    gltfLoader()
-      .then((loader) => loader.loadAsync(file))
+    withDownload(file, 0, (href) => loading.then((loader) => loader.loadAsync(href)))
       .then((gltf) => {
         const root = new THREE.Group();
         root.name = "formation-geometry";

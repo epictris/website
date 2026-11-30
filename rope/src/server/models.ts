@@ -6,15 +6,19 @@
 // and the generated meshes are: that handler knows only the files its watcher
 // has seen at startup, and the directory is kept off the watcher so an export
 // landing while the editor is open reaches no HMR - so a model exported after
-// the server started would otherwise be answered with the page. And NOT
-// cached, unlike those: a model is re-exported in place for as long as it is
-// being worked on, and the loop is "run `just model`, refresh", which a cached
-// mesh would turn into "refresh, see the old one, wonder".
+// the server started would otherwise be answered with the page. And never
+// served stale, unlike those: a model is re-exported in place for as long as
+// it is being worked on, and the loop is "run `just model`, refresh", which a
+// cached mesh would turn into "refresh, see the old one, wonder". So it is
+// revalidated on every load (`no-cache` with its size and time as the
+// validator, storeFile.ts): a re-export is downloaded, an unchanged model is
+// answered 304.
 
-import { createReadStream, existsSync, readdirSync } from "node:fs";
+import { existsSync, readdirSync } from "node:fs";
 import { stat } from "node:fs/promises";
 import { join } from "node:path";
 import type { Connect, Plugin } from "vite";
+import { serveStoreFile } from "./storeFile";
 import { MODEL_ASSETS, MODEL_MESH_FILE, MODEL_META_FILE, MODEL_NAME, MODELS_API, MODELS_DIR } from "../render3d/models";
 
 const MODEL_FILES: Record<string, string> = {
@@ -30,11 +34,7 @@ function modelFiles(root: string): Connect.NextHandleFunction {
     const path = join(root, "public", MODELS_DIR.slice(1), model, file);
     stat(path).then(
       (info) => {
-        res.setHeader("Content-Type", MODEL_FILES[file]!);
-        res.setHeader("Content-Length", info.size);
-        res.setHeader("Cache-Control", "no-store");
-        if (req.method === "HEAD") res.end();
-        else createReadStream(path).on("error", () => res.destroy()).pipe(res);
+        serveStoreFile(req, res, path, info, MODEL_FILES[file]!);
       },
       () => {
         res.statusCode = 404;

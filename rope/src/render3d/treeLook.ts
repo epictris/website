@@ -22,15 +22,27 @@ import type { ContactPulses } from "../engine/contactPulses";
 import type { CollisionObject2D } from "../engine/body";
 import { decorationMushroom, mushroomParameters } from "../level/mushroom";
 import { objectDepth } from "../level/buildBodies";
-import type { DecorationObjectData, LightObjectData } from "../level/levelFormat";
-import { formationDataOf, isBodyNode, poseOfFrame, type DecorationNode, type Frame3D, type FormationNode, type LevelNode, type ModelNode, type Pose3D } from "../level/nodes";
-import { decorationFile, decorationLayerFile, isMaterialLayer, isProcedural, isTextureLayer } from "../formation/decoration";
+import type { DecorationAnchor, DecorationObjectData, LightObjectData } from "../level/levelFormat";
+import { formationDataOf, isBodyNode, lookNodes, poseOfFrame, type DecorationNode, type Frame3D, type FormationNode, type LevelNode, type ModelNode, type Pose3D } from "../level/nodes";
+import {
+  decorationFile,
+  decorationFrame,
+  decorationLayerFile,
+  grownRequest,
+  growsItself,
+  isMaterialLayer,
+  isProcedural,
+  isTextureLayer,
+  type DecorationFrame,
+} from "../formation/decoration";
+import type { GrowRequest, GrowResult } from "../foliage/grow";
 import { decodedFile, loadExportFile, loadModelFile, mountExport } from "./exportFiles";
-import { decodedFormationFile, decorationDelta, formationFile, loadFormationFile } from "./formations";
+import { decodedFormationFile, decorationDelta, formationFile, loadFormationFile, type FormationFile } from "./formations";
+import { grownFor, grownNow, growthKey, lastGrown, requestGrowth, rockMeshOf } from "./growth";
 import { isWaking } from "./glow";
 import type { BakedField } from "./bakedLighting";
 import { loadLevelLight, type LevelLight } from "./levelLight";
-import { approximateGlow, GLOW_LIGHT_RANGE } from "./glowLights";
+import { approximateGlow, type GlowApproximation, type WorldGlow } from "./glowLights";
 import type { BakedLightRef } from "../level/levelFormat";
 import { DEFAULT_LIGHT_Z, type DrivenEmission, type LightRig, type MountedLight } from "./lights";
 import { materialPaintLayer } from "./materialLayers";
@@ -68,6 +80,33 @@ export interface TreeLookOptions {
   // How brightly its bouncy mushrooms glow (`mushroomGlowOf` of
   // `LevelData.mushroomGlow`); absent is 1.
   mushroomGlow?: number;
+  // The level's focal length, mm (`LevelCameraData.focalLength`): the lens
+  // the plants' detail budget is measured with (docs/foliage.md).
+  lens?: number;
+}
+
+// A decoration the game grows (`isGrown`), as mounted: what it grows on, what
+// its growth was last asked for, and what of it is drawn now.
+interface GrownMount {
+  d: DecorationObjectData;
+  rock: FormationFile;
+  frame: DecorationFrame | undefined;
+  inner: THREE.Group;
+  carrier: Carrier;
+  // The growth asked for last, and the one drawn (with where it was grown).
+  asked: string;
+  drawn: { key: string; node: THREE.Object3D; at: DecorationAnchor | undefined; glow: GlowPiece } | null;
+}
+
+// `glow`: what its preview light stands in for, worked out the first time the
+// preview is on (null: it does not glow). The light itself is the scene's
+// pool's (glowLights.ts `GlowLightPool`).
+type GlowPiece = { holder: THREE.Object3D; node: THREE.Object3D; quiet: boolean; glow?: GlowApproximation | null };
+
+// Whether `o` is drawn as far as visibility goes: it and every ancestor shown.
+function shownInWorld(o: THREE.Object3D): boolean {
+  for (let at: THREE.Object3D | null = o; at; at = at.parent) if (!at.visible) return false;
+  return true;
 }
 
 export class TreeLook {
@@ -97,7 +136,11 @@ export class TreeLook {
   // (glowLights.ts): its holder, what landed in it, whether a waking light
   // drives its glow (then it has none of its own to preview), and its light
   // while the preview is on (null: it does not glow).
-  private readonly glowPieces: { holder: THREE.Object3D; node: THREE.Object3D; quiet: boolean; light?: THREE.PointLight | null }[] = [];
+  private readonly glowPieces: GlowPiece[] = [];
+  // The decorations the game grows, by id, and each formation's frame in the
+  // level (`lookNodes`), which a growth reads (`decorationFrame`).
+  private readonly grownMounts = new Map<string, GrownMount>();
+  private readonly formationWorlds = new Map<string, Frame3D>();
   private glowLightsShown = false;
   // A file landing after the look was built: what is drawn changed, which the
   // glass shards' collision is built from.
@@ -113,6 +156,7 @@ export class TreeLook {
     void this.lightLoad?.then((l) => {
       if (!this.disposed) this.light = l;
     });
+    for (const p of lookNodes(nodes)) if (p.node.type === "Formation3D") this.formationWorlds.set(p.node.id, p.world);
     for (const n of nodes) this.build(n, this.root, null);
   }
 
@@ -135,39 +179,37 @@ export class TreeLook {
 
   // The glow-light preview (the editor's "glow lights"): a point light for
   // each glowing decoration and model, derived from its emission
-  // (glowLights.ts), to judge the spill without a bake.
+  // (glowLights.ts), to judge the spill without a bake. The lights are the
+  // scene's (`GlowLightPool`), handed this look's glows by `glowSources`.
   setGlowLightsShown(shown: boolean): void {
     if (shown === this.glowLightsShown) return;
     this.glowLightsShown = shown;
+    if (shown) for (const p of this.glowPieces) this.approximate(p);
+  }
+
+  // Every glowing piece drawn now, in the world, for the preview's lights
+  // (none while the preview is off). A piece in a hidden holder - the look
+  // hidden, a hidden node - lights nothing, as its own light under the
+  // holder did.
+  glowSources(out: WorldGlow[]): void {
+    if (!this.glowLightsShown) return;
     for (const p of this.glowPieces) {
-      if (shown) this.mountGlowLight(p);
-      else {
-        p.light?.removeFromParent();
-        p.light?.dispose();
-        p.light = undefined;
-      }
+      if (!p.glow || !shownInWorld(p.holder)) continue;
+      p.holder.updateWorldMatrix(true, false);
+      out.push({ position: p.glow.position.clone().applyMatrix4(p.holder.matrixWorld), glow: p.glow });
     }
   }
 
   private addGlowPiece(holder: THREE.Object3D, node: THREE.Object3D, carrier: Carrier): void {
     const p = { holder, node, quiet: carrier.waking };
     this.glowPieces.push(p);
-    if (this.glowLightsShown) this.mountGlowLight(p);
+    if (this.glowLightsShown) this.approximate(p);
   }
 
-  private mountGlowLight(p: (typeof this.glowPieces)[number]): void {
-    if (p.quiet || p.light !== undefined) return;
+  private approximate(p: GlowPiece): void {
+    if (p.quiet || p.glow !== undefined) return;
     p.holder.updateWorldMatrix(true, true);
-    const glow = approximateGlow(p.node, p.holder);
-    if (!glow) {
-      p.light = null;
-      return;
-    }
-    const light = new THREE.PointLight(glow.color, glow.intensity, GLOW_LIGHT_RANGE, 2);
-    light.name = "glow-light-preview";
-    light.position.copy(glow.position);
-    p.holder.add(light);
-    p.light = light;
+    p.glow = approximateGlow(p.node, p.holder);
   }
 
   // A rock that has landed wears its lightmap once the bake has loaded.
@@ -376,6 +418,12 @@ export class TreeLook {
         this.mountProceduralDecoration(d, scaled, carrier);
         continue;
       }
+      // An ivy from before 2026-11-30 whose strokes the editor has not yet
+      // carried into the level is drawn from its old export below.
+      if (growsItself(d) && which) {
+        this.mountGrownDecoration(d, n.id, which, scaled, carrier);
+        continue;
+      }
       if (!d.built || isTextureLayer(d)) continue;
       const piece = new THREE.Group();
       piece.name = `decoration:${d.id}`;
@@ -420,6 +468,70 @@ export class TreeLook {
     this.ownMushroom(node);
     this.land(node, inner, carrier, false);
     this.addGlowPiece(inner, node, carrier);
+  }
+
+  // A decoration the game GROWS (docs/foliage.md): grown in a worker on the
+  // rock this look draws, once the rock has landed, from its settings, its
+  // place or its strokes (`requestGrowth`). One already grown with the same
+  // request is drawn at once; while a changed one grows, the last growth of
+  // the same decoration stands in, so an edit never blinks it out.
+  private mountGrownDecoration(d: DecorationObjectData, formation: string, rock: FormationFile, scaled: THREE.Object3D, carrier: Carrier): void {
+    const piece = new THREE.Group();
+    piece.name = `decoration:${d.id}`;
+    piece.userData["pickTag"] = d.id;
+    const inner = new THREE.Group();
+    inner.matrixAutoUpdate = false;
+    piece.add(inner);
+    scaled.add(piece);
+    this.decorationInner.set(d.id, inner);
+    this.objects.set(d.id, piece);
+    const m: GrownMount = { d, rock, frame: decorationFrame(this.formationWorlds.get(formation)), inner, carrier, asked: "", drawn: null };
+    this.grownMounts.set(d.id, m);
+    this.regrow(m);
+  }
+
+  // Ask for the growth `m` stands for now, and draw it (or the nearest thing
+  // to it already grown) as soon as there is one. The request is the light
+  // bake's too (`grownRequest`).
+  private regrow(m: GrownMount): void {
+    const request = grownRequest(m.d, this.opts.lens);
+    const key = growthKey(m.rock.file, m.frame, request);
+    if (key === m.asked) return;
+    m.asked = key;
+    const now = grownNow(key);
+    if (now !== undefined) {
+      if (now) this.drawGrowth(m, key, now, request.at);
+      return;
+    }
+    const last = lastGrown(m.d.id);
+    if (last && !m.drawn) this.drawGrowth(m, last.key, last.result, (JSON.parse(last.key) as [string, unknown, GrowRequest])[2].at);
+    const ask = (loaded: THREE.Object3D | null): void => {
+      if (!loaded || this.disposed) return;
+      void requestGrowth({ id: m.d.id, rockKey: m.rock.file, rock: () => rockMeshOf(loaded), ...(m.frame ? { frame: m.frame } : {}), request }).then((r) => {
+        if (r && !this.disposed && m.asked === key && this.grownMounts.get(m.d.id) === m) this.drawGrowth(m, key, r, request.at);
+      });
+    };
+    const ready = decodedFormationFile(m.rock);
+    if (ready !== undefined) ask(ready);
+    else void loadFormationFile(m.rock).then(ask);
+  }
+
+  private drawGrowth(m: GrownMount, key: string, result: GrowResult, at: DecorationAnchor | undefined): void {
+    if (m.drawn?.key === key) return;
+    const late = m.drawn !== null;
+    if (m.drawn) {
+      m.drawn.node.removeFromParent();
+      const i = this.glowPieces.indexOf(m.drawn.glow);
+      if (i >= 0) this.glowPieces.splice(i, 1);
+    }
+    const node = mountExport(grownFor(key, result, `${m.d.kind} ${m.d.id}`));
+    m.inner.matrix.copy(decorationDelta(m.d, at));
+    m.inner.matrixWorldNeedsUpdate = true;
+    this.land(node, m.inner, m.carrier, late);
+    const glow: GlowPiece = { holder: m.inner, node, quiet: m.carrier.waking };
+    this.glowPieces.push(glow);
+    if (this.glowLightsShown) this.approximate(glow);
+    m.drawn = { key, node, at, glow };
   }
 
   // What a built mushroom's meshes own, freed with the look.
@@ -511,7 +623,17 @@ export class TreeLook {
       for (const n of list) {
         if (n.type === "Decoration3D") {
           const inner = this.decorationInner.get(n.id);
-          if (inner) {
+          const grown = this.grownMounts.get(n.id);
+          if (grown) {
+            // Carried along at once by its turn and size about where its
+            // drawn growth stands, and grown again where it stands now.
+            grown.d = decorationData(n, formation);
+            if (grown.drawn) {
+              grown.inner.matrix.copy(decorationDelta(grown.d, grown.drawn.at));
+              grown.inner.matrixWorldNeedsUpdate = true;
+            }
+            this.regrow(grown);
+          } else if (inner) {
             inner.matrix.copy(decorationDelta(decorationData(n, formation)));
             inner.matrixWorldNeedsUpdate = true;
           }
@@ -546,12 +668,12 @@ export class TreeLook {
     for (const m of this.ownedMaterials) m.dispose();
     this.ownedMaterials.length = 0;
     this.lit.length = 0;
-    for (const p of this.glowPieces) p.light?.dispose();
     this.glowPieces.length = 0;
     this.holders.length = 0;
     this.mushrooms.length = 0;
     this.objects.clear();
     this.decorationInner.clear();
+    this.grownMounts.clear();
     this.modelHolders.clear();
     this.root.removeFromParent();
     this.root.clear();

@@ -188,3 +188,81 @@ function pixelsOf(image: CanvasImageSource | { data: ArrayLike<number>; width: n
   ctx.drawImage(src, 0, 0, w, h);
   return { data: ctx.getImageData(0, 0, w, h).data, width: w, height: h };
 }
+
+// THE PREVIEW'S LIGHTS ARE A FIXED POOL, not one light per glowing piece.
+//
+// three writes the number of point lights into every lit program (its
+// light loop is unrolled once per light) and keys the program by it, so
+// each light added or removed relinks EVERY material, in every pass that
+// draws it: the frame, the ball's probe and the pool's mirror. With a light
+// per piece, each piece landing during a load was one such relink of the
+// whole scene, at ~300 ms a program once ~34 lights are unrolled in it
+// (2026-11-30, Tris's editor on `ball`: four of them, ~40 s frozen after a
+// refresh; and a regrow of a glowing plant was two more).
+//
+// So the preview holds `GLOW_PREVIEW_LIGHTS` lights for as long as it is on,
+// and gives them each frame to the glowing pieces whose reach is in view,
+// nearest the eye first; a light with no piece is at intensity 0, which three
+// still counts (so the programs stay as they are) and lightReach.ts skips.
+// The programs are linked once, when the preview is turned on, and the driver
+// keeps them from load to load. What it costs: past that many pieces in view,
+// the ones farthest from the eye light nothing.
+//
+// In view, not merely near: chosen by distance to the eye alone, 8 lights
+// went to pieces beside and behind the camera, and a glowing plant in the
+// middle of Tris's view lit nothing (A/B against every piece lit,
+// 2026-11-30).
+export const GLOW_PREVIEW_LIGHTS = 16;
+
+// A glowing piece's light in the world: its place, and the light it stands
+// in for (its colour and intensity, from `approximateGlow`).
+export interface WorldGlow {
+  position: THREE.Vector3;
+  glow: GlowApproximation;
+}
+
+export class GlowLightPool {
+  readonly root = new THREE.Group();
+  private readonly lights: THREE.PointLight[] = [];
+  private readonly order: { glow: WorldGlow; distance: number }[] = [];
+  private readonly reach = new THREE.Sphere();
+
+  constructor() {
+    this.root.name = "glow-light-preview";
+    for (let i = 0; i < GLOW_PREVIEW_LIGHTS; i++) {
+      const light = new THREE.PointLight(0xffffff, 0, GLOW_LIGHT_RANGE, 2);
+      light.name = "glow-light-preview";
+      this.lights.push(light);
+      this.root.add(light);
+    }
+  }
+
+  // Give the lights to the `glows` whose reach meets `view`, nearest `eye`
+  // first, the rest to nothing.
+  assign(glows: readonly WorldGlow[], eye: THREE.Vector3, view: THREE.Frustum): void {
+    const order = this.order;
+    order.length = 0;
+    const reach = this.reach;
+    reach.radius = GLOW_LIGHT_RANGE;
+    for (const glow of glows) {
+      reach.center.copy(glow.position);
+      if (view.intersectsSphere(reach)) order.push({ glow, distance: glow.position.distanceToSquared(eye) });
+    }
+    order.sort((a, b) => a.distance - b.distance);
+    this.lights.forEach((light, i) => {
+      const at = order[i]?.glow;
+      if (!at) {
+        light.intensity = 0;
+        return;
+      }
+      light.position.copy(at.position);
+      light.color.copy(at.glow.color);
+      light.intensity = at.glow.intensity;
+    });
+  }
+
+  dispose(): void {
+    for (const light of this.lights) light.dispose();
+    this.root.removeFromParent();
+  }
+}

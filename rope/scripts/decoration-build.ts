@@ -27,7 +27,7 @@
 import { spawnSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
-import { decorationHash, isMaterialLayer, isTextureLayer, materialOf, type DecorationRequest } from "../src/formation/decoration";
+import { decorationHash, isGrown, isMaterialLayer, isTextureLayer, materialOf, type DecorationRequest } from "../src/formation/decoration";
 import { MaterialMask, rasterizePaintUv, MASK_SIDE } from "../src/formation/materialMask";
 import { materialLibraryFile } from "../src/formation/materialLayer";
 import { sha256Bytes } from "../src/formation/sha256";
@@ -45,6 +45,9 @@ const fail = (msg: string): never => {
 const file = process.argv[2] ?? fail("usage: bun run scripts/decoration-build.ts <request.json> [--force]");
 const request = JSON.parse(readFileSync(file, "utf8")) as DecorationRequest;
 if (!FORMATION_HASH.test(request.host)) fail(`no host build ${request.host}`);
+// Plants and ivy are grown by the game itself since 2026-11-30 (src/foliage/,
+// docs/foliage.md): nothing is built for one here.
+if (isGrown(request.kind)) fail(`a ${request.kind} is grown by the game (src/foliage/), not built here`);
 const storeAt = process.argv.indexOf("--store");
 const store = storeAt === -1 ? join(ROOT, "public", "generated") : process.argv[storeAt + 1]!;
 const layer = isTextureLayer(request);

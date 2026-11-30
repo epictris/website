@@ -769,6 +769,12 @@ export function pendingAssets(): string[] {
   return [...pending.values()];
 }
 
+// Whether anything is: asked once a frame (the editor's ▶ Test prebuild waits
+// for a level's load to settle), so it allocates nothing.
+export function assetsInFlight(): boolean {
+  return pending.size > 0;
+}
+
 // Resolves when nothing is in flight. Loops rather than awaiting once, because
 // one load starts another: a prop's own textures are fetched by the GLTF loader
 // while the mesh promise is still settling.
@@ -1154,7 +1160,45 @@ export interface RawAsset {
 // flipbook (Cebbi's "Animated Water Normal Map", Pixel-Furnace) and the foam
 // mask `scripts/bake-foam.ts` baked, and the river study's port draws its
 // ripples from a spectrum it generates (render3d/waterLook.ts).
-export const RAW_ASSETS: Record<string, RawAsset> = {};
+//
+// Since 2026-11-30 the leaf atlases the game's own plants are cut from
+// (docs/foliage.md): the plants are grown in the game (src/foliage/), so their
+// atlases are no longer packed into a Blender export but drawn from here.
+// Each is the add-on's drawn sheet in `assets-src/scenes/textures/` through
+// `assets:optimize-texture --map base` (alpha kept exactly), at the size the
+// export shipped it: the foliage atlas at 2048 (encode-textures.mjs's foliage
+// rule), the ivy's at their own 1024.
+export const RAW_ASSETS: Record<string, RawAsset> = {
+  // `--size 2048`. Every painted leaf, frond and sprig of the plants
+  // (tools/blender/foliage/library.py packs karin-lu's four sheets).
+  "foliage-atlas": {
+    file: "/textures/foliage-atlas-v1.webp",
+    sha256: "3509f688eb069f3fbbf7bd7f36a1f07df5d24c0a593934d07cbb3c372f7b5193",
+    bytes: 217886,
+    source: "https://github.com/karin-lu/website (branch blender-background-editor, foliage sheets), packed by tools/blender/foliage/library.py",
+    author: "karin-lu",
+    license: "contributor's own artwork, used with permission",
+  },
+  // `--size 1024`. The ivy's leaf cards and its clump cards
+  // (tools/blender/ivy/mesh_io.py draws both from the painted stamp sheet
+  // `ivy-leaf-stamps.png`).
+  "ivy-cutout-atlas": {
+    file: "/textures/ivy-cutout-atlas-v7.webp",
+    sha256: "252563f5499d1fef3bcc79835e2519ec844a6c8297522eb8a5a0bea6994a42ee",
+    bytes: 170448,
+    source: "assets-src/scenes/textures/ivy-leaf-stamps.png, drawn by tools/blender/ivy/mesh_io.py",
+    author: "Tristan Bray",
+    license: "own artwork",
+  },
+  "ivy-clump-atlas": {
+    file: "/textures/ivy-clump-atlas-v3.webp",
+    sha256: "81edce30c8181aae557f5959880bd12c6883df904f130c212e73552c2ee2f38d",
+    bytes: 290414,
+    source: "assets-src/scenes/textures/ivy-leaf-stamps.png, drawn by tools/blender/ivy/mesh_io.py",
+    author: "Tristan Bray",
+    license: "own artwork",
+  },
+};
 
 // A captured sky, as an equirectangular high-dynamic-range image: what a level
 // can be lit BY, in place of the sky `environment.ts` generates from its own

@@ -82,6 +82,7 @@ import { ancestors, bodyAbove, canParent, childrenOf, descendants, freeName, isB
 import { World } from "../engine/world";
 import { wrapAngle } from "../engine/mathf";
 import { MASK_ALL, RigidBody2D } from "../engine/body";
+import { growsItself, isGrown, isPainted } from "../formation/decoration";
 import {
   CUSTOM_MATERIAL,
   DEFAULT_DENSITY,
@@ -1697,7 +1698,7 @@ export function modelFromTree(source: LevelTree): EdModel {
         const item = add({ ...blankItem("scene", "decoration", id), shape: { kind: "rect", w: MODEL_MARK / 2, h: MODEL_MARK / 2 }, decoration });
         const rock = rockId ? edTree.nodes.get(rockId) : undefined;
         if (rock) {
-          const at = decoration.onRock ?? decoration.anchor;
+          const at = decoration.onRock;
           item.pos = rock.pos.add(new Vec2(at.p[0], -at.p[1]).rotated(rock.rot));
           item.rot = 0;
         }
@@ -3024,8 +3025,17 @@ function itemFields(
     }
     case "Decoration3D": {
       if (!i.decoration) return {};
-      const { strokes: _s, id: _id, formation: _f, ...d } = i.decoration;
-      return d;
+      const { strokes, id: _id, formation: _f, built, ...d } = i.decoration;
+      // A kind the game grows (docs/foliage.md) has nothing built to name,
+      // and a painted one's strokes are what it grows from, so they go in the
+      // level rather than the paint sidecar. One still drawn from its export
+      // from before 2026-11-30 (`growsItself`: an ivy whose strokes are not
+      // found yet, a lost one) keeps its `built`.
+      if (isGrown(d.kind)) {
+        const live = growsItself({ ...d, ...(strokes ? { strokes } : {}), ...(built ? { built } : {}) });
+        return { ...d, ...(isPainted(d.kind) && strokes?.length ? { strokes } : {}), ...(!live && built ? { built } : {}) };
+      }
+      return { ...d, ...(built ? { built } : {}) };
     }
     case "CameraRegion2D":
       return cameraRegionFields(i);
