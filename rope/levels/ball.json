@@ -10,8 +10,8 @@
     "zOffset": 0
   },
   "bakedLight": {
-    "hash": "3d42e1defb4bd2d9673cb35b2996f5da838aa292c7b7b191e4685eedd13aa42a",
-    "quality": "preview"
+    "hash": "a222bc04f9ca2a2eaf8a357574012fadffdd18dbbe4492978cae5940dae6083f",
+    "quality": "final"
   },
   "mushroomGlow": 0.25,
   "nodes": [
@@ -12186,162 +12186,6 @@
         },
         {
           "type": "Decoration3D",
-          "id": "mushroom-ob7b6",
-          "name": "Mushroom5",
-          "kind": "mushroom",
-          "onRock": {
-            "p": [
-              7971.440391558879,
-              10.995374221923049,
-              -611.7533055715536
-            ],
-            "n": [
-              -0.8452186595194287,
-              0.13445970515470598,
-              0.5172291612910952
-            ]
-          },
-          "lost": true,
-          "seed": 979569272,
-          "settings": {
-            "kind": "MUSHROOM",
-            "paint_tint": 0.6000000238418579,
-            "vine_length": 0.8500000238418579,
-            "vine_radius": 0.00800000037997961,
-            "cling": 0.4000000059604645,
-            "bend": 0.550000011920929,
-            "leaf_spacing": 0.14000000059604645,
-            "vine_leaf_size": 0.10000000149011612,
-            "leaf_angle": 58,
-            "variation": 0.3499999940395355,
-            "natural": true,
-            "variety": "PAINTED",
-            "fronds": 18,
-            "fern_length": 0.44999998807907104,
-            "length_var": 0.30000001192092896,
-            "droop": 0.550000011920929,
-            "spread": 50,
-            "lean": 0.550000011920929,
-            "fold": 0.550000011920929,
-            "twist": 0.30000001192092896,
-            "croziers": 2,
-            "pinnae": 12,
-            "leaflets": 0,
-            "fern_leaf_size": 0.800000011920929,
-            "leaf_curve": 0.5,
-            "leaf_form": "SMOOTH",
-            "mirror_pairs": true,
-            "leaf_variation": 0.30000001192092896,
-            "mushroom_form": "CAP",
-            "cluster_count": 6,
-            "cluster_radius": 0.38999998569488525,
-            "bio_size": 0.11999999731779099,
-            "bio_height": 0.3799999952316284,
-            "bio_variation": 0.44999998807907104,
-            "shape_variation": 0.699999988079071,
-            "surface_detail": 0.699999988079071,
-            "cap_dome": 0.3199999928474426,
-            "orb_stalk": 0.6499999761581421,
-            "glow_strength": 2.5,
-            "glow_kind": "GROVE",
-            "glow_palette": "PASTEL",
-            "glow_detail": "0",
-            "glow_collisions": true,
-            "glow_edits": "",
-            "glow_items": 0,
-            "glow_remaining": 0,
-            "glow_dropped": 0,
-            "triangles": 1694,
-            "leaves": 0,
-            "parts": 5,
-            "build_ms": 158.66146850585938,
-            "glow_mushroom_count": 14,
-            "glow_mushroom_spread": 0.3199999928474426,
-            "glow_mushroom_depth": 0.6000000238418579,
-            "glow_mushroom_size": 0.550000011920929,
-            "glow_mushroom_sizeVariety": 0.75,
-            "glow_mushroom_heightVariety": 0.3499999940395355,
-            "glow_mushroom_lean": 0.6000000238418579,
-            "glow_mushroom_bend": 0.5,
-            "glow_mushroom_capVariety": 0.6000000238418579,
-            "glow_mushroom_dome": 0.41999998688697815,
-            "glow_mushroom_domeVariety": 0.800000011920929,
-            "glow_mushroom_flare": 0.10000000149011612,
-            "glow_mushroom_flareVariety": 0.699999988079071,
-            "glow_mushroom_separation": 1,
-            "glow_mushroom_tilt": 0.4000000059604645,
-            "glow_mushroom_spots": 0.699999988079071,
-            "glow_mushroom_spotSize": 1,
-            "glow_mushroom_glow": 1,
-            "glow_mushroom_mound": 0.5,
-            "glow_lantern_count": 5,
-            "glow_lantern_spread": 0.44999998807907104,
-            "glow_lantern_depth": 0.6000000238418579,
-            "glow_lantern_size": 0.699999988079071,
-            "glow_lantern_sizeVariety": 0.44999998807907104,
-            "glow_lantern_arch": 0.6000000238418579,
-            "glow_lantern_bulbSize": 1,
-            "glow_lantern_bulbLength": 1.2999999523162842,
-            "glow_lantern_ribs": 8,
-            "glow_lantern_leaves": 3,
-            "glow_lantern_glow": 1,
-            "glow_fern_count": 2,
-            "glow_fern_spread": 0.5,
-            "glow_fern_depth": 0.6000000238418579,
-            "glow_fern_size": 0.5,
-            "glow_fern_sizeVariety": 0.3499999940395355,
-            "glow_fern_fronds": 9,
-            "glow_fern_tilt": 0.550000011920929,
-            "glow_fern_droop": 0.5,
-            "glow_fern_curl": 0.30000001192092896,
-            "glow_fern_leaflets": 14,
-            "glow_fern_width": 1,
-            "glow_fern_glow": 1,
-            "glow_reed_count": 3,
-            "glow_reed_spread": 0.44999998807907104,
-            "glow_reed_depth": 0.6000000238418579,
-            "glow_reed_size": 0.699999988079071,
-            "glow_reed_sizeVariety": 0.3499999940395355,
-            "glow_reed_blades": 11,
-            "glow_reed_lean": 0.3499999940395355,
-            "glow_reed_width": 1,
-            "glow_reed_orbs": 0.4000000059604645,
-            "glow_reed_orbSize": 1,
-            "glow_reed_glow": 1,
-            "glow_grove_mushrooms": 12,
-            "glow_grove_lanterns": 3,
-            "glow_grove_ferns": 2,
-            "glow_grove_reeds": 2,
-            "glow_grove_size": 0.550000011920929,
-            "glow_grove_width": 1,
-            "glow_grove_depth": 0.6000000238418579,
-            "glow_grove_capVariety": 0.6000000238418579,
-            "glow_grove_dome": 0.41999998688697815,
-            "glow_grove_flare": 0.10000000149011612,
-            "glow_grove_tilt": 0.4000000059604645,
-            "glow_grove_spots": 0.699999988079071,
-            "glow_grove_glow": 1,
-            "glow_grove_mound": 0.5
-          },
-          "built": {
-            "hash": "2410ae7309271a6ff2d98ab8df3bc76a3c592acd1b0d0bc9cd15755fc2a4f536",
-            "host": "04fde13b1ebabc731afe35ece2d6bfb10631a1a5fd7960ef2ce7ce4de0cf4937",
-            "at": {
-              "p": [
-                7971.4404,
-                10.9954,
-                -611.7533
-              ],
-              "n": [
-                -0.845219,
-                0.13446,
-                0.517229
-              ]
-            }
-          }
-        },
-        {
-          "type": "Decoration3D",
           "id": "bouncy-d69kq",
           "name": "Bouncy",
           "kind": "bouncy",
@@ -19485,40 +19329,40 @@
           "of": [
             {
               "prim": "mesh",
-              "file": "719ecf7512fe32f32c549e9b14dbd9a0e45cb8ce7efea71fa7bba3a8d6d79618.bin"
+              "file": "f20dabeac5b276c3bbc12274b0576d35b61593c8f24478017299efe061dc8452.bin"
             }
           ]
         }
       },
       "built": {
-        "hash": "ac7f6657dbbcc3dbf0e0494d0cf8884418e677c3c10a5cd92074892622788d26",
-        "front": 4.0079,
+        "hash": "cc67da28040937019fa7f697ff17f25d1e66acc0e5aaf9e752bf9f6cb7a042ed",
+        "front": 4.0306,
         "generatorHash": "de7feae439e3d283d6ee235bd07d499a99e3e536728f7163d4e6b4369d98a559",
         "recipeVersion": 2,
         "tiers": [
           {
-            "triangles": 80715,
+            "triangles": 103897,
             "colour": 2048,
             "normal": 1024,
-            "bytes": 3137044
+            "bytes": 3780720
           },
           {
-            "triangles": 54226,
+            "triangles": 72478,
             "colour": 1024,
             "normal": 512,
-            "bytes": 2638388
+            "bytes": 3384456
           },
           {
-            "triangles": 54226,
+            "triangles": 72478,
             "colour": 512,
             "normal": 256,
-            "bytes": 2463448
+            "bytes": 3214236
           },
           {
-            "triangles": 54226,
+            "triangles": 72478,
             "colour": 256,
             "normal": 128,
-            "bytes": 2380528
+            "bytes": 3131940
           }
         ]
       },

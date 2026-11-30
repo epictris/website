@@ -9,12 +9,17 @@
 // in scripts/foliage-parity/ (they need Blender), and is judged by eye in the
 // editor. These cases hold the port's contract, not its numbers.
 
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import * as THREE from "three";
 import { GROWN_KINDS } from "../src/formation/decoration";
+import type { GrownBakeSource } from "../src/formation/lightBake";
 import { grow, prepareHost, settingsReader, type GrowRequest, type GrowResult, type RockMesh } from "../src/foliage/grow";
 import { V } from "../src/foliage/vec";
 import schemaJson from "../src/level/decorationSchema.json";
 import type { DecorationKind, DecorationSettings } from "../src/level/levelFormat";
+import { writeGrownGlb } from "./grownGlb";
 
 let failed = 0;
 let passed = 0;
@@ -162,6 +167,26 @@ for (const kind of GROWN_KINDS) {
   const plain = grow(host, requestFor("fern"));
   const turned = grow(prepareHost(ROCK, { m: [1, 0, 0, 0, 1, 0, 0, 0, 1], z: 0.5 }), requestFor("fern"));
   check("a frame in front of the plane changes nothing", same(plain, turned));
+}
+
+// A growth that fails still goes to the light bake (`writeGrownGlb`): its
+// empty scene must be a glb Blender's importer takes, whose every buffer has
+// the integer `byteLength` the glTF spec requires. Four mushrooms that did not
+// grow wrote `buffers: [{}]` and failed the whole bake (2026-11-30).
+{
+  const dir = mkdtempSync(join(tmpdir(), "foliage-empty-"));
+  try {
+    const path = join(dir, "empty.glb");
+    const grown = { rock: "/generated/none/tier-0.glb", rockBytes: 0, generatorHash: "", request: requestFor("mushroom") };
+    const stats = await writeGrownGlb(grown satisfies GrownBakeSource, join(dir, "no-rock.glb"), path);
+    check("a growth that fails says why", stats.parts === 0 && !!stats.warning?.startsWith("did not grow"), JSON.stringify(stats));
+    const glb = readFileSync(path);
+    const json = JSON.parse(glb.subarray(20, 20 + glb.readUInt32LE(12)).toString("utf8")) as { buffers?: { byteLength?: unknown }[] };
+    const bad = (json.buffers ?? []).filter((b) => !Number.isInteger(b.byteLength) || (b.byteLength as number) < 1);
+    check("a growth that fails writes a valid empty glb", bad.length === 0, JSON.stringify(json.buffers));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 }
 
 console.log(`${passed} passed, ${failed} failed`);

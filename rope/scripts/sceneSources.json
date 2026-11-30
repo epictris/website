@@ -3,6 +3,34 @@
     "sha256": "4e409f93105b6eed2abc6f4df84a8eaf036c1f74cb1e580a9cb3c459d0d54242",
     "bytes": 250811
   },
+  "models/mine-oil-lantern.blend": {
+    "sha256": "ad84f9f951a6caed61704596fe8b85cc7e4c970f93f50db1462de46b555f1fd4",
+    "bytes": 169898
+  },
+  "models/mine-rail-missing-sleepers-a.blend": {
+    "sha256": "7930eb2886da82efa09c3350ce6c4c963b6197e7cd29a75d31948562198fbd80",
+    "bytes": 2413989
+  },
+  "models/mine-rail-missing-sleepers-b.blend": {
+    "sha256": "5e69306d921dc78ca82a255891fdc09da35affa1b0bbc435e10c738d575fb646",
+    "bytes": 2393714
+  },
+  "models/mine-rail-missing-sleepers-c.blend": {
+    "sha256": "8c70f96ea59a347700379a36bbe4a0cba03581849da2e74517c76f83c4688047",
+    "bytes": 2428699
+  },
+  "models/mine-rail-single-sleeper-a.blend": {
+    "sha256": "0d4c9bb24df20ea49370125477642b16aeafc32fd12385e838f06cbfc409de49",
+    "bytes": 1660067
+  },
+  "models/minecart-no-left-wheels.blend": {
+    "sha256": "329bd84deb11b500ce509182bdff49a53bbba28725d16036ca491a813c80720c",
+    "bytes": 1004262
+  },
+  "models/minecart.blend": {
+    "sha256": "6b499ad6507e7d6709bf33cbd92ffa94dadd6af69dab97fbe4ce6f2e5bcb7fe5",
+    "bytes": 1244176
+  },
   "scenes/grotto.blend": {
     "sha256": "a90c0d5b1ec7956338da7ccd8890df6a447fb2ec204ac3b91c9d6922493e080f",
     "bytes": 8671379
@@ -12,8 +40,8 @@
     "bytes": 88527
   },
   "scenes/river.blend": {
-    "sha256": "e9f330a83260a0cae74c0e4799c220acb1cbe1da95dc8f6adfd1d771bbf768b9",
-    "bytes": 210682524
+    "sha256": "b221730fc142f32de821db46e68cd43aeee4be425ed5e7808de70b253e33bd4f",
+    "bytes": 250023448
   },
   "scenes/textures/foliage-components-v3.png": {
     "sha256": "bbd46bc1aa504c2857fc2d38853584daad04b2007bc69c36e55d9f3309a10296",

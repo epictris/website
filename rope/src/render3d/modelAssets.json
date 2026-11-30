@@ -3,5 +3,40 @@
     "sha256": "6f3ed19810918456e8ada7de448265c792b763fa18dfff0049ad69c73840da9e",
     "bytes": 164984,
     "credits": []
+  },
+  "mine-oil-lantern": {
+    "sha256": "33cfc37bbf16494aa8119e87b39d017b5cb45605aadbdf47661058592a064d44",
+    "bytes": 199608,
+    "credits": []
+  },
+  "mine-rail-missing-sleepers-a": {
+    "sha256": "ffb9a84f3d1a214fd2e2c07e8d5b695555e9cad26e6a25f472add7513be14dfc",
+    "bytes": 156212,
+    "credits": []
+  },
+  "mine-rail-missing-sleepers-b": {
+    "sha256": "893b59ff82a21f5045ff6cd59dfd7fb607a31595d48c56bc768565127f037a67",
+    "bytes": 156696,
+    "credits": []
+  },
+  "mine-rail-missing-sleepers-c": {
+    "sha256": "27f7b915ee5ff624ee6092ec874c1d2ae438304b59efcee5c214a922555b70d9",
+    "bytes": 165496,
+    "credits": []
+  },
+  "mine-rail-single-sleeper-a": {
+    "sha256": "c2cccdb13a6fa9af248dd1a4b45f2bc8411cc4032ca39001fcc1f27444e6c7f1",
+    "bytes": 97524,
+    "credits": []
+  },
+  "minecart": {
+    "sha256": "620f0ee5cc27023c32ad3f13cc3e8fec1127837f244f866b9b4239e6e723a0d4",
+    "bytes": 1874932,
+    "credits": []
+  },
+  "minecart-no-left-wheels": {
+    "sha256": "4a4666a743a6c705d1e47b9737d9e6189f9ffc9820b464989b9c3339a3a2ded3",
+    "bytes": 1337584,
+    "credits": []
   }
 }

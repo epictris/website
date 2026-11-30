@@ -44,7 +44,7 @@
 // glTF's v runs down from the top row, so v is flipped; a generator's own
 // image (`GrownImage`, rows bottom first) is written top row first to match.
 
-import { Document, NodeIO, Primitive, TextureInfo, type Texture } from "@gltf-transform/core";
+import { type Buffer as GltfBuffer, Document, NodeIO, Primitive, TextureInfo, type Texture } from "@gltf-transform/core";
 import { ALL_EXTENSIONS, KHRMaterialsEmissiveStrength } from "@gltf-transform/extensions";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -222,12 +222,16 @@ export async function writeGrownGlb(g: GrownBakeSource, rockPath: string, path: 
     warning = `did not grow: ${err instanceof Error ? err.message : String(err)}`;
   }
   const doc = new Document();
-  const buffer = doc.createBuffer();
+  // Made with the first accessor: a growth with no parts writes no buffer,
+  // as an empty buffer is written without its required `byteLength` and
+  // Blender's importer refuses the file (the light bake failed on a mushroom
+  // that did not grow, 2026-11-30).
+  let buffer: GltfBuffer | undefined;
   const strength = doc.createExtension(KHRMaterialsEmissiveStrength);
   const scene = doc.createScene(g.request.kind);
   // The growth's arrays are its own (never shared memory).
   const accessor = (array: Float32Array | Uint32Array, type: "VEC4" | "VEC3" | "VEC2" | "SCALAR") =>
-    doc.createAccessor().setBuffer(buffer).setType(type).setArray(array as Float32Array<ArrayBuffer> | Uint32Array<ArrayBuffer>);
+    doc.createAccessor().setBuffer((buffer ??= doc.createBuffer())).setType(type).setArray(array as Float32Array<ArrayBuffer> | Uint32Array<ArrayBuffer>);
   const textures = new Map<string, Texture>();
   const texture = async (key: string, png: () => Promise<Uint8Array>): Promise<Texture> => {
     let t = textures.get(key);
