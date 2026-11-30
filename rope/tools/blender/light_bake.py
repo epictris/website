@@ -60,6 +60,91 @@ MIN_MAP = 128
 EMITTER_TRIANGLES = 2000
 
 
+def add_lamps(lamps):
+    """The level's BAKED lights (src/formation/lightBake.ts `LightBakeLamp`),
+    each a Cycles point lamp standing where the game's light rig would hang
+    it, as bright and as far-reaching as three draws it:
+
+    - 4 pi `intensity` watts: a Cycles point lamp of P watts puts P / (4 pi
+      d^2) on a surface d away, three's point light of I candela I / d^2, and
+      the diffuse pass this bake writes is that irradiance over pi, which the
+      game multiplies back (bakedLighting.ts `wearLightmap`). No emission gain:
+      the gain is what glowing surfaces cast over what they show, and a lamp
+      shows nothing;
+    - three's range window, (1 - (d / range)^4)^2 clamped to 0..1, on its
+      strength, d the lamp's ray length (none at range 0, three's "no
+      cutoff");
+    - a point (radius 0): the game's light is one.
+
+    Measured (test_light_bake.py `lamp_calibration`): 1 cd at 1 m bakes 1 / pi,
+    and at a 1.5 m range 0.644 of it. Returns the lamp objects; each is tagged
+    `game_baked_lamp`, which emission_bake.py's every-lamp-hidden rule
+    leaves lit, and `light_piece` for the rock cache."""
+    out = []
+    for lamp in lamps:
+        data = bpy.data.lights.new(f"lamp {lamp['id']}", "POINT")
+        data.energy = 4 * np.pi * float(lamp["intensity"])
+        data.color = tuple(float(c) for c in lamp["color"])
+        data.shadow_soft_size = 0
+        data.use_soft_falloff = False
+        reach = float(lamp["range"])
+        if reach > 0:
+            window_falloff(data, reach)
+        ob = bpy.data.objects.new(f"lamp {lamp['id']}", data)
+        x, y, z = (float(v) for v in lamp["position"])
+        ob.location = GLTF_TO_BLENDER @ Vector((x, y, z))
+        ob["game_baked_lamp"] = True
+        ob["light_piece"] = lamp["id"]
+        ob["light_range"] = reach
+        bpy.context.scene.collection.objects.link(ob)
+        out.append(ob)
+    return out
+
+
+def window_falloff(light, reach):
+    """Multiply `light`'s strength by three's distance window,
+    clamp(1 - (d / reach)^4, 0, 1)^2, d its ray length (Light Path), so the
+    lamp ends where the game's light does."""
+    light.use_nodes = True
+    nt = light.node_tree
+    emission = next(n for n in nt.nodes if n.type == "EMISSION")
+    path = nt.nodes.new("ShaderNodeLightPath")
+
+    def math(op, a=None, b=None, clamp=False):
+        n = nt.nodes.new("ShaderNodeMath")
+        n.operation = op
+        n.use_clamp = clamp
+        for socket, v in ((n.inputs[0], a), (n.inputs[1], b)):
+            if isinstance(v, (int, float)):
+                socket.default_value = v
+            elif v is not None:
+                nt.links.new(v, socket)
+        return n.outputs[0]
+
+    ratio = math("DIVIDE", path.outputs["Ray Length"], reach)
+    fourth = math("POWER", ratio, 4)
+    inside = math("SUBTRACT", 1, fourth, clamp=True)
+    nt.links.new(math("POWER", inside, 2), emission.inputs["Strength"])
+
+
+def lamp_boxes(lamps, margin=None):
+    """A Blender-space box per lamp: `margin` metres round it, or (None) as
+    far as it lights (`lamp_reach`)."""
+    out = []
+    for ob in lamps:
+        p = np.array(tuple(ob.location))
+        m = lamp_reach(ob) if margin is None else margin
+        out.append((p - m, p + m))
+    return out
+
+
+def lamp_reach(ob):
+    """How far a baked lamp lights, metres: its range, or LIGHTMAP_REACH for
+    one with none."""
+    reach = ob.get("light_range", 0)
+    return float(reach) if reach and reach > 0 else LIGHTMAP_REACH
+
+
 def simplify_emitters(emitters, log, budget=EMITTER_TRIANGLES):
     """Every glowing mesh of the bake's scene - a bouncy mushroom, a patch of
     glowing decoration, an emissive model - cut down to `budget` triangles
@@ -416,24 +501,27 @@ def main():
         objects.extend(meshes)
     log(f"{share_images()} images shared with an identical one")
     emitters = [ob for ob in objects if any(emission_bake.emits(m) for m in ob.data.materials)]
-    log(f"{len(objects)} meshes, {len(rocks)} rocks, {len(emitters)} emitting, {time.monotonic() - t0:.1f}s")
-    if not emitters:
+    lamps = add_lamps(spec.get("lamps", []))
+    log(f"{len(objects)} meshes, {len(rocks)} rocks, {len(emitters)} emitting, {len(lamps)} baked lamps, {time.monotonic() - t0:.1f}s")
+    if not emitters and not lamps:
         (out / "result.json").write_text(json.dumps({"lightmaps": [], "field": None, "emitters": 0, "warnings": warnings}))
         log("nothing glows: no light to bake")
         return
 
     # Only rocks the light can reach are worth a map: within LIGHTMAP_REACH of
-    # an emitter's bounds.
-    lo, hi = emitter_box(emitters, LIGHTMAP_REACH)
-    reached = [ob for ob in rocks if overlaps(ob, lo, hi)]
+    # an emitter's bounds, or within a baked lamp's reach of it.
+    boxes = ([emitter_box(emitters, LIGHTMAP_REACH)] if emitters else []) + lamp_boxes(lamps)
+    reached = [ob for ob in rocks if any(overlaps(ob, lo, hi) for lo, hi in boxes)]
     log(f"{len(reached)} of {len(rocks)} rocks in reach of the light")
 
-    # The probe field: FIELD_REACH round the emitters in every direction (the
-    # ball, a plant at depth), FIELD_SPACING apart as far as FIELD_CAP allows.
-    # Two metres apart over a fixed slab (the scene export's) missed a
-    # mushroom's light at the ball entirely (2026-11-29: E 0.011 under a
-    # glowing ledge whose rock read 40).
-    a, b = emitter_box(emitters, FIELD_REACH)
+    # The probe field: FIELD_REACH round the emitters and the lamps in every
+    # direction (the ball, a plant at depth), FIELD_SPACING apart as far as
+    # FIELD_CAP allows. Two metres apart over a fixed slab (the scene
+    # export's) missed a mushroom's light at the ball entirely (2026-11-29:
+    # E 0.011 under a glowing ledge whose rock read 40).
+    field_boxes = ([emitter_box(emitters, FIELD_REACH)] if emitters else []) + lamp_boxes(lamps, FIELD_REACH)
+    a = np.min([lo for lo, _ in field_boxes], axis=0)
+    b = np.max([hi for _, hi in field_boxes], axis=0)
     scene["game_probe_min"] = [float(a[0]), float(a[2]), float(-b[1])]
     scene["game_probe_max"] = [float(b[0]), float(b[2]), float(-a[1])]
     scene["game_probe_spacing"] = field_spacing
@@ -441,7 +529,7 @@ def main():
 
     # A rock whose surroundings are as they were at an earlier bake takes
     # that bake's map (`RockCache`); it still stands in this one.
-    cache = RockCache(settings["cache"], spec["pieces"], objects, settings) if settings.get("cache") else None
+    cache = RockCache(settings["cache"], spec["pieces"] + spec.get("lamps", []), objects + lamps, settings) if settings.get("cache") else None
     cached = {}
     if cache is not None:
         for ob in reached:
@@ -537,8 +625,13 @@ class RockCache:
             pid = ob.get("light_piece")
             if pid is None:
                 continue
-            pts = np.array([tuple(ob.matrix_world @ Vector(c)) for c in ob.bound_box])
-            lo, hi = pts.min(axis=0), pts.max(axis=0)
+            if ob.get("game_baked_lamp"):
+                # A lamp is as big as it reaches: a rock it lights from past
+                # LIGHTMAP_REACH is still near it.
+                (lo, hi), = lamp_boxes([ob])
+            else:
+                pts = np.array([tuple(ob.matrix_world @ Vector(c)) for c in ob.bound_box])
+                lo, hi = pts.min(axis=0), pts.max(axis=0)
             was = by_piece.get(pid)
             by_piece[pid] = (lo, hi) if was is None else (np.minimum(was[0], lo), np.maximum(was[1], hi))
         self.bounds = by_piece

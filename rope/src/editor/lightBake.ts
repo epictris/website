@@ -182,7 +182,7 @@ export class LightBakeButton {
         attention = !!recorded;
       }
       title +=
-        `Bake the light the level's glowing decorations and models throw, at ${label(this.quality)} - on the rocks (a lightmap each, in its paint UV, only where the light reaches) and on everything that moves (a probe field) - in Cycles, on the GPU. Glow a waking light drives is left out: it lights through its light. For a quick look without a bake, tick "glow lights" (Preview settings).` +
+        `Bake the light the level's glowing decorations and models and its baked point lights (the Decorations workspace's Point light) throw, at ${label(this.quality)} - on the rocks (a lightmap each, in its paint UV, only where the light reaches) and on everything that moves (a probe field) - in Cycles, on the GPU. Glow a waking light drives is left out: it lights through its light. Baked lights are previewed live until a bake carries them; for a quick look at the glow without a bake, tick "glow lights" (Preview settings).` +
         (behind ? ` Lit as drawn now: ${behind}.` : "");
       enabled = true;
     }

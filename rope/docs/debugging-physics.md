@@ -381,9 +381,8 @@ Each one exists because its absence cost a real debugging day.
   Every replaying command prints `tree: match` or `tree: MISMATCH` against the bundle's `srcHash` (see [**Running**](running.md)).
   A MISMATCH does not make the numbers wrong; it makes them numbers about code that is not in front of you, which is worse, because they read exactly like numbers about code that is.
   Two "still broken" recordings on 2026-09-04 were of a revert that had already landed.
-- **Edit source with the Edit tool, never scripted string replacement.**
-  A `str.replace` that matches nothing silently no-ops and reports success; a real edit with a stale anchor errors.
-  The same rule for baselines: compare against a git rev (`cli compare --ref`), never a `git stash` round-trip - an empty stash silently compares a tree against itself, which is why the command now prints both sides' tree identity and refuses an identical pair outright.
+- **Compare against a git rev (`cli compare --ref`), never a `git stash` round-trip.**
+  An empty stash silently compares a tree against itself, which is why the command now prints both sides' tree identity and refuses an identical pair outright.
 
 ## What the verification suite cannot see
 

@@ -27,7 +27,7 @@
 import { spawn } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
-import { isLightBakeQuality, LIGHT_BAKE_QUALITIES, LIGHT_BAKE_VERSION, LIGHT_FIELD_FILE, LIGHT_FILE, type LightBakeField, lightBakeHash, lightBakeManifest, lightmapFileName, type LightBakeManifest, type LightBakeResult } from "../src/formation/lightBake";
+import { isLightBakeQuality, lampKey, LIGHT_BAKE_QUALITIES, LIGHT_BAKE_VERSION, LIGHT_FIELD_FILE, LIGHT_FILE, type LightBakeField, lightBakeHash, lightBakeManifest, lightmapFileName, type LightBakeManifest, type LightBakeResult } from "../src/formation/lightBake";
 import { FORMATION_STORE, META_FILE, ROCK_FILE, type FormationMeta } from "../src/formation/store";
 import { ROOT } from "./blendExport";
 import { writeGrownGlb } from "./grownGlb";
@@ -194,6 +194,8 @@ const pieces = manifest.pieces.map((p) => {
 });
 writeFileSync(join(scratch, "input.json"), JSON.stringify({
   pieces,
+  // The baked lights, each a Cycles point lamp (light_bake.py `add_lamps`).
+  lamps: manifest.lamps ?? [],
   settings: {
     samples: settings.samples,
     map_scale: settings.mapScale,
@@ -249,6 +251,9 @@ const result: LightBakeResult = {
   warnings: made.warnings,
   seconds: Math.round((performance.now() - t0) / 100) / 10,
   builtAt: new Date().toISOString(),
+  // Each baked light as it was baked, so the editor previews live only the
+  // ones this bake does not carry as they stand (`TreeLook.bakedLightSources`).
+  ...(manifest.lamps?.length ? { lamps: manifest.lamps.map((l) => ({ id: l.id, key: lampKey(l) })) } : {}),
 };
 // The record last: a reader that finds it finds every map it names.
 writeFileSync(join(staging, LIGHT_FILE), JSON.stringify(result) + "\n");

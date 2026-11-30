@@ -871,6 +871,17 @@ export interface LightObjectData extends ObjectPlacement {
   // renderer's hysteresis, so a ball resting on the edge does not strobe).
   // Absent = DEFAULT_WAKE_FALL; 0 is instant.
   wakeFall?: number;
+  // Point only, and not a waking light: a BAKED light. The game builds no
+  // light for it at all; what it lights is baked into the level's light (the
+  // editor's Bake light, src/formation/lightBake.ts: a Cycles point lamp of the
+  // same candela and the same windowed reach, with real shadows) and worn as
+  // the rocks' lightmaps and the probe field. The editor draws it live as a
+  // PREVIEW wherever the bake drawn does not already carry it as it is
+  // (`TreeLook` with `bakedLamps: "preview"`). Absent = false, a light the
+  // game draws live. A point light placed from the Decorations workspace is
+  // baked; `flicker` and `castShadow` mean nothing to one (the bake is still,
+  // and shadows everything). Dimensionless, so never scaled.
+  baked?: boolean;
   // FIREFLIES were removed on 2026-11-26: a light once carried `fireflies` (a
   // swarm of that many motes, the light being the swarm's own) and `path` (the
   // firefly path it guided along). Both are folded out at load with the light
@@ -3791,6 +3802,8 @@ export function scaleObject(o: SceneObjectData, factor: number): SceneObjectData
       ...(o.wakeDelay !== undefined ? { wakeDelay: o.wakeDelay } : {}),
       ...(o.wakeRise !== undefined ? { wakeRise: o.wakeRise } : {}),
       ...(o.wakeFall !== undefined ? { wakeFall: o.wakeFall } : {}),
+      // A flag.
+      ...(o.baked !== undefined ? { baked: o.baked } : {}),
     };
   }
   // A decoration's anchor points are lengths; normals, its turn and size (a

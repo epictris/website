@@ -44,7 +44,8 @@ import type { BakedField } from "./bakedLighting";
 import { loadLevelLight, type LevelLight } from "./levelLight";
 import { approximateGlow, type GlowApproximation, type WorldGlow } from "./glowLights";
 import type { BakedLightRef } from "../level/levelFormat";
-import { DEFAULT_LIGHT_Z, type DrivenEmission, type LightRig, type MountedLight } from "./lights";
+import { bakedLamp, lampKey } from "../formation/lightBake";
+import { DEFAULT_LIGHT_COLOR, DEFAULT_LIGHT_Z, isBakedLight, type DrivenEmission, type LightRig, type MountedLight } from "./lights";
 import { materialPaintLayer } from "./materialLayers";
 import { modelFile } from "./models";
 import { MushroomBounce } from "./mushroomBounce";
@@ -83,6 +84,20 @@ export interface TreeLookOptions {
   // The level's focal length, mm (`LevelCameraData.focalLength`): the lens
   // the plants' detail budget is measured with (docs/foliage.md).
   lens?: number;
+  // The BAKED lights (`isBakedLight`): absent, the game's way, nothing at all
+  // (the bake carries what they light); the editor's, the ids of those a bake
+  // lights with (`bakedLightIds`: not those a moving body carries), each a
+  // source for the scene's preview pool (`bakedLightSources`) wherever the
+  // bake drawn does not already carry it as it is.
+  bakedLamps?: ReadonlySet<string>;
+}
+
+// A baked light, as the editor previews it: where it stands (its holder, which
+// `moveLook` moves) and what it is.
+interface BakedLampMount {
+  id: string;
+  data: LightObjectData;
+  holder: THREE.Object3D;
 }
 
 // A decoration the game grows (`isGrown`), as mounted: what it grows on, what
@@ -142,6 +157,10 @@ export class TreeLook {
   private readonly grownMounts = new Map<string, GrownMount>();
   private readonly formationWorlds = new Map<string, Frame3D>();
   private glowLightsShown = false;
+  // The baked lights' preview (`bakedLamps: "preview"`), and whether it is on
+  // (the editor editing; off in its ▶ Test, which plays as the game does).
+  private readonly bakedLamps: BakedLampMount[] = [];
+  private lampPreview = false;
   // A file landing after the look was built: what is drawn changed, which the
   // glass shards' collision is built from.
   modelLanded: (() => void) | null = null;
@@ -185,6 +204,33 @@ export class TreeLook {
     if (shown === this.glowLightsShown) return;
     this.glowLightsShown = shown;
     if (shown) for (const p of this.glowPieces) this.approximate(p);
+  }
+
+  // The baked lights' preview on (editing) or off (▶ Test, as the game).
+  setLampPreview(on: boolean): void {
+    this.lampPreview = on;
+  }
+
+  // Every baked light to preview now, in the world, for the scene's preview
+  // pool: none while the preview is off, and none that the bake drawn already
+  // carries as it stands (`LightBakeResult.lamps`, `lampKey`), which would
+  // light its pool twice. One moved or changed since its bake is previewed
+  // where it is now, over the bake's light where it was.
+  bakedLightSources(out: WorldGlow[]): void {
+    if (!this.lampPreview) return;
+    const baked = this.bakedLightShown ? this.light?.result.lamps : undefined;
+    for (const l of this.bakedLamps) {
+      if (!shownInWorld(l.holder)) continue;
+      l.holder.updateWorldMatrix(true, false);
+      const at = new THREE.Vector3().setFromMatrixPosition(l.holder.matrixWorld);
+      const lamp = bakedLamp(l.id, l.data, at);
+      if (baked?.some((b) => b.id === l.id && b.key === lampKey(lamp))) continue;
+      out.push({
+        position: at,
+        glow: { position: new THREE.Vector3(), color: new THREE.Color(l.data.color ?? DEFAULT_LIGHT_COLOR), intensity: lamp.intensity },
+        range: lamp.range,
+      });
+    }
   }
 
   // Every glowing piece drawn now, in the world, for the preview's lights
@@ -568,9 +614,22 @@ export class TreeLook {
   // whatever its parent rides. The rig spends its budgets in the order lights
   // are added, which is the tree's.
   private mountLight(n: LevelNode & { type: "Light3D" }, parent: THREE.Object3D, carrier: Carrier): void {
-    if (!this.opts.rig) return;
     const { type: _t, id: _id, name: _n, children: _c, grouped: _g, locked: _lk, layers: _l, disabled: _d, ...rest } = n;
     const data = { type: "light", ...rest } as LightObjectData;
+    // A BAKED light builds no light: in the game the bake carries it; in the
+    // editor it is a source for the preview pool, standing where the rig
+    // would have hung it.
+    if (isBakedLight(data)) {
+      if (!this.opts.bakedLamps?.has(n.id)) return;
+      const holder = new THREE.Object3D();
+      holder.position.set(n.x ?? 0, threeY(n.y ?? 0), objectDepth(n.z, DEFAULT_LIGHT_Z));
+      holder.rotation.z = -(n.rot ?? 0);
+      parent.add(holder);
+      this.bakedLamps.push({ id: n.id, data, holder });
+      this.objects.set(n.id, holder);
+      return;
+    }
+    if (!this.opts.rig) return;
     const mounted = this.opts.rig.add(
       parent,
       data,

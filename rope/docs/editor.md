@@ -415,10 +415,10 @@ The policy is one module, `src/editor/workspaces.ts`; the editor asks it.
 | | 2D | Formations | Decorations | Texturing |
 |---|---|---|---|---|
 | View | free 3D, opening on the gameplay plane head on | free 3D | free 3D | free 3D |
-| Toolbar | Select, Cut; Rectangle, Circle, Polygon, Curve, Belt; Chain, Vine, Root, the bouncy and the glowing mushroom; Light, Model; Fog region, Shelter (the camera layer: Rectangle, Circle, Polygon, Camera path; the notes layer: Text, Arrow, Checkpoint) | Select; Add box, Add cylinder; with a solid guide selected Union, Subtract, Intersect; while sculpting Draw, Grab, Cut instead | Select; Moss, Ivy (painted); Fern, Hanging vine, Mushrooms, Pendant orbs, Glow flora, Bouncy-look mushroom (placed; the last drawn by the game, never grown) | Select; Paint |
+| Toolbar | Select, Cut; Rectangle, Circle, Polygon, Curve, Belt; Chain, Vine, Root, the bouncy and the glowing mushroom; Light, Model; Fog region, Shelter (the camera layer: Rectangle, Circle, Polygon, Camera path; the notes layer: Text, Arrow, Checkpoint) | Select; Add box, Add cylinder; with a solid guide selected Union, Subtract, Intersect; while sculpting Draw, Grab, Cut instead | Select; Moss, Ivy (painted); Fern, Hanging vine, Mushrooms, Pendant orbs, Glow flora, Bouncy-look mushroom (placed; the last drawn by the game, never grown); Point light, Spot light ([below](#lights-in-decorations)) | Select; Paint |
 | Tool settings | none: a new shape's body class is asked at the shape ([editor-model](editor-model.md)), and Root's widths are a card at the foot of the view while it is armed (the type layers are over the scene tree, in 2D only) | the selection's Guide / Rock / Both (Tab) and Sculpt (Ctrl+Tab; the strip is Sculpt's while it is on), Add to guide, a combine's Apply / Cancel; Show Guides / Rocks, Generate N out of date | the brush's radius while Moss or Ivy is armed; Show Collision, Grow N out of date, Mushroom glow × ([bouncy-mushrooms](bouncy-mushrooms.md#its-light)), Bake light ([lighting-and-surfaces](lighting-and-surfaces.md#baked-emission)) | Material (picking one picks up Paint), the brush's radius while painting; Show Collision, Bake N out of date |
-| Drawn and picked | everything on the plane, all layers; not what stands in 3D (a rock or model with no body above it) or decorations | the scene layer's formations and the collision their guides are taken from; the solid guides | the scene layer's formations and decorations but material layers | the scene layer's formations and their material layers |
-| Inspector | everything but the Formation, Decorations and Materials sections | the spawn, Sun and Environment, a body's Transform and Formation | the spawn, Sun and Environment, a rock's Decorations, a decoration's panel | the spawn, Sun and Environment, a rock's Materials, a material layer's panel |
+| Drawn and picked | everything on the plane, all layers; not what stands in 3D (a rock or model with no body above it) or decorations | the scene layer's formations and the collision their guides are taken from; the solid guides | the scene layer's formations, decorations but material layers, and lights | the scene layer's formations and their material layers |
+| Inspector | everything but the Formation, Decorations and Materials sections | the spawn, Sun and Environment, a body's Transform and Formation | the spawn, Sun and Environment, a rock's Decorations, a decoration's panel, a light's panel | the spawn, Sun and Environment, a rock's Materials, a material layer's panel |
 
 **What is in a workspace** is `inWorkspace`: it filters what the overlay draws (`shownModel`, `shownLayers`), and what a click or a band picks (`pickableItems`).
 The scene tree lists every node in every workspace (since 2026-11-27; until then the 3D workspaces listed only their own nodes, those holding one, and the Sun and the Environment).
@@ -430,6 +430,23 @@ The draw tools are 2D's (`setTool` refuses one elsewhere, so their keys arm noth
 The right dock's **Scene** and **Prefabs** tabs, the same in every workspace, show the tree of what is open or the prefab library ([prefabs](prefabs.md#in-the-editor)).
 They replaced the Level / Prefabs buttons that sat over the old left dock (and those the Formations dock's **Level** / **Assets** pair, retired 2026-11-26, whose reusable rocks are prefabs now).
 Texturing is painting a rock with materials from the library, live: [formations](formations.md#material-layers).
+
+### Lights in Decorations
+
+Since 2026-11-30 the Decorations toolbar's last block is **Point light** and **Spot light**, so the rocks can be lit where they are dressed rather than from 2D head on.
+Each is armed like a placed kind: every left click places one and it stays armed until Enter, Esc, a right-click, Select or another kind (`placeLight` in editor.ts).
+A click on any drawn surface (a rock, a model, debug geometry) stands the light off the face clicked, along its normal: a point light `DEFAULT_LIGHT_Z` (0.35 m) off, as a lamp on a wall stands, and a spot `SPOT_STANDOFF` (2 m) off, aimed back at the point clicked, which at the default 30° half-angle is a pool about 2.3 m across.
+A click on empty space drops the light on the plane under the pointer at the default depth, a spot aimed down.
+The placement is exact, not snapped to the grid, as a drop on a surface is.
+The light is a `Light3D` of its own at the top of the tree, not a child of the rock: it lights everything around it, and is moved into a body in the scene tree when it should ride one.
+The new light is selected, so its panel and gizmo are up for the next adjustment.
+
+A **Point light** placed here is **baked** (since 2026-11-30, Tris: "the decoration point lights should be treated as preview lights, and baked into the textures when Bake light is clicked"): the editor previews it live, **Bake light** bakes it into the rocks' lightmaps and the probe field, shadows and all, and the game draws it only through the bake ([lighting-and-surfaces](lighting-and-surfaces.md#baked-lights)).
+Its panel's **baked** box turns it back into a live light, or any point light into a baked one; a spot stays live.
+Placing one no longer freezes the editor: baked lights are previewed by a fixed pool, and live ones are padded to a step of four, so the scene's light count, which three keys every program by, does not move ([lighting-and-surfaces](lighting-and-surfaces.md#baked-lights), "Why a pool").
+
+A light's source burst is drawn at the light's own depth in every workspace (`drawLightSource` in render.ts), and picked there through the 3D ray (`raycastItems`), in front of every surface since the overlay draws it over them; until this change it was drawn and picked at its point on the plane, which in a turned view was nowhere near the lamp.
+Its reach on the plane, its wake and a spot's cone are drawn for every light in 2D and for the selected light alone in the 3D workspaces (`lightReach`): seen from the side, a 6 m ring on the plane per light swept across every rock.
 
 **The inspector** is filtered by section key (`sectionShown`, applied by `pruneEmptySections`), so a rock's panel in Formations is its recipe rather than its bounce, friction and mover first.
 The section a workspace's work is done in (`PRIMARY_SECTIONS`: Formation, Decorations, a decoration's own; and the panels that ARE their node - the spawn's, the Sun's, the Environment's, a fog region's Fog, a shelter's Wall) starts open until the author closes it, remembered as opened sections are (`setDefaultOpen` in `panelUi.ts`).

@@ -937,6 +937,20 @@ function drawLightGizmo(
   worldLine: number,
   selected: boolean,
   paint: (color: string) => string,
+  // The reach, the wake and the cone on the plane, or the source alone.
+  reach = true,
+): void {
+  if (reach) drawLightReach(ctx, l, worldLine, selected, paint);
+  drawLightSource(ctx, l, worldLine, selected);
+}
+
+// A light's marks on the gameplay plane: its reach, its wake, a spot's cone.
+function drawLightReach(
+  ctx: CanvasRenderingContext2D,
+  l: EdItem,
+  worldLine: number,
+  selected: boolean,
+  paint: (color: string) => string,
 ): void {
   const range = l.shape.kind === "circle" ? l.shape.r : 0;
   // A light's reach is a SPHERE, and this is a plan view of one plane through
@@ -1017,11 +1031,27 @@ function drawLightGizmo(
     ctx.stroke();
     ctx.setLineDash([]);
   }
+}
 
-  // The source burst. Solid, and the one part of a light drawn at full strength:
-  // everything else about the gizmo is a faint volume, and without a hard mark
-  // there is nothing to aim a click at.
+// The source burst. Solid, and the one part of a light drawn at full strength:
+// everything else about the gizmo is a faint volume, and without a hard mark
+// there is nothing to aim a click at.
+//
+// At the light's own depth (a projected overlay draws it there; head on it is
+// the same picture): the reach is where the light meets the plane, but the
+// source is where the lamp IS, and a lamp stood off a rock in the Decorations
+// workspace is found and clicked there, not on the plane behind it
+// (`raycastItems` in editor.ts picks it at the same point).
+function drawLightSource(ctx: CanvasRenderingContext2D, l: EdItem, worldLine: number, selected: boolean): void {
+  atDepth(ctx, l.light.z);
   const r = Math.max(LIGHT_MARK_SIZE, worldLine * 4);
+  if (selected) {
+    ctx.beginPath();
+    ctx.arc(l.pos.x, l.pos.y, r * 1.6, 0, Math.PI * 2);
+    ctx.strokeStyle = SELECT;
+    ctx.lineWidth = worldLine * 3;
+    ctx.stroke();
+  }
   ctx.strokeStyle = l.color;
   ctx.lineWidth = worldLine * 2;
   ctx.beginPath();
@@ -1035,6 +1065,7 @@ function drawLightGizmo(
   ctx.arc(l.pos.x, l.pos.y, r * 0.35, 0, Math.PI * 2);
   ctx.fillStyle = l.color;
   ctx.fill();
+  atDepth(ctx, 0);
 }
 
 // Half-size of the source burst in metres, and how many rays it has.
@@ -1998,9 +2029,12 @@ function drawBodyMembers(
     // selection highlight on its rock or mesh) and its own mark, not here.
     if (i.object === "formation" || i.object === "decoration" || i.object === "model") continue;
     if (i.object === "light" || i.object === "anchor") {
+      // Round a light's source, at its depth (`drawLightGizmo`).
+      if (i.object === "light") atDepth(ctx, i.light.z);
       ctx.beginPath();
       ctx.arc(i.pos.x, i.pos.y, lightPickRadius(worldLine) * 1.6, 0, Math.PI * 2);
       ctx.stroke();
+      atDepth(ctx, 0);
       continue;
     }
     pathBody(ctx, i);
@@ -2110,6 +2144,11 @@ export function drawEditor(
   cutDraft: { from: Vec2; to: Vec2; pieces: readonly (readonly Vec2[])[]; corner: boolean } | null = null,
   // Whether the spawn is drawn: not over an open prefab, which has none.
   spawnShown = true,
+  // Whose reach (and a spot's cone) is drawn on the plane: every light's in
+  // 2D, where the plane is what is being lit; only the selected's in the 3D
+  // workspaces, where a 6 m ring on the plane seen from the side sweeps across
+  // every rock and says nothing about the light the author is not working on.
+  lightReach: "all" | "selected" = "all",
 ): void {
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   // The backdrop is the editor's own paper. With a 3D scene underneath, this
@@ -2703,7 +2742,8 @@ export function drawEditor(
     ? model.items.filter((i) => i.object === "light")
     : [];
   for (const l of lights) {
-    drawLightGizmo(ctx, l, worldLine, selectedIds.has(l.id), paint);
+    const selected = selectedIds.has(l.id);
+    drawLightGizmo(ctx, l, worldLine, selected, paint, lightReach === "all" || selected);
   }
   // ...and the models, by the same argument: the scene draws the model itself,
   // but a model hidden behind (or inside) its body's collision could not be

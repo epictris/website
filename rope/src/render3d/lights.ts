@@ -65,7 +65,7 @@
 import * as THREE from "three";
 import type { LightObjectData } from "../level/levelFormat";
 import { Beam, buildBeam, type Shaft } from "./beam";
-import { assignPool, GlowState, poolSizeFor, wakeParams, type PoolCandidate } from "./glow";
+import { assignPool, GlowState, isWaking, poolSizeFor, wakeParams, type PoolCandidate } from "./glow";
 import { POINT_VIEW_HALF_HEIGHT, threeY } from "./space";
 
 // A warm flame. Deliberately well off white: a lamp reading as a lamp is mostly
@@ -114,6 +114,10 @@ export const LIGHT_BUDGET = 16;
 // is six renders of the scene and a spot's is one, which is why a level wanting
 // several shadow-casting lamps wants them to be spots.
 export const LIGHT_SHADOW_BUDGET = 4;
+
+// The step the editor holds each kind of live light's count at with dark
+// ones (`LightRig.reserve`), so placing a lamp seldom relinks a program.
+export const LIGHT_RESERVE_STEP = 4;
 
 // Read as a TEXEL SIZE rather than as a count, because a texel is the STEP a
 // shadow moves in. A caster's silhouette is rasterised into this grid, so its
@@ -181,6 +185,14 @@ interface BuiltLight {
   // Whether it holds a slot of the shadow budget, which is what `castShadow`
   // says unless shadows are switched off (see `LightRig.setShadows`).
   shadowed: boolean;
+}
+
+// Whether a light is BAKED (`LightObjectData.baked`): a point light, not a
+// waking one, asking for it. The game builds nothing for it; the level's
+// light bake carries what it lights (src/formation/lightBake.ts), and the
+// editor previews it live (`TreeLook`'s `bakedLamps`).
+export function isBakedLight(data: LightObjectData): boolean {
+  return data.baked === true && (data.kind ?? "point") === "point" && !isWaking(data);
 }
 
 // A material whose emission follows a waking light: a glowing part of the same
@@ -255,6 +267,8 @@ export class LightRig {
   // pool's tie-break), and the pool of real lights that serves them.
   private readonly glows: GlowSource[] = [];
   private pool: THREE.PointLight[] = [];
+  // The editor's dark reserve (`reserve`).
+  private spares: (THREE.PointLight | THREE.SpotLight)[] = [];
   // The clock at the last `update`, so a glow steps by the time that passed.
   private lastSeconds: number | null = null;
   // The editor's preview: every waking light held at full without stepping its
@@ -579,6 +593,40 @@ export class LightRig {
     this.pool = [];
   }
 
+  // THE EDITOR'S RESERVE (Scene3D's `editor`): dark point and spot lights in
+  // `parent`, after every light of the level is built, so each kind's count
+  // is a multiple of LIGHT_RESERVE_STEP (and never under one step). The
+  // editor builds the scene again for every edit, and three keys every lit
+  // program by the number of point and spot lights, so a lamp placed changed
+  // every key and relinked every program in every pass: ~6.6 s frozen per
+  // lamp on `ball` (2026-11-30, 111 programs, the time all in the driver's
+  // link at first use). Held at a step, a lamp placed within it is a dark
+  // light lit; only the step's edge relinks. Dark, they cost a fragment the
+  // light read and nothing more (lightReach.ts skips a light that cannot
+  // reach it). Not the whole budget: every light in a program is unrolled,
+  // and a program's link grows with them.
+  reserve(parent: THREE.Object3D): void {
+    this.disposeSpares();
+    const spots = this.built.filter((b) => b.light instanceof THREE.SpotLight).length;
+    const points = this.built.length - spots;
+    const step = (n: number): number => Math.max(LIGHT_RESERVE_STEP, Math.ceil(n / LIGHT_RESERVE_STEP) * LIGHT_RESERVE_STEP);
+    for (let i = points; i < step(points); i++) this.spare(parent, new THREE.PointLight(0xffffff, 0, DEFAULT_LIGHT_RANGE, 2));
+    for (let i = spots; i < step(spots); i++) this.spare(parent, new THREE.SpotLight(0xffffff, 0, DEFAULT_LIGHT_RANGE, Math.PI / 6, 0, 2));
+  }
+  private spare(parent: THREE.Object3D, light: THREE.PointLight | THREE.SpotLight): void {
+    light.castShadow = false;
+    light.name = "light-reserve";
+    parent.add(light);
+    this.spares.push(light);
+  }
+  private disposeSpares(): void {
+    for (const light of this.spares) {
+      light.removeFromParent();
+      light.dispose();
+    }
+    this.spares = [];
+  }
+
   dispose(): void {
     for (const s of this.glows) {
       for (const d of s.driven) d.material.emissiveIntensity = d.authored;
@@ -586,6 +634,7 @@ export class LightRig {
     }
     this.glows.length = 0;
     this.disposePool();
+    this.disposeSpares();
     this.lastSeconds = null;
     for (const b of this.built) {
       b.light.dispose();

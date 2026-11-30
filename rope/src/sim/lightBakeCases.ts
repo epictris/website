@@ -15,7 +15,8 @@
 //   its emission's middle, in its colour.
 
 import * as THREE from "three";
-import { grownBakeFile, lightBakeHash, lightBakeManifest, lightManifestHash, lightmapFileName, LIGHTMAP_FILE } from "../formation/lightBake";
+import { bakedLamp, bakedLightIds, grownBakeFile, lampKey, lightBakeHash, lightBakeManifest, lightManifestHash, lightmapFileName, LIGHTMAP_FILE } from "../formation/lightBake";
+import { LightRig } from "../render3d/lights";
 import { decorationFile, decorationFrame, decorationRequest, grownRequest, growsItself } from "../formation/decoration";
 import { decorationDelta } from "../formation/decorationFrame";
 import { decorationMushroom, mushroomParameters, MUSHROOM_VARIANTS } from "../level/mushroom";
@@ -516,6 +517,109 @@ function mushroomGlowCarried(): CaseResult[] {
   }];
 }
 
+// BAKED LIGHTS (`LightObjectData.baked`, `isBakedLight`): the game draws none;
+// the bake is handed each as a lamp where the rig would hang it; the editor
+// previews each through a fixed pool, as it stands, unless the bake drawn
+// carries it as it stands. Their brightness in Cycles is test_light_bake.py's.
+function bakedLights(): CaseResult[] {
+  const lamp = (id: string, extra: object = {}): LevelNode => ({ type: "Light3D", id, name: "Lamp", baked: true, intensity: 9, range: 400, color: "#ffaa55", ...extra }) as LevelNode;
+  const tree: LevelTree = {
+    format: TREE_FORMAT,
+    nodes: [
+      { type: "Spawn2D", id: "spawn", name: "Spawn", x: 0, y: -300, radius: 8 } as LevelNode,
+      {
+        type: "StaticBody2D", id: "still", name: "Still", order: 0, x: 100, y: 50, rot: 0.2,
+        children: [{ type: "CollisionShape2D", id: "still-rect", name: "Rect", shape: { kind: "rect", w: 40, h: 20 } } as LevelNode, lamp("in-body", { x: 30, y: 40, z: 50, rot: 0.3 })],
+      } as LevelNode,
+      lamp("top", { x: -50, y: 20 }),
+      { type: "Light3D", id: "live", name: "Live", x: 10, y: 10 } as LevelNode,
+      lamp("spot", { kind: "spot" }),
+      lamp("waking", { wake: 100 }),
+      { type: "RigidBody2D", id: "moving", name: "Moving", order: 1, x: 300, y: 0, children: [{ type: "CollisionShape2D", id: "moving-rect", name: "Rect", shape: { kind: "rect", w: 40, h: 20 } } as LevelNode, lamp("riding")] } as LevelNode,
+    ],
+  };
+  const manifest = lightBakeManifest(tree);
+  const ids = (manifest.lamps ?? []).map((l) => l.id);
+  const data = scaleLevelData(tree, PX);
+  const nodes = data.tree ?? [];
+  const lightsIn = (root: THREE.Object3D): number => {
+    let n = 0;
+    root.traverse((o) => {
+      if ((o as THREE.Light).isLight) n++;
+    });
+    return n;
+  };
+  // The game: the rig hangs the live point and the spot (a spot is not
+  // bakeable, so it stays live) and nothing for a baked light.
+  const rig = new LightRig();
+  const game = new TreeLook(nodes, { bodyFrame: () => null, rig });
+  const gameLights = lightsIn(game.root);
+  const gameHolds = ["in-body", "top"].some((id) => game.objects.has(id));
+  game.dispose();
+  // The editor's preview: each baked light a source where the manifest puts
+  // its lamp, to the same key (what tells the bake drawn carries it).
+  const preview = new TreeLook(nodes, { bodyFrame: () => null, rig: new LightRig(), bakedLamps: bakedLightIds(data) });
+  preview.root.updateMatrixWorld(true);
+  const off: WorldGlow[] = [];
+  preview.bakedLightSources(off);
+  preview.setLampPreview(true);
+  const sources: WorldGlow[] = [];
+  preview.bakedLightSources(sources);
+  const keysMatch = (manifest.lamps ?? []).every((l, i) => {
+    const node = findNode(nodes, l.id)!;
+    const { type: _t, id: _i, name: _n, ...rest } = node as LevelNode & Record<string, unknown>;
+    const at = sources[i]?.position;
+    return !!at && lampKey(bakedLamp(l.id, { type: "light", ...rest } as never, at)) === lampKey(l);
+  });
+  const reach = sources.map((s) => s.range);
+  preview.dispose();
+  // The live lights' reserve: counts held at a step, so one more within it
+  // changes no program.
+  const reserved = (points: number, spots: number): [number, number] => {
+    const r = new LightRig();
+    const parent = new THREE.Group();
+    for (let i = 0; i < points; i++) r.add(parent, { type: "light" }, { x: 0, y: 0, rot: 0, z: 0 });
+    for (let i = 0; i < spots; i++) r.add(parent, { type: "light", kind: "spot" }, { x: 0, y: 0, rot: 0, z: 0 });
+    r.reserve(parent);
+    let p = 0;
+    let s = 0;
+    parent.traverse((o) => {
+      if ((o as THREE.SpotLight).isSpotLight) s++;
+      else if ((o as THREE.PointLight).isPointLight) p++;
+    });
+    r.dispose();
+    return [p, s];
+  };
+  const steps = [reserved(0, 0), reserved(5, 1), reserved(6, 1), reserved(8, 4)];
+  return [
+    {
+      name: "baked lights: the bake is handed the baked point lights that stand still, in tree order, and no other",
+      pass: JSON.stringify(ids) === JSON.stringify(["in-body", "top"]),
+      detail: ids.join(", ") || "none",
+    },
+    {
+      name: "baked lights: a level with none names the bake it did before them",
+      pass: !("lamps" in lightBakeManifest(fixture())),
+      detail: Object.keys(lightBakeManifest(fixture())).join(", "),
+    },
+    {
+      name: "baked lights: the game hangs no light for a baked one",
+      pass: gameLights === 2 && !gameHolds,
+      detail: `${gameLights} lights in the game's look (the live point and the spot), baked holders ${gameHolds ? "present" : "absent"}`,
+    },
+    {
+      name: "baked lights: the editor previews each where the bake puts its lamp, as the same lamp",
+      pass: off.length === 0 && sources.length === 2 && keysMatch && reach.every((r) => Math.abs(r! - 4) < 1e-12),
+      detail: `preview off ${off.length} sources, on ${sources.length}, keys ${keysMatch ? "match" : "differ"}, reach ${reach.join(", ")} m`,
+    },
+    {
+      name: "baked lights: the editor holds live lights at a step of 4 a kind, so a lamp within it relinks nothing",
+      pass: JSON.stringify(steps) === JSON.stringify([[4, 4], [8, 4], [8, 4], [8, 4]]),
+      detail: steps.map(([p, s]) => `${p} point ${s} spot`).join("; "),
+    },
+  ];
+}
+
 export function lightBakeCases(): CaseResult[] {
-  return [...placement(), ...hashing(), ...grownPieces(), ...mushroomGlowCarried(), ...scenery(), ...glowLight(), ...fieldReceivers()];
+  return [...placement(), ...hashing(), ...grownPieces(), ...mushroomGlowCarried(), ...scenery(), ...glowLight(), ...fieldReceivers(), ...bakedLights()];
 }

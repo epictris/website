@@ -567,6 +567,9 @@ export interface EdLight {
   wakeDelay: number | null;
   wakeRise: number | null;
   wakeFall: number | null;
+  // Point only, not waking: lit through the level's light bake, never live in
+  // the game (`LightObjectData.baked`); the editor previews it.
+  baked: boolean;
 }
 
 // Notes-layer properties (see NoteData, CheckpointData). A note is always a
@@ -1101,6 +1104,9 @@ export const defaultLight = (): EdLight => ({
   wakeDelay: null,
   wakeRise: null,
   wakeFall: null,
+  // Live, as every light was before baked ones; the Decorations workspace's
+  // Point light places baked ones.
+  baked: false,
 });
 
 export const defaultNote = (): EdNote => ({
@@ -1547,6 +1553,7 @@ function lightItem(l: LightObjectData, node: string): EdItem {
       wakeDelay: l.wakeDelay ?? null,
       wakeRise: l.wakeRise ?? null,
       wakeFall: l.wakeFall ?? null,
+      baked: l.baked === true,
     },
   };
 }
@@ -2116,6 +2123,9 @@ function lightFields(i: EdItem): Omit<LightObjectData, "type" | "x" | "y" | "rot
           ...(i.light.wakeFall !== null ? { wakeFall: i.light.wakeFall } : {}),
         }
       : {}),
+    // Written only where it means something, a point light not waking, so
+    // switching one to a spot or waking it does not leave a flag behind.
+    ...(!spot && i.light.wake <= 0 && i.light.baked ? { baked: true } : {}),
   };
 }
 

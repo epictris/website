@@ -23,6 +23,8 @@ export type ToolIconName =
   | "mushroom"
   | "glow"
   | "light"
+  | "pointLight"
+  | "spotLight"
   | "model"
   | "fog"
   | "shelter"
@@ -80,6 +82,12 @@ const ICONS: Record<ToolIconName, string> = {
   glow: '<path class="acf" d="M5 15c0-5 14-5 14 0z"/><path d="M5 15c0-5 14-5 14 0z"/><path d="M10.2 15v4.5c0 .8 3.6 .8 3.6 0V15"/><path class="ac" d="M12 2.5v2.5M5.5 5l1.6 1.6M18.5 5l-1.6 1.6M3 10h1.8M19.2 10H21"/>',
   // A bulb, and what it throws.
   light: '<path d="M9.5 17.5h5M10.3 20.5h3.4M12 3.5a5.5 5.5 0 0 0-3.3 9.9c.6.5.9 1.2.9 2V16h4.8v-.6c0-.8.3-1.5.9-2A5.5 5.5 0 0 0 12 3.5z"/><path class="ac" d="M12 7.5a2 2 0 0 1 2 2"/>',
+  // Decorations' lights, as Blender draws its light types: a point source
+  // throwing every way, and a lamp head with the cone it throws.
+  pointLight:
+    '<circle class="acf" cx="12" cy="12" r="3"/><path class="ac" d="M12 2.5v3.2M12 18.3v3.2M2.5 12h3.2M18.3 12h3.2M5.3 5.3l2.2 2.2M16.5 16.5l2.2 2.2M5.3 18.7l2.2-2.2M16.5 7.5l2.2-2.2"/>',
+  spotLight:
+    '<path stroke-linejoin="round" d="M9 2.5h6l1.2 4.5H7.8z"/><path class="acf" stroke="none" opacity=".35" d="M7.8 7h8.4l4.3 12.5h-17z"/><path class="ac" d="M7.8 7 3.5 19.5M16.2 7l4.3 12.5"/><path d="M2.5 21.5h19"/>',
   // A model of the library: a box seen from above a corner.
   model: '<path stroke-linejoin="round" d="M12 3 20 7.5v9L12 21l-8-4.5v-9z"/><path stroke-linejoin="round" d="m4 7.5 8 4.5 8-4.5M12 12v9"/><path class="acf" stroke="none" d="m12 12 8-4.5v9L12 21z" opacity=".35"/>',
   fog: '<path d="M3 8c3-2 6 2 9 0s6-2 9 0M3 16c3-2 6 2 9 0s6-2 9 0"/><path class="ac" d="M5 12c2.5-1.6 5 1.6 7 0s4.5-1.6 7 0"/>',

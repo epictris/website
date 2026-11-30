@@ -219,7 +219,17 @@ export const GLOW_PREVIEW_LIGHTS = 16;
 export interface WorldGlow {
   position: THREE.Vector3;
   glow: GlowApproximation;
+  // Its reach, metres: GLOW_LIGHT_RANGE when absent (a glowing piece's); a
+  // baked light's own `range` (the editor's preview of one, Scene3D's
+  // `lampPool`), 0 being no cutoff.
+  range?: number;
 }
+
+// The same pool also previews the BAKED lights (`LightObjectData.baked`) in
+// the editor, for the same reason: a light per lamp made every lamp placed
+// relink every program in the scene, ~6.6 s frozen per light on `ball`
+// (2026-11-30, 111 programs, the time all in the driver's link at first use).
+export const BAKED_LIGHT_PREVIEW_LIGHTS = 8;
 
 export class GlowLightPool {
   readonly root = new THREE.Group();
@@ -227,11 +237,11 @@ export class GlowLightPool {
   private readonly order: { glow: WorldGlow; distance: number }[] = [];
   private readonly reach = new THREE.Sphere();
 
-  constructor() {
-    this.root.name = "glow-light-preview";
-    for (let i = 0; i < GLOW_PREVIEW_LIGHTS; i++) {
+  constructor(size = GLOW_PREVIEW_LIGHTS, name = "glow-light-preview") {
+    this.root.name = name;
+    for (let i = 0; i < size; i++) {
       const light = new THREE.PointLight(0xffffff, 0, GLOW_LIGHT_RANGE, 2);
-      light.name = "glow-light-preview";
+      light.name = name;
       this.lights.push(light);
       this.root.add(light);
     }
@@ -243,9 +253,10 @@ export class GlowLightPool {
     const order = this.order;
     order.length = 0;
     const reach = this.reach;
-    reach.radius = GLOW_LIGHT_RANGE;
     for (const glow of glows) {
       reach.center.copy(glow.position);
+      // No cutoff reaches everywhere: in view wherever it is.
+      reach.radius = glow.range === 0 ? Infinity : (glow.range ?? GLOW_LIGHT_RANGE);
       if (view.intersectsSphere(reach)) order.push({ glow, distance: glow.position.distanceToSquared(eye) });
     }
     order.sort((a, b) => a.distance - b.distance);
@@ -258,6 +269,7 @@ export class GlowLightPool {
       light.position.copy(at.position);
       light.color.copy(at.glow.color);
       light.intensity = at.glow.intensity;
+      light.distance = at.range ?? GLOW_LIGHT_RANGE;
     });
   }
 

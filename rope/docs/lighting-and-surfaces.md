@@ -518,6 +518,36 @@ In view rather than merely near: chosen by distance to the eye alone, a pool of 
 three writes the number of point lights into every lit program and keys the program by it, so with one light per piece (until 2026-11-30) each piece landing relinked every material in the frame, the ball's probe and the pool's mirror, at ~300 ms a program with ~34 lights unrolled: four such relinks froze the editor's load of `ball` for ~40 s, and each regrow of a glowing plant cost two more.
 With the pool the programs are linked once, when the preview is turned on, and the driver's cache keeps them from load to load.
 
+### Baked lights
+
+Since 2026-11-30 a point light can be **baked** (`LightObjectData.baked`, `isBakedLight` in `render3d/lights.ts`): the Decorations workspace's **Point light** places one, and any point light that does not wake can be made one in its panel.
+Tris asked for the Decorations point lights to be preview lights, baked into the rocks by Bake light.
+
+**The game draws none.** `TreeLook` hangs nothing for a baked light, so it costs the game no light, no slot of `LIGHT_BUDGET` and no program variant; what it lights is the bake's lightmaps and probe field.
+
+**The bake lights with it** as the game would have.
+`lightBakeManifest` lists each standing still as a lamp (`LightBakeLamp`: where the rig would hang it, in three's world, its linear colour, candela and reach; `lamps`, only when there are any, so a level with none names the bake it always did).
+`light_bake.py` `add_lamps` makes each a Cycles point lamp of 4π × intensity watts, radius 0, with three's distance window, (1 - (d / range)^4)^2 clamped, on its strength through the lamp's own ray length (none at range 0, three's "no cutoff").
+Why 4π: a Cycles point lamp of P watts puts P / (4π d²) on a surface, three's point light of I candela I / d², and the diffuse pass the bake writes is that irradiance over π, which `wearLightmap` multiplies back.
+Measured, not assumed (`test_light_bake.py`, `LIGHT_BAKE_LAMP_OK`): 1 cd at 1 m bakes 0.9995 / π, and a 1.5 m range keeps 0.6437 of it against three's 0.6440.
+(The first measurement read 16% high: Blender 5's default world is a 0.05 grey background node, an additive 0.05 the bake's black world does not have.)
+No emission gain: the gain is what a glowing surface casts over what it shows, and a lamp shows nothing.
+A lamp gives rocks within its range a map (or within `LIGHTMAP_REACH` of one with no range), widens the probe field's box by `FIELD_REACH` round it, keys every rock's cache entry within reach of its range, and is the one kind of lamp `emission_bake.py` leaves lit (`game_baked_lamp`).
+Unlike the live light it is drawn as, it casts shadows: the bake is the truer of the two.
+Left out, as a glowing piece is: one a moving body carries (`bakedLightIds`); its panel says it lights nothing.
+
+**The editor previews it live.** Scene3D's `editor` option builds a fixed pool of `BAKED_LIGHT_PREVIEW_LIGHTS` (8) point lights (`GlowLightPool`, the glow preview's), given every frame to the baked lights in view, nearest the eye first, each at its own colour, candela and reach, with no shadow.
+A baked light the drawn bake carries as it stands (`LightBakeResult.lamps`, each id and `lampKey`, compared with the lamp as it stands now) is left to the bake, so its light is not drawn twice; one moved or changed since is previewed where it is now, over the bake's light where it was until the next bake.
+Untick "baked light" (Preview settings) and every baked light is previewed again.
+▶ Test plays as the game does: no preview.
+Measured on a one-rock scene at Draft (2026-11-30): with the bake drawn, the lamp's face read 2-5% darker than the live preview of the same lamp (the bake's shadows and occlusion), and identical to it again with the bake hidden.
+
+**Why a pool.** three keys every lit program by the scene's number of point and spot lights, and the editor builds its scene again for every edit, so every lamp placed relinked every program in every pass: 111 programs and 6.6 s frozen per lamp on `ball` (2026-11-30, the time all in the driver's link at first use, `getProgramInfoLog` under `onFirstUse`).
+With the pool, placing a baked light costs what any edit does (~0.3 s on `ball`, 14 programs).
+The editor's live lights are held steady the same way (`LightRig.reserve`): each kind's count padded with dark lights to a multiple of `LIGHT_RESERVE_STEP` (4), so a 2D Light or a spot placed within the step relinks nothing; only crossing a step does.
+Not the whole budget: every light is unrolled in every program and its link grows with them.
+A dark light costs a fragment the light read alone (`lightReach.ts`).
+
 **Not yet published.** The build ships only each formation's drawn file (`vite.config.ts`), and neither decorations nor a light bake are in the release bundles yet: a published level draws neither, and asks for its bake and warns once (`levelLight.ts`).
 
 ## Fireflies (removed)

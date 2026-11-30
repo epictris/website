@@ -4,7 +4,9 @@ Static receivers carry a separate UV lightmap through glTF's emissive slot;
 the loader moves it to lightMap. Actual emitters keep their emission and use
 the probe field as receivers. Probes are tiny diffuse cards baked together,
 then projected into nine real spherical harmonics of outgoing white radiance
-(irradiance / pi). No authored point lights are involved.
+(irradiance / pi). No authored point lights are involved but the level's
+BAKED lights (light_bake.py `add_lamps`, tagged `game_baked_lamp`), which
+light the bake as they would the game; every other lamp is hidden.
 """
 
 import json
@@ -544,15 +546,19 @@ def bake(objects, dynamic_names, log=print, *, surface_only=False, prepare_recei
     scene = bpy.context.scene
     sources = [ob for ob in objects if not mobile(ob, dynamic_names)
                and any(emits(m) for m in getattr(ob.data, "materials", []))]
-    if not sources or not scene.get("game_bake_emission", True):
+    # The level's BAKED lights (light_bake.py `add_lamps`): the one kind of
+    # lamp this bake lights with; every other lamp stays hidden.
+    lamps = [ob for ob in scene.objects if ob.type == "LIGHT" and ob.get("game_baked_lamp")]
+    if not (sources or lamps) or not scene.get("game_bake_emission", True):
         return {}, None
     noise_threshold = float(scene.get("game_light_noise_threshold", .001))
     if not math.isfinite(noise_threshold) or not 0 <= noise_threshold <= 1:
         raise ValueError("game_light_noise_threshold must be between 0 and 1 (0 disables early stopping)")
-    log(f"emission lighting: {len(sources)} emissive meshes")
+    log(f"emission lighting: {len(sources)} emissive meshes, {len(lamps)} baked lamps")
     saved_world, saved_engine = scene.world, scene.render.engine
     hidden = {ob: ob.hide_render for ob in scene.objects
-              if ob.type == "LIGHT" or (ob not in objects and ob.type in {"MESH", "CURVE", "SURFACE", "FONT"})
+              if (ob.type == "LIGHT" and not ob.get("game_baked_lamp"))
+              or (ob not in objects and ob.type in {"MESH", "CURVE", "SURFACE", "FONT"})
               or mobile(ob, dynamic_names)}
     dark = bpy.data.worlds.new("game.emission-only")
     dark.color = (0,0,0)

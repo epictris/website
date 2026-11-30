@@ -257,6 +257,7 @@ Its fields, and what `scaleLevelData` does to each:
 | `beam` | spot only: how visible the lit air in the cone is, 0..1; render-only, wall-clock driven | no |
 | `dust` | spot only: how thick the dust drifting in the beam is, 0..1; render-only, wall-clock driven | no |
 | `wake` | point only: the distance on the gameplay plane the ball has to come within to wake the light; absent or 0 = always on | yes |
+| `baked` | point only, not waking: the game draws no light; the level's light bake carries what it lights ([**Baked lights**](lighting-and-surfaces.md#baked-lights)); absent = false | no |
 | `wakeDelay` | point only, seconds from the trigger to the start of the rise; absent = 0 | no |
 | `wakeRise` | point only, seconds from dark to full; absent = `DEFAULT_WAKE_RISE` (0.6), 0 = instant | no |
 | `wakeFall` | point only, seconds from full to dark once the ball has left; absent = `DEFAULT_WAKE_FALL` (1.5), 0 = instant | no |
@@ -268,6 +269,9 @@ The beam is not occluded by geometry: a shaft that should stop at a floor is aut
 `wake` makes a point light a **waking light**, dark until the ball comes near and fading after it leaves, with the emission of the glowing shapes in its body following it - see [**Waking lights**](lighting-and-surfaces.md#waking-lights).
 `wake` is a length and converts like `range`; the three times are seconds and pass through untouched.
 The editor writes the four only on a point light with a nonzero `wake`, and each time only when it is set, so a level that never sets one saves byte-identically; a waking light's `castShadow` is ignored.
+
+`baked` (since 2026-11-30) makes a point light a **baked light**: lit through the level's light bake, never drawn live by the game, previewed live by the editor.
+The editor writes it only on a point light that does not wake; a point light placed from the Decorations workspace has it, and `flicker` and `castShadow` mean nothing to one.
 
 A light once carried `fireflies` (a swarm of that many motes, the light being the swarm's own glow) and `path` (the firefly path, top-level `fireflyPaths`, it guided the player along).
 Fireflies were removed on 2026-11-26: a swarm's light and every firefly path are folded out at load (`dropFireflies` in `nodes.ts`), and a stale `path` on any other light is dropped.

@@ -265,6 +265,7 @@ import { materialLabel } from "../formation/materialLayer";
 import { readClipboard, writeClipboard } from "./clipboard";
 import { FormationJobs, mountJobsPanel } from "./formationJobs";
 import { LightBakeButton } from "./lightBake";
+import { bakedLightIds } from "../formation/lightBake";
 import { addShapeToGuide, applyJobResult, buildFormationSection, createBackdrop, guideCentre, requestFormationBuild, SHAPE_KINDS, type FormationHost } from "./formationPanel";
 import { enclosingItem } from "./formationEdit";
 import { formationHash, isStale, newFormationId } from "../formation/recipe";
@@ -449,6 +450,7 @@ import {
 } from "virtual:tree-stamp";
 import {
   DEFAULT_LIGHT_RANGE,
+  DEFAULT_LIGHT_Z,
   LIGHT_SHADOW_BUDGET,
   LIGHT_SHADOW_RADIUS,
 } from "../render3d/lights";
@@ -582,6 +584,10 @@ const SMALL_MARK_PICK_PX = 12;
 // The gameplay plane in three's frame (z = 0): where a 3D pick meets the
 // outlines drawn on it (`raycastItems`).
 const GAMEPLAY_PLANE = new THREE.Plane(new THREE.Vector3(0, 0, 1), 0);
+// How far off the face clicked a spot light placed in the Decorations
+// workspace stands, metres, aimed back at the point: at the default 30 degree
+// half-angle a pool about 2.3 m across, well inside the default reach.
+const SPOT_STANDOFF = 2;
 // (Orbit sensitivity, `ORBIT_RADIANS_PER_PX`, is the Visuals workspace's
 // module's, so the two workspaces' orbits are one constant.)
 
@@ -790,7 +796,8 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
   const scene3d = ((): Scene3D | null => {
     if (!sceneCanvas) return null;
     try {
-      return new Scene3D(sceneCanvas);
+      // The editor's scene: baked lights previewed, light counts held steady.
+      return new Scene3D(sceneCanvas, { editor: true });
     } catch (err) {
       console.warn("[render3d] WebGL unavailable, the editor stays 2D:", err);
       return null;
@@ -1294,6 +1301,9 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
   }
   let tool: Tool = "select";
   let placingMushroom = false;
+  // The Decorations workspace's Point light / Spot light, armed for the next
+  // click (`placeLight`), or null.
+  let lightPlacing: "point" | "spot" | null = null;
   // The class the last drawn shape's new body was given (`offerParentPick`),
   // which the next one is given too until another is picked.
   let newKind: BodyKind = "static";
@@ -5816,6 +5826,7 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
     if (kind === "material") continue;
     const b = toolize(
       button("", () => {
+        lightPlacing = null;
         decorations.arm(kind);
         refreshWorkspaceDock();
       }),
@@ -5834,6 +5845,7 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
   // body first. Picking it disarms the palette, as Esc does.
   const decoSelectBtn = toolize(
     button("", () => {
+      lightPlacing = null;
       decorations.end();
       refreshWorkspaceDock();
     }),
@@ -5841,7 +5853,77 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
     "select",
   );
   decoSelectBtn.dataset["shortcut"] = "Esc";
-  decoSelectBtn.title = "Click a decoration (moss, ivy, a fern...) to select it; a click on bare rock selects the rock";
+  decoSelectBtn.title = "Click a decoration (moss, ivy, a fern...) or a light to select it; a click on bare rock selects the rock";
+  // LIGHTS FROM DECORATIONS: a point or a spot armed for the next click, as
+  // the placed kinds are, and armed until Enter, Esc, a right-click or Select
+  // (`placeLight`). Not a decoration: the light is a `Light3D` of its own at
+  // the top of the tree, standing where the click put it, so it lights every
+  // rock around it and not the one clicked alone.
+  const lightButtons = new Map<"point" | "spot", HTMLButtonElement>();
+  for (const [kind, name, icon, tip] of [
+    [
+      "point",
+      "Point light",
+      "pointLight",
+      `Click a rock (or any surface) to stand a baked point light ${DEFAULT_LIGHT_Z} m off the face clicked, or empty space to drop one on the plane under the pointer; stays armed for the next click (Enter, Esc or a right-click stops). Previewed live here; Bake light bakes it into the rocks, shadows and all, and the game draws it only through the bake`,
+    ],
+    [
+      "spot",
+      "Spot light",
+      "spotLight",
+      `Click a rock (or any surface) to stand a spot light ${SPOT_STANDOFF} m off the face clicked, aimed back at the point clicked, or empty space to drop one on the plane under the pointer, aimed down; stays armed for the next click (Enter, Esc or a right-click stops)`,
+    ],
+  ] as const) {
+    const b = toolize(button("", () => armLight(kind)), name, icon);
+    b.title = tip;
+    lightButtons.set(kind, b);
+  }
+  function armLight(kind: "point" | "spot"): void {
+    lightPlacing = lightPlacing === kind ? null : kind;
+    decorations.end();
+    refreshWorkspaceDock();
+  }
+  function endLightPlacing(): boolean {
+    if (!lightPlacing) return false;
+    lightPlacing = null;
+    refreshWorkspaceDock();
+    return true;
+  }
+  // A light where the pointer is: off the surface under it along the face's
+  // normal (a spot further off, aimed back at the point), or on the plane at
+  // the default depth under the pointer when there is no surface there. Exact,
+  // not snapped to the grid, as a drop on a surface is (`surfaceDropMove`).
+  function placeLight(scr: Vec2, kind: "point" | "spot"): void {
+    const hit = surfaceUnder(scr, null);
+    const item: EdItem = {
+      ...blankItem("scene", "light", ""),
+      ...newItemStyle("scene", "light"),
+      shape: { kind: "circle", r: DEFAULT_LIGHT_RANGE },
+    };
+    // A point light placed here is BAKED (`LightObjectData.baked`): previewed
+    // live while editing, lit into the rocks by Bake light, drawn by the game
+    // through the bake alone. A spot stays live.
+    item.light = { ...item.light, kind, baked: kind === "point" };
+    if (hit) {
+      const n = hit.normal.clone().normalize();
+      const at = surfacePlacement(hit.point.clone().addScaledVector(n, kind === "spot" ? SPOT_STANDOFF : DEFAULT_LIGHT_Z));
+      item.pos = at.pos;
+      item.light.z = at.z;
+      // Back along the normal, in the light's own frame (x right, y down, z
+      // toward the camera): a standalone light's frame is the world's.
+      if (kind === "spot") {
+        item.light.dir = new Vec2(-n.x, n.y);
+        item.light.dirZ = -n.z;
+      }
+    } else {
+      item.pos = canvasWorld(scr, DEFAULT_LIGHT_Z);
+      item.light.z = DEFAULT_LIGHT_Z;
+    }
+    beginAction();
+    addItem(model, item, null);
+    setSelection([item.id]);
+    markDirty();
+  }
   // The palette brush's own settings, shown while moss or ivy is armed: it
   // selects nothing, so they cannot live in a decoration's panel. Painting or
   // erasing is the button's (left / right), not a setting.
@@ -5861,6 +5943,7 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
     toolBlock(decoSelectBtn),
     toolBlock(...[...paletteButtons].filter(([k]) => PAINTED_DECORATIONS.includes(k)).map(([, b]) => b)),
     toolBlock(...[...paletteButtons].filter(([k]) => !PAINTED_DECORATIONS.includes(k)).map(([, b]) => b)),
+    toolBlock(...lightButtons.values()),
   );
   toolbar.appendChild(toolbarDecorations);
   decorationsDock.append(...brushControls, toolheadSpacer());
@@ -6054,8 +6137,12 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
       b.classList.toggle("active", kind === armed);
       b.setAttribute("aria-pressed", String(kind === armed));
     }
-    decoSelectBtn.classList.toggle("active", armed === null);
-    decoSelectBtn.setAttribute("aria-pressed", String(armed === null));
+    for (const [kind, b] of lightButtons) {
+      b.classList.toggle("active", kind === lightPlacing);
+      b.setAttribute("aria-pressed", String(kind === lightPlacing));
+    }
+    decoSelectBtn.classList.toggle("active", armed === null && lightPlacing === null);
+    decoSelectBtn.setAttribute("aria-pressed", String(armed === null && lightPlacing === null));
     const brushOn = armed !== null && PAINTED_DECORATIONS.includes(armed);
     for (const c of brushControls) c.style.display = brushOn ? "" : "none";
     if (document.activeElement !== brushRadiusInput) brushRadiusInput.value = String(decorations.brushRadius);
@@ -6528,8 +6615,9 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
     if (!boot && (ws === workspace || mode !== "edit")) return;
     workspace = ws;
     writeWorkspace(ws);
-    // The brush is the workspace's: leaving it ends it.
+    // The brush is the workspace's: leaving it ends it, and an armed light.
     decorations.end();
+    lightPlacing = null;
     // The library is read again while Texturing is open: a material saved
     // in Blender shows on the rocks.
     materialMasks.watchLibrary(ws === "texturing");
@@ -7312,7 +7400,7 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
   function applyToolCursor(): void {
     // Every tool draws at any angle (its preview is the projected overlay's).
     // ...and a decoration armed from the palette, or the brush, aims too.
-    canvas.style.cursor = tool === "select" && !decorations.busy ? "default" : "crosshair";
+    canvas.style.cursor = tool === "select" && !decorations.busy && !lightPlacing ? "default" : "crosshair";
   }
   function setTool(t: Tool): void {
     if (!LAYER_TOOLS[activeLayer].includes(t)) return;
@@ -11408,14 +11496,51 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
     // would flash (see `render3d/lights.ts`). The box stays, greyed, so the
     // authored flag is visible and survives turning the wake off again.
     const waking = lights.some((b) => b.light.kind === "point" && b.light.wake > 0);
-    shadowBox.disabled = waking;
+    // A baked light's shadows are the bake's, always.
+    const bakedAll = lights.every((b) => b.light.kind === "point" && b.light.wake <= 0 && b.light.baked);
+    shadowBox.disabled = waking || bakedAll;
     const sw = fieldRow("shadows");
     if (waking) {
       describe(sw, "A waking light casts no shadow (the pool lights that serve it cast none).");
       sw.style.opacity = "0.5";
+    } else if (bakedAll) {
+      describe(sw, "A baked light's shadows are baked with it, always; the editor's live preview of it casts none.");
+      sw.style.opacity = "0.5";
     }
     sw.appendChild(shadowBox);
     light.appendChild(sw);
+    // BAKED (`LightObjectData.baked`): a point light the game does not draw,
+    // lit into the rocks by Bake light; the editor previews it. Offered on
+    // point lights that do not wake (a waking light changes, a bake does
+    // not), and a Decorations Point light starts ticked.
+    const bakeable = lights.every((b) => b.light.kind === "point" && b.light.wake <= 0);
+    if (bakeable) {
+      const bakedBox = document.createElement("input");
+      bakedBox.type = "checkbox";
+      const baked = lights.map((b) => b.light.baked);
+      bakedBox.checked = baked.every(Boolean);
+      bakedBox.indeterminate = !bakedBox.checked && baked.some(Boolean);
+      bakedBox.addEventListener("change", () => {
+        beginAction();
+        for (const b of lights) b.light.baked = bakedBox.checked;
+        markDirty();
+        rebuildInspector();
+      });
+      const bw = fieldRow("baked");
+      describe(
+        bw,
+        "Lit through the level's light bake (Bake light, Decorations) instead of live: the game draws no light for it, the rocks wear what it lights, shadows and all. The editor previews it live until a bake carries it as it stands.",
+      );
+      bw.appendChild(bakedBox);
+      light.appendChild(bw);
+      // A baked light on a body that moves is left out of the bake (its light
+      // would stay where it was baked), so it lights nothing at all.
+      if (lights.some((b) => b.light.baked)) {
+        const baking = bakedLightIds(levelDataNow().data);
+        const stranded = lights.filter((b) => b.light.baked && !baking.has(b.node)).length;
+        if (stranded) warn(`${stranded === 1 ? "This baked light rides" : `${stranded} baked lights ride`} a moving body, which a bake leaves out: it lights nothing in the game. Untick baked, or move it off the body.`);
+      }
+    }
     num = lightNum;
     if (lights.every((b) => b.light.castShadow)) {
       // The shadow camera's near plane: casters closer than this are not in the
@@ -14500,7 +14625,7 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
     // A right press while a placed kind is armed may be a click, which ends
     // it (`decorations.apply`), or the start of a pan, as ever: told apart
     // when it is let go.
-    brushRightPress = e.button === 2 && decorations.rightClickEnds ? pointerScreen(e) : null;
+    brushRightPress = e.button === 2 && (decorations.rightClickEnds || lightPlacing !== null) ? pointerScreen(e) : null;
     // The sculpt brush's other action (since 2026-11-28): a right press on
     // the sculpted mesh strokes as Ctrl would (Draw digs, Grab smooths).
     // Anywhere else the right button pans, as ever.
@@ -14536,6 +14661,13 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
       const target = combine.target;
       const hit = pickCandidatesAt(canvasWorld(scr), scr).find((i) => isSolidGuide(i) && i.id !== target);
       if (hit) toggleCombinePick(hit.id);
+      e.preventDefault();
+      return;
+    }
+    // A point or spot light armed in Decorations: every left click places
+    // one, on a surface or on the plane (`placeLight`).
+    if (visuals?.active && lightPlacing && workspace === "decorations" && !decorations.busy) {
+      placeLight(scr, lightPlacing);
       e.preventDefault();
       return;
     }
@@ -14798,7 +14930,9 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
     // workspace edits, and a second click to drill into the body was a click
     // nobody meant (2026-11-25). A drag bands, as anywhere; Shift and Alt
     // keep their usual meaning.
-    if (paintsRocks(workspace) && hit?.object === "decoration" && !selectedIds.has(hit.id) && !e.shiftKey && !e.altKey) {
+    // A light the same: what Decorations edits of it is the light, never the
+    // body it may ride.
+    if (paintsRocks(workspace) && (hit?.object === "decoration" || hit?.object === "light") && !selectedIds.has(hit.id) && !e.shiftKey && !e.altKey) {
       band(() => {
         pickCycle = null;
         setSelection([hit.id]);
@@ -14966,10 +15100,32 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
     // ...and the solid guides drawn: a backdrop not generated yet is only its
     // guide, and a click on the guide is a click on the formation.
     for (const g of solidView?.pickGuides(ndc, scene3d!.camera) ?? []) meet(g.id, g.distance);
-    planeRay.setFromCamera(new THREE.Vector2(ndc.x, ndc.y), scene3d!.camera);
+    // ...and the lights, by their source burst where the overlay draws it, at
+    // the light's own depth (`drawLightGizmo`): a lamp stood off a rock is
+    // clicked where it is seen, not on the plane behind it. The overlay draws
+    // a burst over everything, so it is met in front of every surface, the
+    // nearer of two bursts first.
+    const cam = scene3d!.camera;
+    const right = new THREE.Vector3().setFromMatrixColumn(cam.matrixWorld, 0);
+    const radius = lightPickRadius(worldLine());
+    for (const b of pickableItems()) {
+      if (b.object !== "light") continue;
+      const at = new THREE.Vector3(b.pos.x, threeY(b.pos.y), b.light.z);
+      const c = at.clone().project(cam);
+      if (c.z > 1) continue;
+      const edge = at.clone().addScaledVector(right, radius).project(cam);
+      const px = (v: THREE.Vector3): Vec2 => new Vec2(((v.x + 1) / 2) * r.width, ((1 - v.y) / 2) * r.height);
+      const centre = px(c);
+      if (centre.distanceTo(scr) <= Math.max(HANDLE_HIT_PX, centre.distanceTo(px(edge)))) meet(b.id, cam.position.distanceTo(at) * LIGHT_PICK_DEPTH);
+    }
+    planeRay.setFromCamera(new THREE.Vector2(ndc.x, ndc.y), cam);
     return { near, toPlane: planeRay.ray.distanceToPlane(GAMEPLAY_PLANE) };
   }
   const planeRay = new THREE.Raycaster();
+  // How far along the ray a light's burst is taken to be met, as a fraction
+  // of its real distance (dimensionless): in front of every surface, since the
+  // overlay draws it over them, and still in depth order among the lights.
+  const LIGHT_PICK_DEPTH = 1e-6;
 
   // Does a click at `world` land on this item? Everything is its own outline
   // except a LIGHT, which is its icon rather than its reach - see
@@ -14996,8 +15152,10 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
     // which can be anywhere relative to them.
     if (b.object === "formation" || b.object === "decoration") return ray?.has(b.id) === true;
     if (b.object === "model") return ray?.has(b.id) === true || pointInBody(b, world);
-    // A light is its icon (`lightPickRadius`), not its reach.
-    if (b.object === "light") return world.distanceTo(b.pos) <= lightPickRadius(worldLine());
+    // A light is its icon (`lightPickRadius`), not its reach: in 3D the burst
+    // at the light's depth (`raycastItems`, answered above), head on in 2D
+    // without a scene its point on the plane.
+    if (b.object === "light") return !ray && world.distanceTo(b.pos) <= lightPickRadius(worldLine());
     // A checkpoint is its RING, and never smaller on screen than a thing can be
     // aimed at: the ring is the avatar's size in world metres (see
     // `checkpointBox`), which at the zoom a level is laid out at is a few pixels
@@ -15827,7 +15985,7 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
     if (e.button === 2 && brushRightPress) {
       const press = brushRightPress;
       brushRightPress = null;
-      if (pointerScreen(e).distanceTo(press) < CLICK_SLOP_PX && decorations.apply()) {
+      if (pointerScreen(e).distanceTo(press) < CLICK_SLOP_PX && (endLightPlacing() || decorations.apply())) {
         rebuildInspector();
         refreshWorkspaceDock();
       }
@@ -16010,6 +16168,7 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
       // Placing or painting a decoration ends before anything else does.
       // Esc throws away the strokes since the last Enter (`decorations.cancel`).
       else if (mode === "edit" && decorations.busy) decorations.cancel();
+      else if (mode === "edit" && lightPlacing) endLightPlacing();
       else if (mode === "test") stopTest();
       else if (polyDraft) cancelPolyDraft();
       else if (rootDraft) cancelRootDraft();
@@ -16040,6 +16199,12 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
     // tool). Before the focus checks below: the dock's Moss button keeps the
     // focus after arming it, and a focused button's Enter would click it,
     // disarming. Typing in a field still gets its own Enter too.
+    // ...and with a light armed, Enter stops placing them.
+    if ((e.code === "Enter" || e.code === "NumpadEnter") && mode === "edit" && lightPlacing && !(e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement || e.target instanceof HTMLTextAreaElement)) {
+      e.preventDefault();
+      endLightPlacing();
+      return;
+    }
     if ((e.code === "Enter" || e.code === "NumpadEnter") && mode === "edit" && decorations.busy && !(e.target instanceof HTMLTextAreaElement)) {
       if (!(e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement)) e.preventDefault();
       if (decorations.apply()) {
@@ -16637,6 +16802,7 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
         // An open prefab has no spawn: the one the model holds stands at its
         // origin, over the prefab, and is no part of it.
         !prefabMode,
+        workspace === "2d" ? "all" : "selected",
       );
     }
     requestAnimationFrame(frame);

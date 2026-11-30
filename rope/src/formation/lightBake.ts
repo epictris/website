@@ -26,7 +26,13 @@
 // - The glow of whatever a WAKING light drives (`render3d/glow.ts`): dark
 //   until the ball comes near, so it throws its light through the waking
 //   light, not the bake. It still stands in the bake, as an occluder.
-// - Lamps (`Light3D`): drawn live by the light rig.
+// - Lamps (`Light3D`): drawn live by the light rig - all but the BAKED ones
+//   (`LightObjectData.baked`, `isBakedLight`: a point light placed from the
+//   Decorations workspace), which the game does not draw at all. Those are
+//   the manifest's `lamps`: each a Cycles point lamp in the bake's scene
+//   (light_bake.py `add_lamps`), as bright as the light rig would draw it and
+//   cut off at its reach the way three cuts a light off (`LightBakeLamp`),
+//   casting real shadows, as a live light in the game does not.
 //
 // A BOUNCY MUSHROOM (`render3d/proceduralMushroom.ts`) has no file: the
 // renderer builds it from its parameters, and so does the bake
@@ -46,6 +52,7 @@ import { formationDataOf, isBodyNode, lookNodes, poseOfFrame, type DecorationNod
 import type { LightObjectData } from "../level/levelFormat";
 import { body3dMatrix } from "../render3d/space";
 import { isWaking } from "../render3d/glow";
+import { DEFAULT_LIGHT_COLOR, DEFAULT_LIGHT_INTENSITY, DEFAULT_LIGHT_RANGE, DEFAULT_LIGHT_Z, isBakedLight } from "../render3d/lights";
 import { modelFile } from "../render3d/models";
 import modelAssets from "../render3d/modelAssets.json";
 import { decorationMushroom, MUSHROOM_EMISSION, mushroomGlowOf, mushroomParameters, type MushroomParameters } from "../level/mushroom";
@@ -154,9 +161,58 @@ export interface LightBakePiece {
   sha256?: string;
 }
 
+// One BAKED light of the bake's scene (`isBakedLight`): what the light rig
+// would build for it, in three's world. Cycles is handed it as a point lamp
+// (light_bake.py `add_lamps`) of 4 pi `intensity` watts, which puts the
+// irradiance I / d^2 three's point light of I candela does on a surface d
+// away, times three's range window, (1 - (d / range)^4)^2 clamped to 0..1
+// (none at `range` 0, three's "no cutoff"), read through the lamp's ray
+// length. Measured in Cycles 2026-11-30 (test_light_bake.py): 1 cd at 1 m
+// bakes 1 / pi, the diffuse pass's irradiance over pi, which
+// `wearLightmap` multiplies back by pi; at a 1.5 m range, that times 0.644.
+export interface LightBakeLamp {
+  id: string;
+  // Metres, three's world (y up), to LAMP_STEP: the same lamp worked out
+  // from the tree and from the editor's drawn holder rounds alike.
+  position: [number, number, number];
+  // Linear RGB, as three reads the authored colour.
+  color: [number, number, number];
+  // Candela.
+  intensity: number;
+  // Metres; 0 is no cutoff.
+  range: number;
+}
+
 export interface LightBakeManifest {
   version: number;
   pieces: LightBakePiece[];
+  // The baked lights, in tree order; absent when there are none, so a level
+  // with none names the bake it always did.
+  lamps?: LightBakeLamp[];
+}
+
+// Metres a baked light's position is rounded to.
+const LAMP_STEP = 1e-4;
+const roundTo = (v: number, step: number): number => Math.round(v / step) * step + 0;
+
+// A baked light as the bake sees it: `data` (metres) standing at `at`, its
+// holder's position in three's world.
+export function bakedLamp(id: string, data: LightObjectData, at: THREE.Vector3): LightBakeLamp {
+  const c = new THREE.Color(data.color ?? DEFAULT_LIGHT_COLOR);
+  return {
+    id,
+    position: [roundTo(at.x, LAMP_STEP), roundTo(at.y, LAMP_STEP), roundTo(at.z, LAMP_STEP)],
+    color: [roundTo(c.r, 1e-6), roundTo(c.g, 1e-6), roundTo(c.b, 1e-6)],
+    intensity: data.intensity ?? DEFAULT_LIGHT_INTENSITY,
+    range: data.range ?? DEFAULT_LIGHT_RANGE,
+  };
+}
+
+// What a bake records of each lamp it baked (`LightBakeResult.lamps`), and
+// what the editor compares a lamp as it is now with, to tell whether the
+// bake drawn carries it (`TreeLook`'s preview).
+export function lampKey(l: LightBakeLamp): string {
+  return JSON.stringify(canonical(l));
 }
 
 // One lit rock: the map, and the range its log encoding was written over
@@ -193,6 +249,9 @@ export interface LightBakeResult {
   builtAt: string;
   // What the bake could not do (a rock generated before the paint UV).
   warnings: string[];
+  // The baked lights it lit with, each by id and as it was (`lampKey`);
+  // absent in a bake made before lights were baked, or with none.
+  lamps?: { id: string; key: string }[];
 }
 
 export type { BakedLightRef } from "../level/levelFormat";
@@ -255,6 +314,7 @@ export function lightBakeManifest(raw: LevelSource): LightBakeManifest {
   const mushroomGlow = mushroomGlowOf(data.mushroomGlow);
   const lens = data.camera?.focalLength;
   const pieces: LightBakePiece[] = [];
+  const lamps: LightBakeLamp[] = [];
   const formationMatrix = new Map<string, THREE.Matrix4>();
   // What a grown decoration on each rock is grown on: the rock's file and
   // build, and its frame (treeLook.ts `formationWorlds`).
@@ -319,14 +379,39 @@ export function lightBakeManifest(raw: LevelSource): LightBakeManifest {
       }
       const sha = pins[n.model]?.sha256;
       pieces.push({ id: n.id, kind: "model", file: modelFile(n.model), matrix: m.toArray(), glow, ...(sha ? { sha256: sha } : {}) });
+    } else if (p.node.type === "Light3D") {
+      // A baked light, where the light rig would hang it: its frame's
+      // origin, its own depth off it (`TreeLook.mountLight`).
+      const { type: _t, id: _id, name: _n, children: _c, grouped: _g, locked: _lk, layers: _l, disabled: _d, ...rest } = p.node;
+      const data = { type: "light", ...rest } as LightObjectData;
+      if (!isBakedLight(data)) continue;
+      lamps.push(bakedLamp(p.node.id, data, new THREE.Vector3(0, 0, objectDepth(data.z, DEFAULT_LIGHT_Z)).applyMatrix4(world)));
     }
   }
-  return { version: LIGHT_BAKE_VERSION, pieces };
+  return { version: LIGHT_BAKE_VERSION, pieces, ...(lamps.length ? { lamps } : {}) };
 }
 
 // A body that will not be where it was baked.
 function moves(b: LevelBodyData): boolean {
   return b.kind === "rigid" || isMover(b) || b.breakForce !== undefined;
+}
+
+// The baked lights a bake of `data` (metres, compiled) lights with, by id:
+// every one but those a moving body carries, as `lightBakeManifest` has it.
+// What the editor previews (`TreeLook`'s `bakedLamps`): a baked light the bake
+// leaves out lights nothing in the game, so the preview shows it nothing too.
+export function bakedLightIds(data: { tree?: readonly LevelNode[]; bodies: readonly LevelBodyData[] }): Set<string> {
+  const bodies = new Map<string, LevelBodyData>();
+  for (const b of data.bodies) if (b.node) bodies.set(b.node.id, b);
+  const out = new Set<string>();
+  for (const p of lookNodes(data.tree ?? [])) {
+    if (p.node.type !== "Light3D") continue;
+    const body = p.body ? bodies.get(p.body) : undefined;
+    if (body && moves(body)) continue;
+    const { type: _t, id: _id, name: _n, children: _c, grouped: _g, locked: _lk, layers: _l, disabled: _d, ...rest } = p.node;
+    if (isBakedLight({ type: "light", ...rest } as LightObjectData)) out.add(p.node.id);
+  }
+  return out;
 }
 
 // Whether each look node's emission is its own (true) or a waking light's

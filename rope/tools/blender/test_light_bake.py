@@ -139,3 +139,46 @@ with tempfile.TemporaryDirectory() as root:
     dark.put(rock)
     assert dark.get(rock) == {"map": None}
 print("LIGHT_BAKE_CACHE_OK a near piece moves the key, a far one and an unpack path do not; entries round-trip")
+
+
+# A BAKED LIGHT (`add_lamps`) lights the bake as three lights the game: a lamp
+# of 1 cd 1 m over a white plane bakes 1 / pi (the diffuse pass is irradiance
+# over pi, and three's point light puts I / d^2), and at a 1.5 m range three's
+# window takes it to (1 - (1 / 1.5)^4)^2 of that. A black world, as the bake's.
+def lamp_calibration(reach):
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    scene = bpy.context.scene
+    scene.render.engine = "CYCLES"
+    scene.cycles.device = "CPU"
+    scene.cycles.samples = 64
+    scene.cycles.use_adaptive_sampling = False
+    world = bpy.data.worlds.new("black")
+    world.node_tree.nodes["Background"].inputs["Strength"].default_value = 0
+    scene.world = world
+    bpy.ops.mesh.primitive_plane_add(size=0.2)
+    plane = bpy.context.active_object
+    mat = bpy.data.materials.new("white")
+    nt = mat.node_tree
+    nt.nodes["Principled BSDF"].inputs["Base Color"].default_value = (1, 1, 1, 1)
+    image = bpy.data.images.new("lit", 8, 8, float_buffer=True)
+    tex = nt.nodes.new("ShaderNodeTexImage")
+    tex.image = image
+    nt.nodes.active = tex
+    plane.data.materials.append(mat)
+    # 1 m over the plane in three's frame is z 1 in Blender's: three's
+    # (0, 1, 0) is y up.
+    lamp, = light_bake.add_lamps([{"id": "lamp", "position": [0, 1, 0], "color": [1, 1, 1], "intensity": 1, "range": reach}])
+    assert lamp.get("game_baked_lamp") and abs(lamp.location.z - 1) < 1e-9, tuple(lamp.location)
+    bpy.context.view_layer.objects.active = plane
+    plane.select_set(True)
+    bpy.ops.object.bake(type="DIFFUSE", pass_filter={"DIRECT", "INDIRECT"}, target="IMAGE_TEXTURES", margin=0)
+    px = np.array(image.pixels[:]).reshape(8, 8, 4)
+    return float(px[3:5, 3:5, 0].mean())
+
+
+plain = lamp_calibration(0)
+windowed = lamp_calibration(1.5)
+assert abs(plain * np.pi - 1) < .02, f"1 cd at 1 m baked {plain:.4f}, not 1/pi"
+want = (1 - (1 / 1.5) ** 4) ** 2
+assert abs(windowed / plain - want) < .02, f"the 1.5 m window kept {windowed / plain:.4f}, not {want:.4f}"
+print(f"LIGHT_BAKE_LAMP_OK 1 cd at 1 m bakes {plain * np.pi:.4f} / pi; a 1.5 m range keeps {windowed / plain:.4f} (three: {want:.4f})")

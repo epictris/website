@@ -69,7 +69,8 @@ import {
 } from "./space";
 import { glassProbeFar, PROBE_FAR, ReflectionProbe } from "./reflectionProbe";
 import { PlanarReflection } from "./planarReflection";
-import { GlowLightPool, type WorldGlow } from "./glowLights";
+import { BAKED_LIGHT_PREVIEW_LIGHTS, GlowLightPool, type WorldGlow } from "./glowLights";
+import { bakedLightIds } from "../formation/lightBake";
 import type { DepthOfFieldLevel } from "../render/settings";
 import { DepthOfField } from "./depthOfField";
 import { isDepthStandIn } from "./depthPrepass";
@@ -143,6 +144,16 @@ export interface Scene3DOptions {
   // is the only caller: the game wants neither, and `preserveDrawingBuffer`
   // costs real frame time.
   diagnostics?: boolean;
+  // The level editor's scene. Two things follow, both about lights:
+  // - the BAKED lights (`isBakedLight`) are previewed live, by a fixed pool
+  //   of its own (`lampPool`), while editing, where the bake drawn does not
+  //   carry them; the game draws nothing for them;
+  // - each level's rig holds its live lights' counts at a multiple of
+  //   `LIGHT_RESERVE_STEP` with dark ones (`LightRig.reserve`), so placing a
+  //   lamp does not change the number of point or spot lights three keys
+  //   every lit program by. Every light added did, and relinked the whole
+  //   scene: ~6.6 s frozen per lamp on `ball` (2026-11-30, 111 programs).
+  editor?: boolean;
 }
 
 // A raycast hit with the depth `pick` sorts by: metres along the view axis of
@@ -244,6 +255,12 @@ export class Scene3D {
   // `GlowLightPool`, which says why they are a pool), and scratch for them.
   private glowPool: GlowLightPool | null = null;
   private readonly glowSources: WorldGlow[] = [];
+  // The editor's (`Scene3DOptions.editor`): the baked lights' preview pool,
+  // in the scene for the scene's whole life so the light count never moves
+  // with them, and scratch for its sources.
+  private readonly editor: boolean;
+  private readonly lampPool: GlowLightPool | null = null;
+  private readonly lampSources: WorldGlow[] = [];
   // Whether EVERY piece's debug geometry is drawn, switched on or not
   // (`setAllDebugShown`). Held here for the same reason.
   private allDebugShown = false;
@@ -334,6 +351,11 @@ export class Scene3D {
 
   constructor(canvas: HTMLCanvasElement, opts: Scene3DOptions = {}) {
     this.diagnostics = opts.diagnostics === true;
+    this.editor = opts.editor === true;
+    if (this.editor) {
+      this.lampPool = new GlowLightPool(BAKED_LIGHT_PREVIEW_LIGHTS, "baked-light-preview");
+      this.scene.add(this.lampPool.root);
+    }
     this.renderer = new THREE.WebGLRenderer({
       canvas,
       // Antialiased in the frame target every frame is drawn into, which the
@@ -468,15 +490,25 @@ export class Scene3D {
 
   // The preview's lights to the shown level's glowing pieces in view, nearest
   // the eye first.
+  // ...and the baked lights' preview pool to the shown level's baked lights,
+  // by the same rule (`TreeLook.bakedLightSources`).
   private assignGlowLights(): void {
-    if (!this.glowPool) return;
-    const sources = this.glowSources;
-    sources.length = 0;
-    this.current?.look?.glowSources(sources);
+    if (!this.glowPool && !this.lampPool) return;
     const camera = this.camera;
     camera.updateMatrixWorld();
     this.glowView.setFromProjectionMatrix(this.glowViewProjection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
-    this.glowPool.assign(sources, camera.position, this.glowView);
+    if (this.glowPool) {
+      const sources = this.glowSources;
+      sources.length = 0;
+      this.current?.look?.glowSources(sources);
+      this.glowPool.assign(sources, camera.position, this.glowView);
+    }
+    if (this.lampPool) {
+      const lamps = this.lampSources;
+      lamps.length = 0;
+      this.current?.look?.bakedLightSources(lamps);
+      this.lampPool.assign(lamps, camera.position, this.glowView);
+    }
   }
   private readonly glowView = new THREE.Frustum();
   private readonly glowViewProjection = new THREE.Matrix4();
@@ -545,9 +577,11 @@ export class Scene3D {
       ...(level.visualSource.data.bakedLight ? { bakedLight: level.visualSource.data.bakedLight } : {}),
       mushroomGlow: mushroomGlowOf(level.visualSource.data.mushroomGlow),
       ...(level.visualSource.data.camera?.focalLength !== undefined ? { lens: level.visualSource.data.camera.focalLength } : {}),
+      ...(this.editor ? { bakedLamps: bakedLightIds(level.visualSource.data) } : {}),
     });
     slot.look.setBakedLightShown(this.bakedLightShown);
     slot.look.setGlowLightsShown(this.glowLightsShown);
+    slot.look.setLampPreview(this.glowPreview);
     // A file landing late changes what is drawn, which the shards collide
     // with (`ShardCollision.bodyMeshes`).
     slot.look.modelLanded = () => {
@@ -587,6 +621,9 @@ export class Scene3D {
     // recorded and before `prewarm` compiles against the scene's lights (see
     // `LightRig.buildPool`). A level with no waking light builds none.
     slot.lights.buildPool(slot.root);
+    // The editor's: the live lights' counts held at a step, so a lamp placed
+    // relinks nothing (`LightRig.reserve`).
+    if (this.editor) slot.lights.reserve(slot.root);
     // The vines' tubes, which their first sync builds: here, so that a level
     // prepared ahead of being shown (the editor's ▶ Test) has paid for them.
     slot.vines.sync(level.vines ?? NO_VINES, 1, beltRenderTime(level.frame ?? 0, 1));
@@ -651,6 +688,7 @@ export class Scene3D {
     slot.look?.setShown(this.sceneShown);
     slot.lights.setShadows(this.shadowsOn);
     slot.lights.previewAwake = this.glowPreview;
+    slot.look?.setLampPreview(this.glowPreview);
   }
 
   // Hold every waking light at full, served nearest the view's centre, rather
@@ -659,6 +697,9 @@ export class Scene3D {
   setGlowPreview(awake: boolean): void {
     this.glowPreview = awake;
     if (this.current) this.current.lights.previewAwake = awake;
+    // ...and the baked lights' preview with it: ▶ Test plays as the game,
+    // which draws them only through the bake.
+    this.current?.look?.setLampPreview(awake);
   }
 
   // Draw the level's fog, or hide it (`Environment.setFogShown`). The editor
@@ -1930,6 +1971,7 @@ export class Scene3D {
     this.poolMirror.dispose();
     this.glowPool?.dispose();
     this.glowPool = null;
+    this.lampPool?.dispose();
     this.depthOfField.dispose();
     this.lightShafts.dispose();
     this.frame.dispose();
