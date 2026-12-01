@@ -1098,8 +1098,8 @@ export class DecorationController {
   private buildProceduralGroup(parent: HTMLElement, d: EdItem): void {
     const dec = d.decoration!;
     if (dec.lost) parent.appendChild(div("ed-hint ed-formation-status ed-stale", "LOST: it could not follow its rock's last change. Drag it back onto the rock, or delete it."));
-    const settings = (): Record<string, number | boolean | string | number[]> => ({ ...(d.decoration!.settings ?? {}) });
-    const write = (next: Record<string, number | boolean | string | number[]>): void => {
+    const settings = (): DecorationSettings => ({ ...(d.decoration!.settings ?? {}) });
+    const write = (next: DecorationSettings): void => {
       d.decoration = { ...d.decoration!, settings: next };
       this.host.markDirty();
     };

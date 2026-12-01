@@ -146,6 +146,7 @@ for (const c of CASES) {
 // Every field the editor offers for a grown kind has a default the
 // generators can read.
 const SCHEMA = schemaJson as unknown as { kinds: Record<string, { group: string; sections: { fields: { field: string }[] }[] }> };
+const SCHEMA_FIELDS = (schemaJson as unknown as { fields: Record<string, Record<string, { default: unknown }>> }).fields;
 for (const kind of GROWN_KINDS) {
   const read = settingsReader(kind, undefined);
   for (const s of SCHEMA.kinds[kind]?.sections ?? []) {
@@ -158,6 +159,37 @@ for (const kind of GROWN_KINDS) {
       }
       check(`${kind} reads ${f.field}`, ok);
     }
+  }
+}
+
+// A fern's and a vine's palette (docs/foliage.md "Colour") recolours their
+// leaves and nothing else: the add-on's six greens, written out, grow what no
+// palette grows; another palette grows the same leaves in other colours; and
+// at full Paint Tint a single blue dyes the plant blue.
+{
+  const greens = (SCHEMA_FIELDS.foliage!.palette!.default as string[]);
+  const cases: [string, DecorationKind, DecorationSettings][] = [
+    ["fern", "fern", {}],
+    ["fern LEAFLET", "fern", { variety: "LEAFLET" }],
+    ["fern SPRIG", "fern", { variety: "SPRIG" }],
+    ["vine", "vine", {}],
+    ["vine flat leaves", "vine", { natural: false }],
+  ];
+  for (const [name, kind, settings] of cases) {
+    const plain = grow(host, requestFor(kind, settings));
+    check(`${name}: the six greens are the default palette`, same(plain, grow(host, requestFor(kind, { ...settings, palette: greens }))));
+    const violet = grow(host, requestFor(kind, { ...settings, palette: ["#2e2a6a", "#5a43a6", "#8f5fc0"] }));
+    const shape = (r: GrowResult): GrowResult => ({ ...r, parts: r.parts.map((q) => ({ ...q, color: new Float32Array(0) })) });
+    check(`${name}: a palette keeps the plant's shape`, same(shape(plain), shape(violet)));
+    check(`${name}: a palette changes its colours`, !same(plain, violet));
+    const blue = grow(host, requestFor(kind, { ...settings, palette: ["#3050d0"], paint_tint: 1 }));
+    let g = 0;
+    let b = 0;
+    for (const q of blue.parts) for (let i = 0; i < q.color.length; i += 3) {
+      g += q.color[i + 1]!;
+      b += q.color[i + 2]!;
+    }
+    check(`${name}: one blue at full tint dyes it blue`, b > 2 * g, `blue ${b.toFixed(1)}, green ${g.toFixed(1)}`);
   }
 }
 

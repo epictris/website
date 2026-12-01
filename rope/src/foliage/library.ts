@@ -13,7 +13,9 @@ import sprigJson from "../../tools/blender/foliage/pieces/sprig.json";
 export const ATLAS_VERSION = 1;
 export const ATLAS_NAME = `foliage-atlas-v${ATLAS_VERSION}.png`;
 
-// The greens leaves are tinted with (sRGB), as the add-on's `SHADES`.
+// The greens leaves are tinted with (sRGB), as the add-on's `SHADES`: a
+// fern's or vine's palette until one is chosen (the schema's `palette`
+// default, tools/blender/decoration_schema_export.py `GAME_FIELDS`).
 export const SHADES: readonly (readonly [string, string, string])[] = [
   ["forest", "Forest", "#2c4f25"],
   ["pine", "Pine", "#2e6142"],
@@ -23,11 +25,17 @@ export const SHADES: readonly (readonly [string, string, string])[] = [
   ["lime", "Lime", "#839c3c"],
 ];
 
-// The chosen greens as linear colours (all of them when none is chosen...
-// the leaf green, as library.py gives it).
-export function shades(mask: readonly boolean[]): RGB[] {
-  const out = SHADES.filter((_s, i) => mask[i] !== false).map(([, , h]) => hexLinear(h));
+// A palette (sRGB `#rrggbb`) as linear colours; an empty one is the leaf
+// green, as the add-on's `shades` gave when no green was chosen.
+export function palette(hexes: readonly string[]): RGB[] {
+  const out = hexes.map(hexLinear);
   return out.length ? out : [hexLinear(SHADES[3]![2])];
+}
+
+// The add-on's greens picked by its `shades` mask, as a palette: what a
+// parity case that sets the mask grows with.
+export function shadesPalette(mask: readonly boolean[]): string[] {
+  return SHADES.filter((_s, i) => mask[i] !== false).map(([, , h]) => h);
 }
 
 const lum = (c: RGB): number => 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];

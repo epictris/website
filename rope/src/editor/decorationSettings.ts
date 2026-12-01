@@ -7,17 +7,20 @@
 // Values are the add-on's own, by property name, as `DecorationObjectData.
 // settings` keeps them: a value at its default is left out, so a decoration
 // keeps only what was changed. Colours are linear, as Blender's COLOR
-// properties are; the colour picker is sRGB, so it converts.
+// properties are; the colour picker is sRGB, so it converts. A palette (the
+// game's own field, a fern's or vine's leaf colours) is a list of sRGB
+// `#rrggbb`s, as many as the author wants.
 
 import schemaJson from "../level/decorationSchema.json";
 import type { DecorationKind, DecorationSettings } from "../level/levelFormat";
+import { colorInput } from "./colorPicker";
 import { describe, fieldRow } from "./panelUi";
 
 interface FieldMeta {
   label: string;
   description: string;
-  type: "float" | "int" | "bool" | "enum" | "color" | "string";
-  default: number | boolean | string | number[];
+  type: "float" | "int" | "bool" | "enum" | "color" | "palette" | "string";
+  default: number | boolean | string | number[] | string[];
   min?: number | null;
   max?: number | null;
   softMin?: number | null;
@@ -101,7 +104,7 @@ export function buildDecorationSettings(parent: HTMLElement, kind: DecorationKin
   if (!spec) return;
   const meta = SCHEMA.fields[spec.group]!;
   const value = (key: string): unknown => host.settings()?.[key] ?? meta[key]?.default;
-  const set = (key: string, v: number | boolean | string | number[], structural: boolean): void => {
+  const set = (key: string, v: Value, structural: boolean): void => {
     const next: DecorationSettings = { ...(host.settings() ?? {}) };
     if (same(v, meta[key]!.default)) delete next[key];
     else next[key] = v;
@@ -138,11 +141,13 @@ export function buildDecorationSettings(parent: HTMLElement, kind: DecorationKin
   }
 }
 
+type Value = DecorationSettings[string];
+
 function fieldControl(
   key: string,
   m: FieldMeta,
   current: unknown,
-  set: (key: string, v: number | boolean | string | number[], structural: boolean) => void,
+  set: (key: string, v: Value, structural: boolean) => void,
   structural: boolean,
   host: SettingsHost,
 ): HTMLElement {
@@ -164,13 +169,15 @@ function fieldControl(
     });
     row.appendChild(box);
   } else if (m.type === "color") {
-    const pick = Object.assign(document.createElement("input"), { type: "color", className: "ed-color", value: hex(current as number[], !!m.gamma) });
-    pick.addEventListener("focus", () => host.begin());
-    pick.addEventListener("input", () => {
-      const rgb = fromHex(pick.value, !!m.gamma);
-      set(key, (current as number[]).length === 4 ? [...rgb, (current as number[])[3]!] : rgb, false);
+    const rgb0 = current as number[];
+    const pick = colorInput(hex(rgb0, !!m.gamma), () => host.begin(), (h) => {
+      const rgb = fromHex(h, !!m.gamma);
+      set(key, rgb0.length === 4 ? [...rgb, rgb0[3]!] : rgb, false);
     });
-    row.appendChild(pick);
+    row.appendChild(pick.el);
+  } else if (m.type === "palette") {
+    row.classList.add("ed-palette-field");
+    row.appendChild(paletteControl(current as string[], m.default as string[], (next, structural) => set(key, next, structural), host));
   } else if (m.type === "string") {
     const text = Object.assign(document.createElement("input"), { type: "text", className: "ed-text", value: String(current ?? "") });
     text.addEventListener("focus", () => host.begin());
@@ -194,6 +201,46 @@ function fieldControl(
     });
     row.appendChild(num);
   }
-  describe(row, `${m.description}${m.description && !m.description.endsWith(".") ? "." : ""} Default ${m.type === "color" ? hex(m.default as number[], !!m.gamma) : String(m.default)}.`);
+  const shown = m.type === "color" ? hex(m.default as number[], !!m.gamma) : m.type === "palette" ? (m.default as string[]).join(" ") : String(m.default);
+  const how = m.type === "palette" ? " Click a colour to change it, its corner cross to remove it, + to add one." : "";
+  describe(row, `${m.description}${m.description && !m.description.endsWith(".") ? "." : ""}${how} Default ${shown}.`);
   return row;
+}
+
+// A palette: a swatch per colour, each opening the editor's picker, with a
+// cross to remove it (never the last) and + to add a copy of the last one.
+// Adding and removing write at once (one undo step each) and build the
+// panel again; a colour's change writes as the picker moves, leaving the
+// panel (and the open picker) standing.
+function paletteControl(current: readonly string[], fallback: readonly string[], write: (next: string[], structural: boolean) => void, host: SettingsHost): HTMLElement {
+  const colours = current.length ? [...current] : [...fallback];
+  const strip = document.createElement("div");
+  strip.className = "ed-palette";
+  colours.forEach((c, i) => {
+    const cell = document.createElement("span");
+    cell.className = "ed-palette-cell";
+    const pick = colorInput(c, () => host.begin(), (h) => {
+      colours[i] = h;
+      pick.el.title = h;
+      write([...colours], false);
+    });
+    pick.el.title = c;
+    cell.appendChild(pick.el);
+    if (colours.length > 1) {
+      const drop = Object.assign(document.createElement("button"), { type: "button", className: "ed-palette-drop", textContent: "×", title: "Remove this colour" });
+      drop.addEventListener("click", () => {
+        host.begin();
+        write(colours.filter((_c, k) => k !== i), true);
+      });
+      cell.appendChild(drop);
+    }
+    strip.appendChild(cell);
+  });
+  const add = Object.assign(document.createElement("button"), { type: "button", className: "ed-palette-add", textContent: "+", title: "Add a colour" });
+  add.addEventListener("click", () => {
+    host.begin();
+    write([...colours, colours[colours.length - 1]!], true);
+  });
+  strip.appendChild(add);
+  return strip;
 }

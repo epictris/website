@@ -528,6 +528,9 @@
      "closed": true,
      "fields": [
       {
+       "field": "palette"
+      },
+      {
        "field": "paint_tint"
       }
      ]
@@ -578,6 +581,9 @@
      "title": "Colour",
      "closed": true,
      "fields": [
+      {
+       "field": "palette"
+      },
       {
        "field": "paint_tint"
       }
@@ -2345,9 +2351,22 @@
     "type": "bool",
     "default": true
    },
+   "palette": {
+    "label": "Palette",
+    "description": "The colours the leaves are tinted with: older, outer fronds take the darker ones, younger the lighter",
+    "type": "palette",
+    "default": [
+     "#2c4f25",
+     "#2e6142",
+     "#47752c",
+     "#64933a",
+     "#70993a",
+     "#839c3c"
+    ]
+   },
    "paint_tint": {
     "label": "Paint Tint",
-    "description": "How far the painted pieces' own colours are moved toward the chosen greens",
+    "description": "How far the painted pieces' own colours are moved toward the palette's (1 dyes them its colours)",
     "type": "float",
     "default": 0.6,
     "min": 0.0,

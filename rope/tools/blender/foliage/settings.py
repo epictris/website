@@ -87,7 +87,7 @@ class FoliageSettings(bpy.types.PropertyGroup):
     order: IntProperty(options={"HIDDEN"}, description="Plants are grown in this order; each keeps clear of the ones before it")
     live: BoolProperty(name="Live", default=True, description="Grow again whenever a setting, the plant's transform or its host's changes")
     seed: IntProperty(name="Seed", default=0, min=0, max=2147483647, update=_changed)
-    paint_tint: _factor("Paint Tint", _V.paint_tint, "How far the painted pieces' own colours are moved toward the chosen greens")
+    paint_tint: _factor("Paint Tint", _V.paint_tint, "How far the painted pieces' own colours are moved toward the palette's (1 dyes them its colours)")
     shades: BoolVectorProperty(name="Greens", size=len(library.SHADES), default=(True,) * len(library.SHADES),
                                description="The greens the leaves are tinted with", update=_changed)
 

@@ -17,6 +17,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import schemaJson from "../../src/level/decorationSchema.json";
 import { growFern } from "../../src/foliage/fern";
+import { shadesPalette } from "../../src/foliage/library";
 import { DEFAULT_SLOPE, placedTexel } from "../../src/foliage/lod";
 import { Surface, TriangleTree } from "../../src/foliage/surface";
 import { GrowthError, type PlantContext, type Values } from "../../src/foliage/types";
@@ -56,6 +57,8 @@ const defaults = (schemaJson as unknown as { fields: { foliage: Record<string, {
 
 function valuesOf(settings: Record<string, unknown>): Values {
   return (key: string) => {
+    // The add-on picks its greens by a mask; the game takes them as a palette.
+    if (key === "palette" && Array.isArray(settings["shades"])) return shadesPalette(settings["shades"] as boolean[]);
     if (key in settings) return settings[key] as ReturnType<Values>;
     if (key in defaults) return defaults[key]!.default as ReturnType<Values>;
     throw new Error(`no setting ${key}`);

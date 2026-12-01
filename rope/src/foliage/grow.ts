@@ -108,7 +108,6 @@ interface SchemaJson {
 const SCHEMA = schemaJson as unknown as SchemaJson;
 const EXTRA_DEFAULTS: Record<string, Record<string, unknown>> = {
   foliage: {
-    shades: [true, true, true, true, true, true],
     painted_leaves: new Array<boolean>(14).fill(true), silhouette_leaves: new Array<boolean>(24).fill(false),
     glow_edits: "",
     frond_pieces: new Array<boolean>(10).fill(true),

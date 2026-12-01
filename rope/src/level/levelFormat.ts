@@ -1027,8 +1027,8 @@ export interface DecorationObjectData extends ObjectPlacement {
 export type DecorationKind = "moss" | "ivy" | "fern" | "vine" | "mushroom" | "orbs" | "glow" | "material" | "bouncy";
 // A decoration's add-on settings by property name (the editor's fields are
 // src/level/decorationSchema.json): numbers, switches, options, and colours
-// as their three or four linear components.
-export type DecorationSettings = Record<string, number | boolean | string | number[]>;
+// as their three or four linear components; a palette as sRGB `#rrggbb`s.
+export type DecorationSettings = Record<string, number | boolean | string | number[] | string[]>;
 export const PAINTED_DECORATIONS: readonly DecorationKind[] = ["moss", "ivy", "material"];
 
 export interface DecorationAnchor {

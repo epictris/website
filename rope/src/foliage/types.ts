@@ -9,7 +9,7 @@ import type { Affine, V } from "./vec";
 
 // A decoration's setting by the add-on's property name, its default when the
 // decoration has not set it (`settingsReader`).
-export type Values = (key: string) => number | boolean | string | number[] | boolean[];
+export type Values = (key: string) => number | boolean | string | number[] | boolean[] | string[];
 
 export interface HostRock {
   // The rock's triangles in the world (Blender axes), standing at `world`.

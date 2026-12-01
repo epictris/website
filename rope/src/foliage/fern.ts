@@ -21,7 +21,7 @@
 
 import { Builder } from "./builder";
 import { clamp, DOWN, hexLinear, jround, rand, sign, smoothstep, tangentOn, UP, X_AXIS, type RGB } from "./hash";
-import { BROAD_LEAVES, byLight, cardUv, CROZIERS, FRONDS, NARROW_LEAVES, type Piece, shades, SPRIG } from "./library";
+import { BROAD_LEAVES, byLight, cardUv, CROZIERS, FRONDS, NARROW_LEAVES, palette, type Piece, SPRIG } from "./library";
 import { placedTexel } from "./lod";
 import { NO_AVOID, type Avoid, type Surface } from "./surface";
 import { GrowthError, type PlantContext, type PlantOutput } from "./types";
@@ -54,7 +54,8 @@ export interface FernParams {
   leafVariation: number;
   // The fronds to pick from; empty is all.
   pieces: readonly Piece[];
-  shades: readonly boolean[];
+  // The colours the leaves are tinted toward (linear), in any order.
+  palette: readonly RGB[];
 }
 
 // What each variety starts from, by the add-on's property names: applied when
@@ -274,7 +275,7 @@ class Fern {
     this.axA = tangentOn(this.tanA, this.axis);
     this.axB = this.axis.cross(this.axA).normalized();
     this.frondPool = p.pieces.length ? [...p.pieces] : [...FRONDS];
-    this.byLight = byLight(shades(p.shades));
+    this.byLight = byLight(p.palette);
     this.out = new Builder(p.lodTexel);
     this.dome = this.crown.sub(this.normal.mul(0.3 * p.length)); // the centre of the clump's shading dome
     this.sprig = p.variety === "SPRIG";
@@ -1033,7 +1034,7 @@ export function fernParams(values: PlantContext["values"], seed: number, lodTexe
     mirrorPairs: Boolean(values("mirror_pairs")),
     leafVariation: num("leaf_variation"),
     pieces: FRONDS.filter((_p, i) => i < mask.length && mask[i]),
-    shades: values("shades") as boolean[],
+    palette: palette(values("palette") as string[]),
   };
 }
 

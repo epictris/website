@@ -18,8 +18,13 @@ title, its fields, an optional `when` (field -> the values it must have) or
 opens closed. A field may carry its own `when`/`whenNot`.
 
 Not offered, because they are pickers rather than values: a fern's frond
-pieces, a vine's leaf sets, the greens. A decoration's seed is its own field
-in the editor (`DecorationObjectData.seed`), so it is not repeated here.
+pieces, a vine's leaf sets. A decoration's seed is its own field in the
+editor (`DecorationObjectData.seed`), so it is not repeated here.
+
+A few fields are the game's alone (`GAME_FIELDS`): its generators grew past
+the add-on there, so the add-on has no property to read them off. A fern's
+and a vine's palette is one: the add-on picks from its six greens (`shades`),
+the game takes any list of colours, starting from those six.
 
 The output is `src/level/decorationSchema.json` (`just decoration-schema`);
 it is generated, never edited by hand.
@@ -38,12 +43,26 @@ import moss  # noqa: E402
 import ivy  # noqa: E402
 import foliage  # noqa: E402
 from foliage.glowflora import PATCH_FIELDS  # noqa: E402
+from foliage.library import SHADES  # noqa: E402
 from foliage.settings import GLOW_KINDS, glow_prop  # noqa: E402
 
 for addon in (moss, ivy, foliage):
     addon.register()
 
 MOUND = {"kind": ["MOUND"]}
+
+# Fields the game's generators read that the add-on has no property for, by
+# group (src/foliage/, docs/foliage.md "Colour").
+GAME_FIELDS = {
+    "foliage": {
+        "palette": {
+            "label": "Palette",
+            "description": "The colours the leaves are tinted with: the darker for older leaves, the lighter for younger ones",
+            "type": "palette",
+            "default": [h for _id, _name, h in SHADES],
+        },
+    },
+}
 
 LAYOUTS = {
     "moss": {"group": "moss", "sections": [
@@ -85,12 +104,12 @@ LAYOUTS = {
             "fern_leaf_size", "leaf_curve", "leaf_variation",
             {"field": "leaf_form", "when": {"variety": ["LEAFLET"]}},
             "mirror_pairs"]},
-        {"title": "Colour", "closed": True, "fields": ["paint_tint"]},
+        {"title": "Colour", "closed": True, "fields": ["palette", "paint_tint"]},
     ]},
     "vine": {"group": "foliage", "sections": [
         {"title": "Hanging vine", "fields": ["vine_length", "vine_leaf_size", "leaf_spacing"]},
         {"title": "Shape", "fields": ["vine_radius", "cling", "bend", "leaf_angle", "variation", "natural"]},
-        {"title": "Colour", "closed": True, "fields": ["paint_tint"]},
+        {"title": "Colour", "closed": True, "fields": ["palette", "paint_tint"]},
     ]},
     "mushroom": {"group": "foliage", "sections": [
         {"title": "Mushrooms", "fields": [
@@ -188,6 +207,9 @@ def main():
         struct = group_struct(group)
         meta = fields.setdefault(group, {})
         for name in names_in(layout["sections"]):
+            if name in GAME_FIELDS.get(group, {}):
+                meta.setdefault(name, GAME_FIELDS[group][name])
+                continue
             prop = struct.properties.get(name)
             if prop is None:
                 raise SystemExit(f"{kind}: the {group} settings have no {name!r} (the add-on changed: update the layout here)")

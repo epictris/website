@@ -68,7 +68,7 @@ The add-on also shipped smaller atlases for plants deep behind the plane (`lod_a
 ## The editor
 
 A grown decoration's panel has no Grow button and is never stale: it says what the last growth came to ("Grown live: 18 fronds, 6,120 leaves, 9,804 triangles in 14 ms"), that it is growing, or why it did not grow.
-Its fields are the add-on's, as before; each change grows it again in place (`TreeLook.moveDecorations`), with no rebuild of the scene.
+Its fields are the add-on's, as before (plus a fern's and vine's palette, the game's own: a swatch per colour, a cross on a swatch's corner to remove it, + to add one); each change grows it again in place (`TreeLook.moveDecorations`), with no rebuild of the scene.
 A fern changing variety takes that variety's starting shape (`FERN_VARIETY_DEFAULTS`), as the add-on's panel gave it.
 **New** beside the seed picks another seed.
 
@@ -79,6 +79,20 @@ Paste is offered only on a decoration of the copied kind.
 
 Ivy grows as it is painted: each stroke grows it again, while the brush is still on.
 Enter or Done ends the brush; Esc still throws away the strokes since the brush came on.
+
+## Colour
+
+A fern's and a hanging vine's leaves are painted cards (the atlas is drawn green), tinted per leaf toward a colour from the plant's **Palette**.
+The palette is a list of sRGB colours (`settings.palette`, `["#2c4f25", ...]`), as many as the author wants, in any order: the generator sorts them dark to light and gives the darker to older leaves (a fern's outer fronds, a natural vine's root end) and the lighter to younger ones, with Leaf Variation or Variation stepping a leaf to a neighbouring colour.
+Until one is set it is the add-on's six greens (`SHADES` in `library.ts`, which the add-on picked from with its `shades` toggles), so a plant with no palette grows exactly as before.
+The palette is the game's own field: the add-on has no property for it, so `decoration_schema_export.py` declares it in `GAME_FIELDS`, and the parity checks turn a case's `shades` mask into the palette it means (`shadesPalette`).
+
+**Paint Tint** is how far a leaf moves from its paint toward its palette colour: each channel is scaled by the ratio that takes the piece's average paint to the colour, so the paint's light and dark survive.
+At 0.6 (the default) a little of the paint's own green stays; at 1 the leaves take the palette's colours, which is what a non-green plant (violet ferns, blue sprigs) wants.
+The stems keep their painted greens and browns.
+
+The ivy's leaf atlas is white, so its Colour section (three tones that patch across the carpet, the crown and shade colours) dyes it entirely; it has no palette.
+Mushrooms and orbs have Body and Glow colours, glow flora its palettes.
 
 ## Ivy's strokes are in the level
 

@@ -7,7 +7,7 @@
 
 import { Builder } from "./builder";
 import { DOWN, UP, hexLinear, jround, mixRgb, rand, smoothstep, tangentOn, type RGB } from "./hash";
-import { LEAVES, PAINTED_LEAVES, SILHOUETTE_LEAVES, byLight, cardUv, shades as chosenShades, type Piece } from "./library";
+import { LEAVES, PAINTED_LEAVES, SILHOUETTE_LEAVES, byLight, cardUv, palette, type Piece } from "./library";
 import { placedTexel } from "./lod";
 import { NO_AVOID, type Avoid, type Surface } from "./surface";
 import { GrowthError, type PlantContext, type PlantOutput } from "./types";
@@ -27,7 +27,8 @@ export interface VineParams {
   natural: boolean;
   paintTint: number;
   leaves: readonly Piece[]; // the pieces to pick from
-  shades: readonly boolean[];
+  // The colours the leaves are tinted toward (linear), in any order.
+  palette: readonly RGB[];
 }
 
 // Something a leaf must not pass through: a stem sphere, or a placed leaf
@@ -204,7 +205,7 @@ const PAINT_SCALE = 0.6; // painted leaves, already shaded in their paint
 function leaves(out: Builder, points: V[], normals: V[], supported: boolean[], along: number[], surface: Surface, p: VineParams, avoid: Avoid, obstacles: Obstacle[]): number {
   const total = along[along.length - 1]!;
   const pool = p.leaves.length ? [...p.leaves] : [...LEAVES];
-  const shades = chosenShades(p.shades);
+  const shades = p.palette;
   const ordered = byLight(shades);
   const natural = p.natural;
   const [cols, rows] = natural ? [4, 5] : [2, 4];
@@ -422,7 +423,7 @@ export function vineParams(ctx: PlantContext, lodTexel: number): VineParams {
     natural: v("natural") as boolean,
     paintTint: v("paint_tint") as number,
     leaves,
-    shades: v("shades") as boolean[],
+    palette: palette(v("palette") as string[]),
   };
 }
 

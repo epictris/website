@@ -380,6 +380,17 @@ body.studio-lab { max-width: 120ch; padding: 0 3ch 2lh; }
 .studio .ed-settings-head:hover { color: var(--studio-text); }
 .studio .ed-settings-body { display: flex; flex-direction: column; gap: 4px; padding-left: 1.2ch; }
 .studio .ed-color { width: 6ch; height: 2.2em; padding: 0; border: 1px solid var(--studio-border, #313244); background: none; }
+/* A palette (a fern's or vine's leaf colours, decorationSettings.ts): square
+   swatches on a line of their own under the label, wrapping, then +. A
+   swatch's cross sits on its corner and shows while the swatch is hovered. */
+.studio .ed-field.ed-palette-field { flex-wrap: wrap; }
+.studio .ed-palette { display: flex; flex-wrap: wrap; gap: 6px; width: 100%; }
+.studio .ed-palette-cell { position: relative; display: inline-flex; }
+.studio :is(.ed-palette .ed-color, .ed-palette-add) { width: 26px; height: 26px; min-height: 0; padding: 0; border-radius: 3px; }
+.studio .ed-palette-add { color: var(--studio-muted); line-height: 1; }
+.studio .ed-palette-drop { position: absolute; top: -6px; right: -6px; width: 16px; height: 16px; min-height: 0; padding: 0; display: none; place-items: center; border-radius: 50%; background: var(--studio-panel); color: var(--studio-muted); line-height: 1; }
+.studio .ed-palette-cell:is(:hover, :focus-within) .ed-palette-drop { display: grid; }
+.studio .ed-palette-drop:hover:not(:disabled) { background: #8f3f33; border-color: #8f3f33; color: #fff; }
 /* Shift+A: the add-shape menu at the pointer. */
 .studio .ed-shape-menu { position: fixed; z-index: 50; display: flex; flex-direction: column; gap: 2px; min-width: 16ch; padding: 4px; background: var(--studio-raised); border: 1px solid var(--studio-border, #313244); border-radius: 4px; box-shadow: 0 6px 18px rgb(0 0 0 / 45%); }
 .studio .ed-shape-menu-title { padding: 2px 6px 4px; color: var(--studio-muted); }

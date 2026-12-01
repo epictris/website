@@ -10,6 +10,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { growBiolume } from "../../src/foliage/biolume";
+import { shadesPalette } from "../../src/foliage/library";
 import { DEFAULT_SLOPE } from "../../src/foliage/lod";
 import { Surface, TriangleTree } from "../../src/foliage/surface";
 import { GrowthError, type GrownImage, type PlantContext, type PlantOutput, type Values } from "../../src/foliage/types";
@@ -53,6 +54,8 @@ const meta = JSON.parse(readFileSync(join(dir, "meta.json"), "utf8")) as { cases
 // The Python dumped every setting it read, so nothing falls back here.
 function valuesOf(settings: Record<string, unknown>): Values {
   return (key: string) => {
+    // The add-on picks its greens by a mask; the game takes them as a palette.
+    if (key === "palette" && Array.isArray(settings["shades"])) return shadesPalette(settings["shades"] as boolean[]);
     if (key in settings) return settings[key] as ReturnType<Values>;
     throw new Error(`no setting ${key}`);
   };
