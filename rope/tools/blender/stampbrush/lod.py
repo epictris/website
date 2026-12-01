@@ -43,7 +43,7 @@ def moss_params(p, texel):
     # Moss becomes colour on the rock once its grain is unresolved. Waiting
     # for the entire mound height kept distant banks in Mound unnecessarily.
     radius = 2 * texel
-    texture_only = radius >= min(p.dab_min, p.floor + p.lift)
+    texture_only = radius >= min(p.dab_min, (p.floor + p.lift) * getattr(p, "volume", 1.0))
     # Scale the dab radius against blur radius, not against mesh spacing.
     # A minimum dab then spans the blur diameter; keep the authored size
     # range's proportions. No fine dabs are generated to downsample later.

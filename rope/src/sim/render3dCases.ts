@@ -169,6 +169,7 @@ import {
   placeGroup,
   type EdItem,
   type EdModel,
+  modelFromTree,
   glowBody,
   GLOW_COLOR,
   GLOW_CUBE,
@@ -181,7 +182,8 @@ import {
   GLOW_WAKE_RISE,
 } from "../editor/model";
 import { lightPlaneReach } from "../editor/render";
-import { readClipboard, writeClipboard } from "../editor/clipboard";
+import { itemMatrix } from "../editor/space3d";
+import { isDecorationCopy, readClipboard, writeClipboard } from "../editor/clipboard";
 import {
   EQUIRECT_SIZE,
   equirectPixels,
@@ -4235,6 +4237,79 @@ function clipboardPayload(): CaseResult[] {
       name: "clipboard: text that is not a payload is ignored rather than fatal",
       pass: junk,
       detail: junk ? "a sentence, a stray object and a future version all decline" : "something that is not a payload was accepted",
+    },
+    ...decorationClipboardCases(),
+  ];
+}
+
+// A copy of a placed decoration alone (since 2026-12-01): its paste stands it
+// on the rock under the pointer (`pasteDecorations` in editor.ts), so the
+// payload has to say it is decorations, carry the rock it stood on (for where
+// it was in the world) and none of that rock's other decorations, and keep
+// what makes it the same plant: seed, settings, turn and size.
+function decorationClipboardCases(): CaseResult[] {
+  const fern = {
+    type: "Decoration3D",
+    id: "fern-copied",
+    name: "Fern",
+    kind: "fern",
+    onRock: { p: [30, 40, 50], n: [0, 1, 0] },
+    turn: [0, 0.38268343236508984, 0, 0.9238795325112867],
+    scale: [2, 2, 2],
+    seed: 4242,
+    settings: { brightness: 0.6 },
+  };
+  const other = { ...fern, id: "fern-left-behind", name: "Fern2", seed: 7 };
+  const tree = {
+    format: TREE_FORMAT,
+    nodes: [
+      {
+        type: "Formation3D",
+        id: "rock-a",
+        name: "Rock",
+        generator: "solid",
+        params: { seed: 1 },
+        guide: { kind: "solid", tree: { prim: "box", size: [100, 100, 100] } },
+        x: 500,
+        y: -200,
+        z: -300,
+        children: [fern, other],
+      },
+    ],
+  } as unknown as LevelTree;
+  const model = modelFromTree(scaleLevelTree(tree, PX));
+  const copied = model.items.find((i) => i.decoration?.id === "fern-copied")!;
+  const rockOf = (m: EdModel, d: EdItem): EdItem | undefined => m.items.find((i) => i.object === "formation" && i.formation?.id === d.decoration!.formation);
+  const worldOf = (m: EdModel, d: EdItem): THREE.Vector3 => new THREE.Vector3(...d.decoration!.onRock.p).applyMatrix4(itemMatrix(rockOf(m, d)!));
+  const payload = writeClipboard(model, [copied], true);
+  const arrived = readClipboard(payload);
+  const decs = arrived?.items.filter((i) => i.object === "decoration") ?? [];
+  const got = decs[0];
+  const carried =
+    isDecorationCopy(payload) &&
+    !isDecorationCopy(writeClipboard(model, [copied])) &&
+    decs.length === 1 &&
+    !!got &&
+    !!rockOf(arrived!, got) &&
+    worldOf(arrived!, got).distanceTo(worldOf(model, copied)) < 1e-9;
+  const same =
+    !!got &&
+    got.decoration!.seed === 4242 &&
+    JSON.stringify(got.decoration!.turn) === JSON.stringify(fern.turn) &&
+    JSON.stringify(got.decoration!.scale) === JSON.stringify(fern.scale) &&
+    got.decoration!.settings?.["brightness"] === 0.6;
+  return [
+    {
+      name: "clipboard: a decoration copied alone says so, with its rock and without the rock's other decorations",
+      pass: carried,
+      detail: carried
+        ? "marked, one decoration, its rock along, the same world point"
+        : JSON.stringify({ marked: isDecorationCopy(payload), items: arrived?.items.map((i) => `${i.object}:${i.decoration?.id ?? i.formation?.id ?? ""}`) }),
+    },
+    {
+      name: "clipboard: ...and keeps its seed, settings, turn and size",
+      pass: same,
+      detail: same ? "the same plant" : JSON.stringify(got?.decoration ?? null),
     },
   ];
 }

@@ -1359,34 +1359,44 @@ function caseCuffOpen(): RootResult {
 // ---------------------------------------------------------------------------
 // on-collision - the drawn wood keeps to the curve it collides as: through a
 // fork and round a sharp corner, its silhouette stays centred on the
-// collision's centreline but for the meander it is drawn with.
+// collision's centreline.
 // ---------------------------------------------------------------------------
 // How far off its collision's centreline the drawn wood may centre, in its
-// collision half-widths: the meander (`rootCenterline`) is up to 0.48 of the
-// radius, and a sharp corner is opened out to a bend the wood can follow.
-const ON_COLLISION = 0.7;
+// collision half-widths: a sharp corner is opened out to a bend the wood can
+// follow, and the uneven section (flutes, relief) is not symmetric about it.
+// (It was 0.7 while the centreline meandered by up to 0.48 of the radius.)
+const ON_COLLISION = 0.25;
+// How far inside a right-angle corner the centreline may cut it, in
+// half-widths: an arc of `LEAST_BEND` (1.5) radii would stand 0.62 radii
+// in from it (1.5 (sqrt 2 - 1)); the diffusion that rounds it spreads the
+// turn over a longer, shallower curve, which stands about 0.46 in.
+const ON_CORNER = 0.5;
 
 function caseOnCollision(): RootResult {
   const name = "root-on-collision - the drawn wood keeps to the curve it collides as";
   const c = claims();
-  // Round a right-angle corner, whatever the meander's seed: the centreline
-  // opens the corner out only as far as the wood needs. (A girth-wide moving
-  // average once carried it 0.93 of a half-width off.)
+  // Round a right-angle corner: the centreline opens the corner out only as
+  // far as the wood needs. (A girth-wide moving average once carried it 0.93
+  // of a half-width off.)
   const corner = { width: 0.1, tip: 0.1, verts: [{ x: -1, y: 0 }, { x: 0, y: 0 }, { x: 0, y: 1 }] };
   const cornerLine = [new Vec2(-1, 0), new Vec2(0, 0), new Vec2(0, 1)];
-  let worstCorner = 0;
-  for (let seed = 0; seed < 4; seed++) {
-    for (const p of rootCenterline(corner, seed)) {
-      let best = Infinity;
-      for (let k = 0; k + 1 < cornerLine.length; k++) {
-        const a = cornerLine[k]!;
-        const ab = cornerLine[k + 1]!.sub(a);
-        best = Math.min(best, p.distanceTo(a.add(ab.mul(Math.max(0, Math.min(1, p.sub(a).dot(ab) / ab.lengthSquared()))))));
-      }
-      worstCorner = Math.max(worstCorner, best / (corner.width / 2));
+  const distanceToCorner = (p: Vec2): number => {
+    let best = Infinity;
+    for (let k = 0; k + 1 < cornerLine.length; k++) {
+      const a = cornerLine[k]!;
+      const ab = cornerLine[k + 1]!.sub(a);
+      best = Math.min(best, p.distanceTo(a.add(ab.mul(Math.max(0, Math.min(1, p.sub(a).dot(ab) / ab.lengthSquared()))))));
     }
-  }
-  c.check(`round a right-angle corner the centreline keeps within ${ON_COLLISION} of the half-width, seeds 0-3 (worst ${fmt(worstCorner, 2)})`, worstCorner <= ON_COLLISION);
+    return best / (corner.width / 2);
+  };
+  const cornerSpine = rootCenterline(corner);
+  const worstCorner = Math.max(...cornerSpine.map(distanceToCorner));
+  c.check(`round a right-angle corner the centreline keeps within ${ON_CORNER} of the half-width (worst ${fmt(worstCorner, 2)})`, worstCorner <= ON_CORNER);
+  // Away from the corner, three of its bends' radii either side of it (the
+  // diffusion spreads the turn past the arc), it is the curve itself.
+  const straight = cornerSpine.filter((p) => p.length() > 3 * 1.5 * corner.width / 2);
+  const worstStraight = Math.max(...straight.map(distanceToCorner));
+  c.check(`and away from it the centreline is on the curve (worst ${fmt(worstStraight * corner.width / 2 * 1000, 3)} mm)`, worstStraight * corner.width / 2 < 1e-4);
   // A trunk and a branch leaving it at 75°. (Swept along its parent before
   // it turned away, as every lateral leaving at under a right angle once
   // was, this one was drawn a whole half-width off its collision.)
@@ -1776,7 +1786,7 @@ function caseOrganicFork(): RootResult {
   const c = claims();
   const corner = { width: 0.12, tip: 0.05, verts: [{ x: 0, y: 0 }, { x: 0.5, y: 0 }, { x: 0.5, y: 0.5 }] };
   const before = JSON.stringify(corner);
-  const line = rootCenterline(corner, 0);
+  const line = rootCenterline(corner);
   let abrupt = 0;
   for (let i = 1; i + 1 < line.length; i++) {
     const a = line[i]!.sub(line[i - 1]!).normalized(), b = line[i + 1]!.sub(line[i]!).normalized();

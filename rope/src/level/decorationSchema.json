@@ -11,6 +11,9 @@
       },
       {
        "field": "detail"
+      },
+      {
+       "field": "solid"
       }
      ]
     },
@@ -24,6 +27,14 @@
      "fields": [
       {
        "field": "mound_density"
+      },
+      {
+       "field": "adaptive_mesh",
+       "when": {
+        "edge_kind": [
+         "PRINT"
+        ]
+       }
       },
       {
        "field": "texel"
@@ -108,6 +119,9 @@
       ]
      },
      "fields": [
+      {
+       "field": "volume"
+      },
       {
        "field": "floor"
       },
@@ -209,10 +223,20 @@
        }
       },
       {
-       "field": "strays"
+       "field": "strays",
+       "when": {
+        "solid": [
+         false
+        ]
+       }
       },
       {
-       "field": "stray_reach"
+       "field": "stray_reach",
+       "when": {
+        "solid": [
+         false
+        ]
+       }
       }
      ]
     },
@@ -532,6 +556,9 @@
       },
       {
        "field": "paint_tint"
+      },
+      {
+       "field": "brightness"
       }
      ]
     }
@@ -586,6 +613,9 @@
       },
       {
        "field": "paint_tint"
+      },
+      {
+       "field": "brightness"
       }
      ]
     }
@@ -1000,9 +1030,15 @@
     "subtype": "NONE",
     "unit": "NONE"
    },
+   "solid": {
+    "label": "Continuous Moss",
+    "description": "Keep the painted interior solid and omit detached stray clumps; preserve the painted outer edge and erased areas",
+    "type": "bool",
+    "default": true
+   },
    "mound_density": {
     "label": "Triangles / m\u00b2",
-    "description": "Poly count: the mound is decimated to this many triangles per square metre (at most what Resolution gives)",
+    "description": "Triangle budget per square metre. Preserve Curves may retain extra vertices where curvature needs them",
     "type": "float",
     "default": 400.0,
     "min": 50.0,
@@ -1013,6 +1049,12 @@
     "step": 0.03,
     "subtype": "NONE",
     "unit": "NONE"
+   },
+   "adaptive_mesh": {
+    "label": "Preserve Curves",
+    "description": "Round coarse bends and allocate triangles by shape error. Can reduce blockiness with fewer triangles on small patches, but complex patches can take longer and use more geometry",
+    "type": "bool",
+    "default": false
    },
    "texel": {
     "label": "Texel Size",
@@ -1058,6 +1100,24 @@
       "id": "4096",
       "label": "4096",
       "description": "At most 4096 x 4096 px"
+     }
+    ]
+   },
+   "edge_kind": {
+    "label": "Edge",
+    "description": "How the mound's edge is drawn",
+    "type": "enum",
+    "default": "PRINT",
+    "items": [
+     {
+      "id": "PRINT",
+      "label": "Printed",
+      "description": "The outline is in the print: its alpha is the distance to the dabs' outline, the material cuts the moss there and shades a rolled lip inside it. The mesh runs a little past the outline and costs only what the mound's area costs"
+     },
+     {
+      "id": "MESH",
+      "label": "Mesh",
+      "description": "The mesh is cut along the dabs' outline, rounded over and skirted under its lip: hundreds of triangles a metre of outline"
      }
     ]
    },
@@ -1185,7 +1245,7 @@
     "label": "Dark",
     "description": "The darkest moss: the base and the rim",
     "type": "color",
-    "gamma": false,
+    "gamma": true,
     "default": [
      0.167,
      0.264,
@@ -1196,7 +1256,7 @@
     "label": "Light",
     "description": "The lightest moss: the summits",
     "type": "color",
-    "gamma": false,
+    "gamma": true,
     "default": [
      0.329,
      0.456,
@@ -1312,9 +1372,23 @@
     "subtype": "NONE",
     "unit": "NONE"
    },
+   "volume": {
+    "label": "Volume",
+    "description": "Multiply the broad mound's thickness without changing its painted pattern; 1 is the original volume",
+    "type": "float",
+    "default": 1.5,
+    "min": 0.1,
+    "max": null,
+    "softMin": 0.1,
+    "softMax": 3.0,
+    "precision": 2,
+    "step": 0.03,
+    "subtype": "NONE",
+    "unit": "NONE"
+   },
    "floor": {
     "label": "Floor",
-    "description": "How proud of the rock the darkest moss stands, away from the rim",
+    "description": "How proud of the rock the darkest moss stands, away from the rim, before Volume",
     "type": "float",
     "default": 0.001,
     "min": 0.0,
@@ -1435,24 +1509,6 @@
     "subtype": "NONE",
     "unit": "NONE"
    },
-   "edge_kind": {
-    "label": "Edge",
-    "description": "How the mound's edge is drawn",
-    "type": "enum",
-    "default": "PRINT",
-    "items": [
-     {
-      "id": "PRINT",
-      "label": "Printed",
-      "description": "The outline is in the print: its alpha is the distance to the dabs' outline, the material cuts the moss there and shades a rolled lip inside it. The mesh runs a little past the outline and costs only what the mound's area costs"
-     },
-     {
-      "id": "MESH",
-      "label": "Mesh",
-      "description": "The mesh is cut along the dabs' outline, rounded over and skirted under its lip: hundreds of triangles a metre of outline"
-     }
-    ]
-   },
    "edge_apron": {
     "label": "Apron",
     "description": "How far past the outline the mesh runs before the print cuts it (never less than a refined edge and a half)",
@@ -1513,7 +1569,7 @@
     "label": "Strays",
     "description": "Detached clumps of moss on the rock beyond the outline, per metre of outline",
     "type": "float",
-    "default": 4.0,
+    "default": 0.0,
     "min": 0.0,
     "max": null,
     "softMin": 0.0,
@@ -1541,7 +1597,7 @@
     "label": "Grass",
     "description": "Tufts of grass blades per square metre of the moss's up-facing top, more where it is lighter",
     "type": "float",
-    "default": 6.0,
+    "default": 18.0,
     "min": 0.0,
     "max": null,
     "softMin": 0.0,
@@ -1580,7 +1636,7 @@
     "label": "Grass Tip",
     "description": "The lightest blade tip; the tips run from Light to this",
     "type": "color",
-    "gamma": false,
+    "gamma": true,
     "default": [
      0.6,
      0.678,
@@ -1605,7 +1661,7 @@
     "label": "Dab Edge",
     "description": "Anti-aliased width of a dab's edge in the print",
     "type": "float",
-    "default": 0.002,
+    "default": 0.02,
     "min": 0.0,
     "max": null,
     "softMin": 0.0,
@@ -1972,7 +2028,7 @@
     "label": "Yellow-green",
     "description": "The first of three tones that patch across the carpet",
     "type": "color",
-    "gamma": false,
+    "gamma": true,
     "default": [
      0.42,
      0.53,
@@ -1983,7 +2039,7 @@
     "label": "Leaf green",
     "description": "The second tone",
     "type": "color",
-    "gamma": false,
+    "gamma": true,
     "default": [
      0.27,
      0.47,
@@ -1994,7 +2050,7 @@
     "label": "Blue-green",
     "description": "The third tone",
     "type": "color",
-    "gamma": false,
+    "gamma": true,
     "default": [
      0.19,
      0.42,
@@ -2005,7 +2061,7 @@
     "label": "Crown",
     "description": "What a leaf turns toward where the rock faces up",
     "type": "color",
-    "gamma": false,
+    "gamma": true,
     "default": [
      0.48,
      0.54,
@@ -2016,7 +2072,7 @@
     "label": "Shade",
     "description": "What the lower sheets cool toward",
     "type": "color",
-    "gamma": false,
+    "gamma": true,
     "default": [
      0.17,
      0.37,
@@ -2111,7 +2167,7 @@
     "label": "Shadow Colour",
     "description": "The shadow's colour",
     "type": "color",
-    "gamma": false,
+    "gamma": true,
     "default": [
      0.12,
      0.19,
@@ -2353,7 +2409,7 @@
    },
    "palette": {
     "label": "Palette",
-    "description": "The colours the leaves are tinted with: older, outer fronds take the darker ones, younger the lighter",
+    "description": "The colours the leaves are tinted with: the darker for older leaves, the lighter for younger ones",
     "type": "palette",
     "default": [
      "#2c4f25",
@@ -2366,7 +2422,7 @@
    },
    "paint_tint": {
     "label": "Paint Tint",
-    "description": "How far the painted pieces' own colours are moved toward the palette's (1 dyes them its colours)",
+    "description": "How bright the painted pieces are: their own paint's brightness at 0, the palette's at 1. Their colour is always the palette's",
     "type": "float",
     "default": 0.6,
     "min": 0.0,
@@ -2376,6 +2432,20 @@
     "precision": 2,
     "step": 0.03,
     "subtype": "FACTOR",
+    "unit": "NONE"
+   },
+   "brightness": {
+    "label": "Brightness",
+    "description": "Multiplies the whole plant's colours: below 1 darker, above 1 lighter",
+    "type": "float",
+    "default": 1.0,
+    "min": 0.0,
+    "max": null,
+    "softMin": 0.0,
+    "softMax": 3.0,
+    "precision": 2,
+    "step": 0.03,
+    "subtype": "NONE",
     "unit": "NONE"
    },
    "vine_length": {

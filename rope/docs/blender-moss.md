@@ -1,10 +1,402 @@
 # Moss in Blender
 
+## Independent patch builds (2026-12-01)
+
+Request version 8 builds separated painted regions independently. Previously
+`moss-sflb` was one node with 184 stamps and one mesh/atlas: its last saved
+export took 236.7 s. A profiled repeat spent 12.9 s shaping the mound, 19.7 s
+clearing rock, 60.1 s repairing folds and 85.2 s printing. The paint cache alone
+did not avoid any of those finishing stages.
+
+`formation/mossPatches.ts` conservatively groups positive stamps with a margin
+for dabs, the apron and displacement. Nearby regions stay together; erasers
+are copied into every region they might affect, in original stroke order,
+and cannot join regions. The reported moss becomes three jobs of 101, 39 and
+44 stamps. Each retains the authored seed, independent of group order.
+Texture-only layers retain their single-atlas path.
+
+`scripts/mossPatchBuild.ts` caches each complete patch GLB under its own request
+hash, runs at most two missing patches concurrently, and combines all patches
+into a self-contained GLB with one scene. Geometry, transforms, UVs and embedded
+textures are carried through; the normal-map and lip shaders work on each mesh.
+An edited patch cannot change another patch's seed, atlas, geometry or cache
+key. The cache also checks generator source, so stale binaries do not silently
+satisfy a regeneration. A failed patch keeps the previous aggregate and retains
+successful children for retry. `--force` explicitly rebuilds all children.
+Global settings, seed or host changes legitimately invalidate all affected
+patches. The initial separation can change dab/tuft placement once; subsequent
+edits keep unrelated regions fixed. Separate materials add draw calls, without
+adding shader features; this change targets generation latency.
+
+The palette brush now starts a new moss decoration when a new press reaches
+no existing moss, instead of falling back to the last moss on the rock. Touching
+strokes still join patches as before. Existing multi-region decorations need
+no level migration: the build service partitions their paint internally.
+
+Collision checks now pass NumPy's bulk `.tolist()` arrays directly to Blender's
+BVH, avoiding repeated Python tuple conversion. On the captured large mesh,
+ten checks took 0.83 s before and 0.49 s after with identical collision masks;
+the complete stored fold repair produced byte-identical vertex positions in
+30.5 s versus the earlier 41.6 s. A fully withdrawn repair step now stops rather
+than repeating the same deterministic work for the remaining passes.
+
+Separated builds took 128.4–129.1 s versus 236.7 s; changing one stamp in
+the middle patch took 23.7–24.1 s, building one patch and reusing two. These are
+local wall times, not an FPS claim, and cold construction of every patch is
+still expensive. The first combined build has 102,887 triangles versus 116,232
+before. Existing small rock-contact warnings remain (17.9 cm² combined versus
+18.7 cm² previously); this optimization does not hide them.
+
+Validation: `scripts/test-moss-patches.ts` covers grouping, ordered erasers,
+stable unaffected hashes, stale/corrupt caches, merged scenes/transforms and
+alpha materials. The real edit build confirms two cache hits. The river fold
+checks, formation checks without Blender, TypeScript and production build pass.
+Chromium captures of the combined asset show three correctly placed moss
+meshes and no shader errors. Level files are not changed by this generator
+update; regenerate from the editor to adopt the already-built result.
+
+## Curvature-aware vertex allocation (2026-12-01)
+
+The opt-in **Preserve Curves** setting (`adaptive_mesh`, Quality, printed
+mounds only) replaces blanket crease locks with shape-error-limited
+simplification. On BALL's starting patch `moss-2d3t8`, the
+old mask pinned 2,214 of 3,486 grown vertices (only 291 were boundary vertices).
+The remaining regions absorbed the collapse: despite retaining 4,361 skin
+triangles, sampled source-to-result displacement reached 17.1 mm.
+
+The new pass locks the open boundary and lets quadric error distribute the
+remaining vertices. It checks source vertices against the candidate surface
+and candidate face centres against the source, raising the requested budget
+until the sampled error is within 2–5 mm (4% of Resolution, clamped). At most
+eight trials double the budget then bisect a successful bracket; the source
+mesh is the safe fallback. This is a sampled distance check, not an exact
+Hausdorff bound. With this enabled, **Triangles / m²** is a starting budget;
+curvature can require more. Texture-only and mesh-cut edges retain their paths.
+
+Simplification alone preserved an angular crown already present in the grown
+mesh. Before collapse, a single selective refinement pass adds shared cubic
+PN-edge midpoints where the normal-derived curve bows over 2 mm away from the
+straight edge. Flat edges add nothing, boundary vertices stay fixed, and bends
+with endpoint normals more than 60° apart are excluded. The existing inversion
+guard limits the new points' movement. The real patch adds 276 points before
+simplification; its largest eligible chord correction is under 5.5 mm. Rock
+clearance and local fold repair still run after simplification.
+
+The rebuilt patch has 3,689 skin triangles and 4,489 including clearance and
+grass, versus 5,177 previously (13.3% fewer). Sampled simplification error is
+1.70 mm relative to the refined surface; the complete build reports zero rock
+penetration and exports in 4.9 s. Matching Chromium captures show the rounder
+crown and retain console logs. Grass is sampled on the finished mesh, so its
+positions change even though density and style do not. Shader cost is unchanged.
+BALL's `moss-2d3t8` now enables Preserve Curves and references this rebuilt
+asset; all other level values and moss references are retained.
+
+`moss_budget_check.py`, loaded with the prepared `moss-2d3t8` scene, checks the
+curvature pass, boundary/winding preservation, carried attributes and shape
+error. `-- --legacy` fails at 17.1 mm; the new path passes below 2 mm. The two
+reported river defects also pass `moss_fold_check.py` after the new allocation,
+with no inverted faces or triangle crossings. Use `-- --adaptive` to exercise
+that path in the fold check. The setting is finish-only, so toggling it reuses
+paint growth. At introduction the request version stayed 7: enabling the nondefault setting changes
+the individual request hash without invalidating every other moss asset.
+
+This is deliberately not the default after testing the large cave patch.
+Its source refines from 108,155 to 113,615 triangles, then simplifies to 89,649
+in 2.94 s. But subsequent clearance/fold handling brings the final asset to
+155,203 triangles and 224.3 s export, versus 116,232 and 163.6 s for the existing
+allocation. It also reports 24.6 cm² residual rock contact versus 18.7 cm².
+Both builds finish below the 300 s generation limit, but this is a quality
+tradeoff, not a general generation speedup. The large patch's saved reference
+is retained. An earlier search jumped from 52% directly to the whole source;
+the corrected search bisects that remaining bracket rather than skipping it.
+
+## In-game integration and large hosts (2026-12-01)
+
+Request version 7 promotes the approved study: 1.5× perimeter dabs tucked to
+25% protrusion for continuous mounds, 2 cm Dab Edge blending, and the existing
+volume, tuft, contour and local fold repairs. Perimeter shaping runs once in
+paint growth and is cached with the resulting dabs. The raw growth remains
+available for historical comparisons. Texture-only layers retain their own
+coverage path; their default color blend is also 2 cm.
+
+`render3d/mossSurface.ts`, called by the shared export loader, adds the accepted
+linear normal map at strength 1 and 30 cm world-space tiling. The shader is
+shared with the preview, applied after lip shading, and masks swatch-UV grass
+triangles. One map is shared across moss materials, mipmapped with anisotropic
+filtering and faded when subpixel. Triplanar projection costs three normal
+samples, without extra geometry or draw passes. The map is pinned in
+`RAW_ASSETS`, included in the level preload and local build, and its recorded
+provenance is the user-supplied reference edited through imagegen. These local
+changes do not publish assets or deploy the game.
+
+BALL's 22 visible/authored moss references were rebuilt locally. Fifteen used
+the current paint sidecar; seven had no remaining sidecar entry and were
+rebuilt from their existing asset metadata's original host and stroke recipe,
+preserving placement. Those seven already referenced older hosts and remain
+stale relative to their current formations; their missing paint was not
+invented or restored into the sidecar. Only moss build references and the
+successfully rebuilt timeout's lost marker changed in the level. An equality
+check after stripping those changes confirms every other level field is
+unchanged. The shader also applies when existing moss assets load in the editor.
+
+Validation: the production Vite build and TypeScript check pass; all 194 node
+cases pass. Two Chromium game captures (river moss and the large cave patch)
+load without shader/browser errors. The broader rendering suite is 266/267:
+its unchanged glass-chain test reports a link reaching 104.23 mm from the
+centre against a 115 mm inner edge. The one-frame recording also reports the
+existing sleeping-chain length invariant, so visual captures use frame zero.
+No chain/physics code was changed for this task.
+
+Large-host selection in `stampbrush/geometry.py` now tiles both triangle and
+stamp axes. Previously one temporary array was `(all host triangles, 64, 3)`
+doubles, even for distant unpainted geometry. On 50,000 triangles and 64 stamps,
+tracemalloc measured 196.8 MiB peak temporary memory before and 4.8 MiB after
+(0.093 s vs 0.060 s). `moss_selection_check.py` verifies identical conservative
+selection, including a large triangle whose corners lie outside the brush,
+and a bounded allocation across several batches. Full host geometry is still
+retained for closed-shell inside/outside queries; this is not unsafe clipping
+of the rock into open fragments.
+
+The saved failing request `.cache/decoration-DUxLJa/request.json` (host
+`59ddbbc3e1fd…`, 184 stamps) previously hit the 300-second timeout. Current
+profiling found 32,844 host triangles, 55,565 grown vertices, about 9 s draping
+and 17 s clearing the rock. The fold repair repeatedly rebuilt a BVH for the
+whole affected region during each backtracking retry. It now rechecks only
+faces incident to vertices moved by that retry, with at most 32 retries,
+retaining the last validated state on a stall. A captured 55,928-vertex repair
+completed in 41.6 s (85.4 s in the earlier whole-patch probe), with no new
+inverted faces or triangle/rock intersections.
+The complete production rebuild now succeeds: 157.1 s generation, 163.6 s export (previously a 300 s generation timeout). The earlier integration build with whole-patch repair took 266.1 s export. The two reported river defects still pass their dedicated checks. Residual
+contacts in the large asset predate this repair and remain reported rather
+than being hidden or described as a fully clean mesh.
+
+## Continuous moss and faster builds (2026-12-01)
+
+The painterly dab shapes, color layers and palette are retained. The default
+**Continuous Moss** option fills the painted interior even when a gap between
+dabs is smaller than the growth mesh's spacing. Previously those gaps escaped
+the vertex-component pinhole check and could become holes in the printed alpha.
+Interior coverage is carried through simplification into the print. A one-ring
+inset from the painted boundary protects erased areas and leaves the organic
+outer dab outline intact. This is a coverage fix; it does not conceal geometry
+that penetrates the rock, which still goes through the clearance pass.
+
+Continuous Moss also omits detached stray clumps, including when a decoration
+still stores a nonzero `Strays` setting. With it disabled the legacy Strays
+controls are available; new moss defaults to zero strays. **Volume**, under
+Height, defaults to **1.5** and multiplies the sheet and pile height after paint
+growth. Set Volume to 1 for the original thickness. None of these changes alters
+the palette, brush shapes or tone assignment. Existing decorations pick up the
+new controls' defaults when regenerated; stored Floor/Lift values stay authored.
+The moss request version is 8, making moss builds stale in the editor without
+invalidating material layers. Use **Grow N out of date** to rebuild them; level
+files and published assets are not rewritten by the code change itself.
+
+**Grass** now defaults to **18 tufts/m²**, up from 6, with the same 4.5 cm
+maximum blade height and 10 blades per tuft. These are geometry in the existing
+moss mesh and material, so density adds triangles without adding draw calls.
+Saved Grass settings remain authoritative: set Grass to 18 on existing moss to
+apply the denser look. The real preview exports use `--grass 18`; their original
+panel retains the source asset's 6 tufts/m². Grass edits reuse paint growth.
+On the reference asset this adds 985 triangles (17,683 total).
+
+The optional `--blend-edge 0.02` review export compares the current paint with
+2 cm feathered dab edges at `/real?blend=1&view=close`. It uses the existing
+**Dab Edge** compositing: a dab's edge mixes with the actual colors below it,
+with opaque centers retained. Only the baked RGB changes; the export check
+requires identical geometry, UVs and alpha. There is no extra runtime shader
+work. The approved 2 cm blend is now the production default (version 7).
+
+The accepted blended appearance is also the base for the optional surface
+normal study at `/real?detail=1&view=surface`. Both sides load the same blended
+mesh; the right receives a shared 512² leaf-cluster normal map with adjustable
+strength, leaving its painted RGB and geometry unchanged. See
+`tools/moss-prototype/README.md` for the method, cost and preview limitations.
+The final selected normal shader is now enabled in-game; earlier maps remain comparisons.
+The subsequent `/real?reference=1&view=surface` experiment uses the user's
+supplied 1024² normal map directly, with strength and tile-size controls.
+The selected follow-up is `/real?reference=2&view=surface`: the second supplied
+map with its watermark removed via imagegen, strength 1.0 and 30 cm tiling.
+These settings now also drive the production shader.
+
+The half-size edge-dab and closed-rim experiment was reverted. The current
+`tools/moss-prototype/edge_study.py` (`/real?edge=1`) instead enlarges exposed
+perimeter dabs by 1.5× and tucks their centers inward so about one quarter of
+their full width protrudes past the local paint boundary. Interior dabs and
+the previously accepted rim/floor are retained; there are no added side walls.
+This changes the silhouette, not the underlying open-sheet construction.
+The approved treatment now runs in production paint growth; the README retains the historical comparisons.
+
+### Sawtooth cutout on the surface
+
+The chart-gutter fix below did **not** resolve the user's repeated sawtooth
+report. The next diagnosis reproduced the same rock section in lit and unlit
+browser views. At a visible notch, the coverage field was -0.84 mm but the
+signed distance was -20 mm: sign was evaluated on the sheet, while magnitude
+came from sampled outlines in the dabs' tangent planes. Curvature and sample
+pruning separated those two contours. Across adjacent texels roughly 5 mm
+apart, the alpha could jump through its entire 40 mm distance range. Filtering
+that binary step made teeth, and the rolled-lip shader emphasized them.
+
+The print now reconstructs the coverage contour **on its own sheet** using
+sub-texel crossings of raster-cell triangles, then measures distance to those
+surface segments. Native spatial bins restrict each distance query to nearby
+segments, rejecting opposite-facing sheets. Atlas neighbours with discontinuous
+positions/normals cannot form segments. Coverage still includes filled gaps;
+buried dab boundaries do not become lips. RGB, geometry, normals, indices and
+UVs are unchanged in the before/after export; only alpha changes. No runtime
+samples, draw calls, texture size or triangles are added.
+
+`moss_contour_check.py` compares against an analytic circle on a sheet displaced
+from its dab plane. Maximum error falls from 20 mm to 0.0732 mm (0.0279 mm RMS);
+the same check fails against the old implementation via `--reference`.
+It also checks the binned native segment queries against brute-force distances.
+The existing chart-seam check still passes with zero mismatched cuts.
+On the real asset, large jumps across adjacent spatial samples fall from 4,279
+to 197 (the residual includes opposite-facing atlas neighbours); the inspected
+visible chart section falls from 61 to zero. Reconstruction alone measured
+0.19 s. Browser captures at `/real?edge=1&contour=1&view=edge`, also with
+`&diag=flat`, show the previously toothed contour rounded, with clean console
+logs. This verifies that reproduced section, not every possible camera/asset.
+
+The full river generation/cache check passes: 13.2 s cold and 8.9 s cached,
+bit-identical cached output and zero measured rock penetration.
+
+Moss request version 5 invalidates previous generated moss. The preferred normal
+map and larger/tucked dabs were preview-only at version 5; version 7 integrates them.
+
+### Interior fold repair (2026-12-01)
+
+The triangular pinch and elongated split were real mesh folds on
+`Terrace.003.moss`, visible with an opaque material as well as the normal map.
+Blender-world focus points are (9.035, -0.943, -8.909) and
+(11.108, -0.965, -9.327). A stage audit found no non-adjacent crossings at either
+point after draping, then 2 and 6 after the pile offset. The draped sheet also
+contained folded adjacent strips with 0.15–0.3 mm edges beside 30 mm edges.
+The existing offset line search, diagonal flips and rock clearance did not
+remove these inherited folds. Attenuating the pile removed crossings but left
+visible slivers, so crossing counts alone were not an adequate detector.
+
+After simplification and rock clearance, `_fair_folded_patches` now relaxes
+inverted faces and their two-ring neighbourhood against the rock. It uses the
+carried sheet normals as its orientation reference, holds the mesh boundary
+and surrounding vertices fixed, and limits relaxation to 48 passes. A line
+search rejects new inverted faces and new triangle/rock intersections. Checking
+only vertex clearance was insufficient: a subsequent clearance pass could
+lift chords and fold the repaired boundary again. Attributes stay attached to
+the same vertices and the print is baked after repair.
+
+The two reported regions have 2 and 4 inverted faces before repair, zero after,
+and zero proper triangle crossings after repair. `moss_fold_check.py` checks
+both locations, unchanged boundaries, no new inverted faces and no rock
+penetration. Its synthetic check also verifies clean geometry is unchanged;
+`-- --without-repair` fails on the deliberately folded patch. Across the entire
+asset, inverted faces fall from 37 to 4 and proper crossing pairs from 68 to 19:
+this is a local repair, not a guarantee of globally intersection-free geometry.
+
+The full river generation/cache regression passes (16.6 s cold, 11.1 s cached
+in this run, bit-identical cached output and zero rock penetration), as do the
+crease, printed-seam and contour checks.
+
+The repair adds about 1.7 s in the isolated mesh probe and keeps the 16,727 skin
+triangles. The exported comparison contains 18,737 triangles including tufts;
+changed surface area slightly changes the scattered tuft count. It adds no
+rendering pass or texture lookup. The accepted contour calculation, normal map
+(strength 1, 30 cm tile) and tucked edge dabs are retained. The latter two remain
+integrated in version 7. Moss request version 6 makes existing generated moss
+stale so the generator repair applies on regeneration; saved scenes and levels
+are untouched.
+
+`tools/moss-prototype/fold_study.py` exports the repaired asset without changing
+the retained before asset. `/real?edge=1&folds=1` has **Pinch** and **Split** camera
+buttons. Capture both spots and the accepted edge with
+`MOSS_PORT=0 bun tools/moss-prototype/serve.ts --real-shot --folds`.
+
+### Jagged cutout at texture-chart joins
+
+The printer now extrapolates position, normal, pile and fill data into each
+chart's gutter from the nearest triangle. Previously the gutter repeated the
+nearest interior texel, effectively clamping the distance field at each chart
+edge. Two charts meeting at the same physical edge could therefore disagree
+about the alpha cut and produce sharp notches. Gutter writes stay inside the
+chart's packed rectangle. The texture and geometry resolutions are unchanged.
+
+`moss_print_check.py` forces a circular patch across two differently rotated
+charts. The old code has 13 mismatched cut samples and 0.0295 RMS alpha error;
+the fix has zero mismatches and 0.00192 RMS. The same test was run against the
+old implementation and failed. On the actual tucked-edge river export, seam
+pairs that disagree at one of nine sampled points decrease from 179 to 54;
+finite-resolution filtering still differs slightly across differently projected
+charts. The previous screenshot's exact orbit was not captured; Surface and
+Rim browser comparisons cover the regenerated sample.
+
+Separately, a coarse hole-fill mark is now accepted only where nearby dabs
+surround the texel. It cannot alone draw a polygon beyond the dab perimeter.
+The packing-hole, erasure and outside-coverage checks still pass. This adds
+build-time gutter work, not runtime samples, draw calls or triangles. Use
+`blender -b --factory-startup --python-exit-code 1 --python tools/blender/moss_print_check.py`
+for the seam check, alongside `moss_build_check.py`.
+After this fix the saved river sample measured 15.9 s cold and 10.6 s with
+paint cached. Cached and uncached output still matched exactly, and the
+tucked-edge before/after GLBs had identical geometry, normal, UV and index
+buffers. The earlier 13.3/8.1 s measurements below predate the gutter fix.
+
+The earlier native optimization retained the sampled dab boundaries and
+distance rules (now only used for arbitrary point probes without a print
+raster). Its coverage, nearby-outside-texel and minimum-distance queries run through
+`native/src/moss.cpp`, avoiding large pairwise temporary arrays and skipping
+brush tests once a point is covered. On saved river `Terrace.003.moss`, the
+original and native outline had **zero sign changes** and a maximum distance
+difference of **3.5e-18 m**; the stage fell from **13.23 s to 2.49 s**.
+
+Paint growth is cached before displacement in `.cache/moss-paint/` as NPZ arrays
+(no pickle), shared by separate Blender workers. The key includes the source,
+Blender/numpy versions, host surface and transform, strokes and paint settings.
+Volume, Lift, Wall Share, Height Blur, Rim and Drape can reuse the paint. Floor
+still affects the host weld and therefore invalidates it. The cache keeps the
+32 most recently used entries; writes are atomic. `MOSS_PAINT_CACHE=off` disables
+it, and another path selects a separate cache for checks. Every hit reconstructs
+fresh dabs before the mound moves them, so an earlier shape cannot contaminate
+the next one. Finished mesh/print caching in `ops` continues to work separately.
+
+Measured on that saved moss (growth + finish, excluding Blender startup, glTF
+export and texture compression): **23.0 s original**, **13.3 s updated cold**,
+**8.1 s with paint reused**. The updated build had 16,698 triangles, a 2048 print,
+153 fewer stray dabs and zero measured rock penetration. The 6,554 main paint
+dabs and their tones matched the legacy growth exactly. Cached and uncached
+finished vertices, triangles, UVs and image were bit-identical. These are one
+sample's CPU build timings, not frame-rate or whole-level export claims.
+
+Checks:
+
+```sh
+blender -b --factory-startup --python-exit-code 1 --python tools/blender/moss_build_check.py
+blender -b --factory-startup assets-src/scenes/river.blend --python-exit-code 1 --python tools/blender/moss_build_check.py -- --export tools/moss-prototype/out/real --grass 18
+```
+
+The small check proves the former sub-resolution packing hole is present with
+continuous coverage off and filled with it on, while an authored erasure and
+the outside stay clear. Native predicates are compared with independent array
+queries. The river check verifies paint reuse after a volume edit, exact cached
+output, unchanged main dabs/tones and rock clearance. The optional exports are
+shown side by side by `bun tools/moss-prototype/serve.ts` at `/real` with the
+game's moss shader and a neutral rock material. The specific user screenshot's
+level/decoration has not been identified; that exact hole is not yet verified.
+
+The sections below retain the original workflow and its historical defaults.
+
 **The by-hand workflow is retired** (2026-11-26, with the Blender scenes, [blender-scenes](blender-scenes.md)): moss is no longer painted into a level's `.blend` in Blender and shipped by `just scene <level>`, which is gone.
 A moss is now a `Decoration3D` child of its rock, painted in the level editor's Decorations workspace and grown headless by `scripts/decoration-build.ts` ([formations](formations.md#decorations)).
 That job still runs this add-on's code, so the add-on lives on as a library.
 `tools/blender/decoration_prepare.py` makes the moss with `moss.ops.create_moss` and stores the editor's strokes through `stampbrush`, `tools/blender/scene_export.py` grows and exports the mound with `moss.ops` and `moss.build` (side by side through `growth_pool.py`), and a texture-only moss is painted into the rock's paint UV by `tools/blender/decoration_layer.py` through `moss.build.layer_map` ([texture layers](formations.md#texture-layers)).
 The editor's Decoration panel shows the add-on's own settings, read off its registered properties by `just decoration-schema`.
+Dark, Light and Grass Tip are stored as sRGB and decoded by `settings.params()`;
+the editor schema marks these as gamma-encoded despite their legacy Blender
+`COLOR` subtype. Previously the picker encoded them a second time (Dark
+`#2b433a` appeared as `#728c83`). The swatch correction leaves saved settings,
+generated textures and the in-game appearance unchanged; Glow Colour remains
+linear. Swatches show unlit base colours, while scene lighting and tone mapping
+still affect the rendered moss.
 So what is grown, its settings and the numbers that chose them are current.
 The panel, the brush in Blender, `just moss-install` and the export of a level's scene describe the retired workflow, and are kept for the reasoning behind them.
 
@@ -235,7 +627,9 @@ All of it is `build.py`, a pure function of the rock's world triangles (or the u
      The rock is refined that much further out as well (the apron and `Stray Reach` on top of a dab's reach): refined no further, the mesh ended at the refined rock's own edge inside a stray's outline (Terrace.003: 25 open-edge vertices up to 6 cm inside).
      The decimate takes the inside to `Triangles / m²` and the apron to a quarter of that (`APRON_DENSITY`), with the open edge's vertices priced out of the collapse (a vertex group at weight 0: collapsing the apron freely chained the collapses and brought the open edge 6 cm inside the outline) and what still moved snapped back onto the ring the cut made (`_snap_to_ring`); the panel says how far past the outline the open edge ends at its closest (`result.apron`, facing by the sheet's normal as the print does: an open edge down a wall under a dab's edge is not under it).
    - The print's alpha is a signed distance to the outline, `SDF_RANGE` (2 cm) each side, 0.5 on it, and the material cuts at 0.5: in Blender a Math node, which the glTF exporter carries as alphaMode MASK; in the game three's alpha test with `alphaToCoverage`, a smoothstep over the alpha's screen-space slope landing as samples of the multisampled frame, so the cut is anti-aliased, and a distance field filters and mips as a distance field, so the lobes are as fine as the texels at any distance and never jagged.
-   - The distance (`outline_texels`) is not the dabs' own field (`_union_field` is each dab's distance to its own outline, which dips to nothing at every edge between overlapping dabs and in every pinhole).
+   - The original 2026-10-10 distance calculation below is superseded for prints
+     by the surface-contour reconstruction described above (2026-12-01).
+     The distance (`outline_texels`) is not the dabs' own field (`_union_field` is each dab's distance to its own outline, which dips to nothing at every edge between overlapping dabs and in every pinhole).
      Each base dab's outline is sampled 1 mm apart; a sample inside another dab facing its way is dropped, and so is one facing a pinhole.
      A texel is inside where the field is, where the mesh filled a pinhole (`pin`, the mesh's mark carried through the decimate as a float attribute and read per texel: on a coarse rock the dabs, one try per vertex, leave gaps wider than any local test reaches), or where it is surrounded by dabs within 0.4 `Dab Min` with no gap of 175 degrees among the directions to their centres (a true outline has every dab behind it, in a half plane).
      Its distance is to the nearest kept sample, in 3D, from its FOOT on the sheet, or `SDF_RANGE` if none is within it.

@@ -43,7 +43,7 @@ An impact extends the mushroom toward the player along the contact launch direct
 ## As scenery
 
 A mushroom that looks like a bouncy one but is only scenery is a **decoration** of kind `bouncy` (since 2026-11-29): **Bouncy-look mushroom** in the Decorations workspace's palette, clicked onto any generated rock, anywhere in depth ([formations](formations.md#decorations)).
-It is a placed decoration in everything but its growth: anchored on its rock's guide, dragged along the rock, turned and sized by the gizmo, carried onto the rock when the rock is generated again, and listed on the rock's panel.
+It is a placed decoration in everything but its growth: standing on its rock, moved over it, turned and sized by the gizmo, pasted onto the rock under the pointer, carried onto the rock when the rock is generated again, and listed on the rock's panel.
 Nothing grows it (`isProcedural`): the game draws it from its settings with the same `proceduralMushroom` a bouncy mushroom is drawn with, at the level's Mushroom glow, so it is the same mushroom in every pixel, and it asks for no growth job and is never stale.
 It has no body and no collision, so the ball passes it and it never bounces.
 

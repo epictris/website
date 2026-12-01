@@ -16,6 +16,8 @@ import * as THREE from "three";
 import { GROWN_KINDS } from "../src/formation/decoration";
 import type { GrownBakeSource } from "../src/formation/lightBake";
 import { grow, prepareHost, settingsReader, type GrowRequest, type GrowResult, type RockMesh } from "../src/foliage/grow";
+import { hexLinear } from "../src/foliage/hash";
+import { SOLID_UV } from "../src/foliage/library";
 import { V } from "../src/foliage/vec";
 import schemaJson from "../src/level/decorationSchema.json";
 import type { DecorationKind, DecorationSettings } from "../src/level/levelFormat";
@@ -190,6 +192,24 @@ for (const kind of GROWN_KINDS) {
       b += q.color[i + 2]!;
     }
     check(`${name}: one blue at full tint dyes it blue`, b > 2 * g, `blue ${b.toFixed(1)}, green ${g.toFixed(1)}`);
+    // Below full tint the paint keeps only its brightness, never its green:
+    // the leaves of a violet plant at the default tint are violet (the stems
+    // and the crown, on the atlas's solid cell, keep their own colours). A
+    // leaf's colour is its vertex colour times its paint, about this green.
+    const paint = hexLinear("#84ae50");
+    let greener = 0;
+    let leaves = 0;
+    for (const q of violet.parts) for (let i = 0, j = 0; i < q.color.length; i += 3, j += 2) {
+      if (Math.abs(q.uv[j]! - SOLID_UV[0]) < 1e-6 && Math.abs(q.uv[j + 1]! - SOLID_UV[1]) < 1e-6) continue;
+      leaves++;
+      const [r, g, b] = [q.color[i]! * paint[0], q.color[i + 1]! * paint[1], q.color[i + 2]! * paint[2]];
+      if (g > Math.min(r, b)) greener++;
+    }
+    check(`${name}: a violet palette at the default tint grows no green leaf`, leaves > 0 && greener === 0, `${greener} of ${leaves} vertices greener than violet`);
+    // Brightness scales every colour of the plant and nothing else.
+    const bright = grow(host, requestFor(kind, { ...settings, brightness: 2 }));
+    check(`${name}: Brightness keeps the plant's shape`, same(shape(plain), shape(bright)));
+    check(`${name}: Brightness 2 doubles every colour`, plain.parts.every((q, k) => q.color.every((c, i) => Math.abs(bright.parts[k]!.color[i]! - 2 * c) <= 1e-6 * Math.max(1, c))));
   }
 }
 

@@ -262,7 +262,7 @@ import { MaterialMasks } from "./materialMasks";
 import { ancestors, bodyAbove, canParent, childrenOf, clickTarget, cloneTree, descendants, layersOf, outermostGroup, nextOrder, pathOf, removeSubtree, rename as renameNode, type EdBody, type EdNode } from "./tree";
 import { compose3D, ENVIRONMENT_FIELDS, invert3D, is3D, lookNodes, newNodeId, poseOfFrame, prefabLibrary, relative2D, scaleLevelTree, setPrefab, walkNodes, TREE_FORMAT, validateTree, type LevelNode, type LevelTree, type NodeType, type PrefabData } from "../level/nodes";
 import { materialLabel } from "../formation/materialLayer";
-import { readClipboard, writeClipboard } from "./clipboard";
+import { isDecorationCopy, readClipboard, writeClipboard } from "./clipboard";
 import { FormationJobs, mountJobsPanel } from "./formationJobs";
 import { LightBakeButton } from "./lightBake";
 import { bakedLightIds } from "../formation/lightBake";
@@ -1612,7 +1612,7 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
   // rock is under the pointer.
   function decorationHit(scr: Vec2): SurfaceHit | null {
     if (!paintsRocks(workspace) || !visuals) return null;
-    const target = decorations.target(model.items.filter((i) => selectedIds.has(i.id)));
+    const target = decorations.target();
     const any = target === null && decorations.anyRock;
     if (target === null && !any) return null;
     const accept = (id: number | undefined): boolean =>
@@ -11780,7 +11780,7 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
       items.length === 1 ? `${decorationLabel(dec)} ${dec.id}` : `${items.length} decorations selected`,
       dec.kind === "material"
         ? "A material from the library (assets-src/materials, a Blender Principled BSDF) baked onto its formation's rock and laid on where it is painted. Its strokes are tied to the formation's guide, so it follows the rock through a regenerate, and it is baked again whenever its paint, its material or its rock changes."
-        : "Grown on its formation's rock by the decoration add-ons (moss, ivy, foliage) and tied to the formation's guide, so it follows the rock through a regenerate. A placed one is grown once and dragged along the rock; a painted one is grown again whenever its paint or its rock changes.",
+        : "Grown on its formation's rock by the decoration add-ons (moss, ivy, foliage) and tied to the formation's guide, so it follows the rock through a regenerate. A placed one is grown where it stands and moved over the rock by its gizmo or G; a painted one is grown again whenever its paint or its rock changes.",
     );
     g.appendChild(title);
     if (items.length === 1) decorations.buildGroup(section(g, "decoration/Decoration", dec.kind === "material" ? "Material layer" : "Decoration"), first);
@@ -13738,7 +13738,16 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
   }
 
   // Ctrl+C. Returns the payload, or null when there is nothing to copy.
+  //
+  // Placed decorations selected alone copy as DECORATIONS: their paste stands
+  // them on whatever rock is under the pointer (`pasteDecorations`) rather
+  // than grafting a second copy of their rock in. A painted one (moss, ivy)
+  // is its strokes on its own rock, so it copies with the rock as before.
   function copySelection(): string | null {
+    const picked = model.items.filter((i) => selectedIds.has(i.id));
+    if (picked.length && picked.every((i) => i.object === "decoration" && i.decoration && !isPainted(i.decoration.kind))) {
+      return writeClipboard(model, picked, true);
+    }
     const sel = operandItems();
     if (!sel.length) return null;
     return writeClipboard(model, sel);
@@ -13759,6 +13768,10 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
     // read through the same loader a level is, as a model of its own.
     const arrived = text !== null ? readClipboard(text) : null;
     if (!arrived || !arrived.items.length) return;
+    if (isDecorationCopy(text!)) {
+      pasteDecorations(arrived);
+      return;
+    }
     // Pasted items keep the layer they were copied from - a camera region can't
     // become a body - so a paste reveals and unlocks any layer it lands on
     // rather than dropping items where they can be neither seen nor clicked.
@@ -13795,6 +13808,35 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
       relink(model);
       setSelection(model.items.filter((i) => i.bodyOf === host && !before.has(i.node)).map((i) => i.id));
     }
+  }
+
+  // A paste of decorations (`copySelection`): copies of them stood on the
+  // generated rock under the pointer, where the pointer meets it, as a
+  // palette click places one. Nowhere to stand them, and the paste says so
+  // and does nothing.
+  function pasteDecorations(arrived: EdModel): void {
+    const hit = lastPointerScreen && visuals
+      ? visuals.surfaceAt(lastPointerScreen, (tag) => {
+          const id = itemOfSceneObject.get(tag as SceneTag);
+          return id !== undefined && decorations.isRock(id) && !itemHidden(itemOf(id));
+        })
+      : null;
+    const f = hit ? itemOf(itemOfSceneObject.get(hit.tag as SceneTag)!) : null;
+    if (!hit || !f) {
+      showToast("Point at a generated rock to paste a decoration onto it.", "warn");
+      return;
+    }
+    const sources = arrived.items.flatMap((d) => {
+      if (d.object !== "decoration" || !d.decoration || isPainted(d.decoration.kind)) return [];
+      const rock = arrived.items.find((i) => i.object === "formation" && i.formation?.id === d.decoration!.formation);
+      if (!rock) return [];
+      return [{ decoration: d.decoration, world: new THREE.Vector3(...d.decoration.onRock.p).applyMatrix4(itemMatrix(rock)) }];
+    });
+    decorations.paste(f, {
+      itemId: f.id,
+      point: new THREE.Vector3(hit.point.x, hit.point.y, hit.point.z),
+      normal: new THREE.Vector3(hit.normal.x, hit.normal.y, hit.normal.z),
+    }, sources);
   }
 
   // THE DOM'S OWN EVENTS rather than the keydown switch, and that is what the
@@ -14617,7 +14659,7 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
     // The paint brush's eraser (since 2026-11-26): a right press on the rock
     // the brush paints erases where it drags. Anywhere else the right button
     // pans, as ever.
-    if (e.button === 2 && visuals?.active && decorations.brush && decorations.press(decorationHit(pointerScreen(e)), model.items.filter((i) => selectedIds.has(i.id)), true)) {
+    if (e.button === 2 && visuals?.active && decorations.brush && decorations.press(decorationHit(pointerScreen(e)), true)) {
       rebuildInspector();
       e.preventDefault();
       return;
@@ -14671,9 +14713,9 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
       e.preventDefault();
       return;
     }
-    // A decoration being placed, painted or dragged along its rock (the
+    // A decoration being placed or painted on a rock (the
     // Visuals workspace's: docs/formations.md, "Decorations").
-    if (visuals?.active && decorations.press(decorationHit(scr), model.items.filter((i) => selectedIds.has(i.id)))) {
+    if (visuals?.active && decorations.press(decorationHit(scr))) {
       rebuildInspector();
       e.preventDefault();
       return;
@@ -15990,7 +16032,7 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
         refreshWorkspaceDock();
       }
     }
-    // The decoration drag this button began: the left's paint or move, the
+    // The decoration stroke this button began: the left's paint, the
     // right's erase.
     if (decorations.release(e.button)) {
       rebuildInspector();

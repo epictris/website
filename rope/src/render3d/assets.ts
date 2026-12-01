@@ -1169,6 +1169,14 @@ export interface RawAsset {
 // export shipped it: the foliage atlas at 2048 (encode-textures.mjs's foliage
 // rule), the ivy's at their own 1024.
 export const RAW_ASSETS: Record<string, RawAsset> = {
+  "moss-normal": {
+    file: "/textures/moss-normal-v1.webp",
+    sha256: "e3ff20d348efc87726128bca0bb6bc627c29d2e898ccefdf2f9acfd7704f162f",
+    bytes: 1602210,
+    source: "User-supplied moss normal reference, edited with OpenAI imagegen; tools/moss-prototype/out/real/moss-normal-clean.png",
+    author: "User-supplied reference / OpenAI imagegen edit",
+    license: "User-provided asset; redistribution rights unverified",
+  },
   // `--size 2048`. Every painted leaf, frond and sprig of the plants
   // (tools/blender/foliage/library.py packs karin-lu's four sheets).
   "foliage-atlas": {

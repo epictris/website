@@ -51,6 +51,15 @@ for addon in (moss, ivy, foliage):
 
 MOUND = {"kind": ["MOUND"]}
 
+# These legacy COLOR properties hold sRGB despite their RNA subtype:
+# moss.settings.params() and ivy.settings.params() decode them themselves.
+# Describe their stored values accurately without changing defaults, saved
+# recipes or generated assets. Emission and foliage colours remain linear.
+SRGB_FIELDS = {
+    "moss": {"dark", "light", "grass_tip"},
+    "ivy": {"tone_a", "tone_b", "tone_c", "light", "shade", "shadow_color"},
+}
+
 # Fields the game's generators read that the add-on has no property for, by
 # group (src/foliage/, docs/foliage.md "Colour").
 GAME_FIELDS = {
@@ -61,16 +70,30 @@ GAME_FIELDS = {
             "type": "palette",
             "default": [h for _id, _name, h in SHADES],
         },
+        "brightness": {
+            "label": "Brightness",
+            "description": "Multiplies the whole plant's colours: below 1 darker, above 1 lighter",
+            "type": "float",
+            "default": 1.0,
+            "min": 0.0,
+            "max": None,
+            "softMin": 0.0,
+            "softMax": 3.0,
+            "precision": 2,
+            "step": 0.03,
+            "subtype": "NONE",
+            "unit": "NONE",
+        },
     },
 }
 
 LAYOUTS = {
     "moss": {"group": "moss", "sections": [
-        {"title": "Moss", "fields": ["kind", "detail"]},
-        {"title": "Quality", "when": MOUND, "fields": ["mound_density", "texel", "max_texture"]},
+        {"title": "Moss", "fields": ["kind", "detail", "solid"]},
+        {"title": "Quality", "when": MOUND, "fields": ["mound_density", {"field": "adaptive_mesh", "when": {"edge_kind": ["PRINT"]}}, "texel", "max_texture"]},
         {"title": "Dabs", "fields": ["resolution", "threshold", "dab_min", "dab_max", "layers", "shrink", "buffer", "first_buffer", "min_clump"]},
         {"title": "Tone", "fields": ["dark", "light", "levels", "ref_depth", "steps_deep", "erode_scale", "field_mix", "curve", "mottle", "mottle_scale"]},
-        {"title": "Height", "when": MOUND, "fields": ["floor", "lift", "up_floor", "height_blur", "rim", "drape"]},
+        {"title": "Height", "when": MOUND, "fields": ["volume", "floor", "lift", "up_floor", "height_blur", "rim", "drape"]},
         {"title": "Bioluminescence", "when": MOUND, "fields": ["emission_strength", "emission_color", "emission_threshold"]},
         {"title": "Edge", "fields": [
             {"field": "edge_kind", "when": MOUND},
@@ -78,7 +101,8 @@ LAYOUTS = {
             {"field": "edge_round", "when": MOUND, "whenNot": {"edge_kind": ["PRINT"]}},
             {"field": "overhang", "when": MOUND, "whenNot": {"edge_kind": ["PRINT"]}},
             {"field": "edge_detail", "when": MOUND, "whenNot": {"edge_kind": ["PRINT"]}},
-            "strays", "stray_reach"]},
+            {"field": "strays", "when": {"solid": [False]}},
+            {"field": "stray_reach", "when": {"solid": [False]}}]},
         {"title": "Grass", "when": MOUND, "fields": ["grass", "grass_height", "grass_blades", "grass_tip"]},
         {"title": "Mesh and print", "closed": True, "fields": ["min_patch", "print_edge"]},
     ]},
@@ -104,12 +128,12 @@ LAYOUTS = {
             "fern_leaf_size", "leaf_curve", "leaf_variation",
             {"field": "leaf_form", "when": {"variety": ["LEAFLET"]}},
             "mirror_pairs"]},
-        {"title": "Colour", "closed": True, "fields": ["palette", "paint_tint"]},
+        {"title": "Colour", "closed": True, "fields": ["palette", "paint_tint", "brightness"]},
     ]},
     "vine": {"group": "foliage", "sections": [
         {"title": "Hanging vine", "fields": ["vine_length", "vine_leaf_size", "leaf_spacing"]},
         {"title": "Shape", "fields": ["vine_radius", "cling", "bend", "leaf_angle", "variation", "natural"]},
-        {"title": "Colour", "closed": True, "fields": ["palette", "paint_tint"]},
+        {"title": "Colour", "closed": True, "fields": ["palette", "paint_tint", "brightness"]},
     ]},
     "mushroom": {"group": "foliage", "sections": [
         {"title": "Mushrooms", "fields": [
@@ -215,6 +239,9 @@ def main():
                 raise SystemExit(f"{kind}: the {group} settings have no {name!r} (the add-on changed: update the layout here)")
             if name not in meta:
                 meta[name] = field_meta(prop)
+                if name in SRGB_FIELDS.get(group, ()):
+                    assert meta[name]["type"] == "color", f"{group}.{name}: expected a colour"
+                    meta[name]["gamma"] = True
         sections = [
             {**s, "fields": [f if isinstance(f, dict) else {"field": f} for f in s["fields"]]}
             for s in layout["sections"]

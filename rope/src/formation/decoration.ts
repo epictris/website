@@ -11,6 +11,9 @@ import { sha256Hex } from "./sha256";
 
 // Bumped when what a request means changes.
 export const DECORATION_VERSION = 1;
+// Continuous coverage, fuller volume and the native moss outline calculation.
+// Only moss becomes stale; material layers and other decorations keep their keys.
+export const MOSS_VERSION = 8;
 
 export interface DecorationRequest {
   version: number;
@@ -136,7 +139,7 @@ export function decorationRequest(
   const material = isMaterialLayer(d);
   if (material && !library) return null;
   return canonical({
-    version: DECORATION_VERSION,
+    version: d.kind === "moss" ? MOSS_VERSION : DECORATION_VERSION,
     host,
     kind: d.kind,
     ...(d.seed !== undefined && !material ? { seed: d.seed } : {}),

@@ -16,6 +16,7 @@ import { withDownload } from "./download";
 import { wearIvyLeaves } from "./ivyLeaves";
 import { isGlowFlora, reattachGlowFloraDepth, wearGlowFlora } from "./glowFlora";
 import { isPicture, joinDepthPrepass, joinPictureDepth } from "./depthPrepass";
+import { wearMossSurface } from "./mossSurface";
 import { drawMossInOnePass, isPrintedMoss, wearMossMound } from "./mossMound";
 import { wearBackgroundLift } from "./backgroundLift";
 import { MODEL_ASSETS, modelFile } from "./models";
@@ -179,6 +180,7 @@ export function prepareExportMeshes(scene: THREE.Object3D, label: string, quiet 
       for (const m of mats) if (m.alphaTest > 0) wearMossMound(m);
       mossMeshes++;
     }
+    if (!decal) wearMossSurface(mesh, mats);
     // A blended moss sheet is drawn in one pass, not three's two.
     for (const m of mats) if (drawMossInOnePass(m)) blendedMoss.add(m);
     // Plants (ferns, sprig bushes and hanging vines) are leaves too, and

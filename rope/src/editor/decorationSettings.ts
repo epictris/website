@@ -6,8 +6,9 @@
 //
 // Values are the add-on's own, by property name, as `DecorationObjectData.
 // settings` keeps them: a value at its default is left out, so a decoration
-// keeps only what was changed. Colours are linear, as Blender's COLOR
-// properties are; the colour picker is sRGB, so it converts. A palette (the
+// keeps only what was changed. The schema's gamma flag marks colours already
+// stored as sRGB (moss tone/grass and ivy); other colours are linear and need
+// conversion for the sRGB picker. A palette (the
 // game's own field, a fern's or vine's leaf colours) is a list of sRGB
 // `#rrggbb`s, as many as the author wants.
 

@@ -48,6 +48,20 @@ export function byLight(colours: readonly RGB[]): RGB[] {
     .map((x) => x.c);
 }
 
+// A plant's vertex colours times its Brightness, in place.
+export function brighten(color: Float64Array, brightness: number): void {
+  if (brightness !== 1) for (let i = 0; i < color.length; i++) color[i] = color[i]! * brightness;
+}
+
+// What a painted piece is multiplied by so its average paint `avg` takes the
+// colour `shade`, as bright as the paint at `amount` 0 and as the shade at 1:
+// the colour is always the shade's, so a non-green palette is never pulled
+// back to the paint's green (library.py `tint`).
+export function tint(shade: RGB, avg: RGB, amount: number): RGB {
+  const k = 1.0 + (lum(avg) / Math.max(lum(shade), 1e-6) - 1.0) * (1.0 - amount);
+  return [(shade[0] * k) / Math.max(avg[0], 1e-3), (shade[1] * k) / Math.max(avg[1], 1e-3), (shade[2] * k) / Math.max(avg[2], 1e-3)];
+}
+
 // The atlas layout, in pixels with y up from its bottom (Blender's and the
 // tables' convention): each sheet halved and placed at its offset.
 const SCALE = 0.5;

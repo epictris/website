@@ -68,6 +68,28 @@ def stamps_world(stamps, matrix):
     return pos, nrm
 
 
+def stamp_triangles(co, tri, centres, radii):
+    """Conservative stamp/triangle sphere test with bounded temporary arrays.
+
+    Keep the original selection exactly, including large triangles whose
+    corners all lie outside the brush. Batching stamps alone allocated
+    (every host triangle, 64, 3) doubles before any local refinement began.
+    Tile both axes so unpainted host size cannot multiply that allocation.
+    """
+    near = np.zeros(len(tri), bool)
+    for start in range(0, len(tri), 2048):
+        vertices = co[tri[start:start + 2048]]
+        c = vertices.mean(axis=1)
+        rb = np.linalg.norm(vertices - c[:, None, :], axis=2).max(axis=1)
+        hit = near[start:start + len(c)]
+        for s in range(0, len(centres), 32):
+            d = np.linalg.norm(c[:, None, :] - centres[None, s:s + 32, :], axis=2)
+            hit |= (d - rb[:, None] - radii[None, s:s + 32] < 0).any(axis=1)
+            if hit.all():
+                break
+    return near
+
+
 def refine(co, tri, centres, radii, res, keep_all=False, parents=False):
     """Triangles within reach of a stamp, bisected until every edge in reach is
     at most `res` long. Returns (vertices, triangles) as arrays. With
@@ -81,14 +103,7 @@ def refine(co, tri, centres, radii, res, keep_all=False, parents=False):
     if keep_all:
         sel = tri
     else:
-        # Which host triangles can a stamp touch: bounding sphere against stamp sphere.
-        c = co[tri].mean(axis=1)
-        rb = np.linalg.norm(co[tri] - c[:, None, :], axis=2).max(axis=1)
-        near = np.zeros(len(tri), bool)
-        for s in range(0, len(centres), 64):
-            d = np.linalg.norm(c[:, None, :] - centres[None, s : s + 64, :], axis=2)
-            near |= (d - rb[:, None] - radii[None, s : s + 64] < 0).any(axis=1)
-        sel = tri[near]
+        sel = tri[stamp_triangles(co, tri, centres, radii)]
     if len(sel) == 0:
         empty = (np.zeros((0, 3)), np.zeros((0, 3), np.int64))
         return empty + (np.zeros(0, np.int64), np.zeros((0, 2), np.int64)) if parents else empty

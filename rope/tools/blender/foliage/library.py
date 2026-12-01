@@ -72,9 +72,22 @@ def shades(mask):
     return out or [hex_linear(SHADES[3][2])]
 
 
+def _lum(c):
+    return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
+
+
 def by_light(colours):
     """Colours sorted dark to light by luminance, so "age" can walk along them."""
-    return sorted(colours, key=lambda c: 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2])
+    return sorted(colours, key=_lum)
+
+
+def tint(shade, avg, amount):
+    """What a painted piece is multiplied by so its average paint `avg` takes
+    the colour `shade`, as bright as the paint at `amount` 0 and as the shade
+    at 1: the colour is always the shade's, so a non-green palette is never
+    pulled back to the paint's green."""
+    k = 1.0 + (_lum(avg) / max(_lum(shade), 1e-6) - 1.0) * (1.0 - amount)
+    return tuple(s * k / max(a, 1e-3) for s, a in zip(shade, avg))
 
 
 # --------------------------------------------------------------------------

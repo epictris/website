@@ -2483,7 +2483,7 @@
               },
               "seed": 6051,
               "built": {
-                "hash": "a31e28fd3a8f9eea7ab6e808ffe86eb15f826ef23b72827a834169bc3b40e95c",
+                "hash": "3eebc9046c6d8d1733f3baec6a89cd9e1767645e08df928861442e4c455c40ca",
                 "host": "c5ab6b30ba5e1e67a27f4f21fb5da69e3cf8d926b65cfbd30b329d648ea038f2",
                 "at": {
                   "p": [
@@ -2700,8 +2700,11 @@
                 ]
               },
               "seed": 42652,
+              "settings": {
+                "adaptive_mesh": true
+              },
               "built": {
-                "hash": "e0d198827561dcbe2ac50f1a176d59c12028b65852f1eea6f2177a59340ee943",
+                "hash": "3d81d5b5bb786198308636b59d5e301ea7b89f73a4c9e84189d6179583c85182",
                 "host": "7abb58485272f28d3d06b195130315afdac93a4b9b2b181a8f0488439a3e82cf",
                 "at": {
                   "p": [
@@ -2736,7 +2739,7 @@
               },
               "seed": 97501,
               "built": {
-                "hash": "129d1ce33b85bd618352a4287d86c983c68031671d3d04f4a36fa46595e78aa2",
+                "hash": "2e29af0d54605255c7e1fbfb5c47679a3e4c0395a2cd90ec7bda49c609eb8b6c",
                 "host": "7abb58485272f28d3d06b195130315afdac93a4b9b2b181a8f0488439a3e82cf",
                 "at": {
                   "p": [
@@ -7775,16 +7778,16 @@
             "tip": 10,
             "verts": [
               {
-                "x": -116.84199743883555,
-                "y": -36.30571921036548,
+                "x": -131.5933287166378,
+                "y": -67.26713743004615,
                 "inX": 1.451649366857108,
                 "inY": -1.1239098278793866,
                 "outX": -1.451649366857108,
                 "outY": 1.1239098278793866
               },
               {
-                "x": -92.98449541657416,
-                "y": 3.734158969263768
+                "x": -90.48449541657416,
+                "y": 8.064285988185963
               },
               {
                 "x": -93.72619442640058,
@@ -7799,8 +7802,8 @@
                 "outY": 1.9780258843007825
               },
               {
-                "x": -184.74843598043887,
-                "y": 189.0612514942385
+                "x": -216.9786170381748,
+                "y": 199.1268224195067
               }
             ]
           },
@@ -10870,7 +10873,7 @@
           },
           "seed": 74236,
           "built": {
-            "hash": "4b5ae5f06f94301f456847e2c080ba594157b5c2edf68af0cfcc0570bc5ddd35",
+            "hash": "e1dbe7bf520eb364f14cd1fa3b18c56eff3a3c116e891527a4f6d46052465d47",
             "host": "9b3089f9ba37f6588837ec9b820ed472e89e4ffbbfa4d86376c130fbf583e1e0",
             "at": {
               "p": [
@@ -10995,7 +10998,7 @@
           },
           "seed": 5623,
           "built": {
-            "hash": "3cb4ac4e0b4423b510c8dcb8a73a8505ebae4ea72c3d2051a13b775d758e49df",
+            "hash": "8807628272378081cc775b19cc36726bb8752758f6fcdad1abf0076cb18cb902",
             "host": "a50e37f553c0f1c076899c36fa6bc5d246d13bc243a11b252faf754813b7bd6b",
             "at": {
               "p": [
@@ -11030,7 +11033,7 @@
           },
           "seed": 17229,
           "built": {
-            "hash": "a5c97c93b3f152af130e1624bc35e42fb62b2091eb0b7f73c11a8e9340f53bf9",
+            "hash": "f8b7a4e0cd6e6e98d57c47eaaab6db54577270d605ce99f86613cd2800dd17b7",
             "host": "a50e37f553c0f1c076899c36fa6bc5d246d13bc243a11b252faf754813b7bd6b",
             "at": {
               "p": [
@@ -11065,7 +11068,7 @@
           },
           "seed": 14576,
           "built": {
-            "hash": "2ec3e30aedeb20818492fc2b5e8ae34569ad03fa586342268b44d2c1ad9b208d",
+            "hash": "0df75efddddd738ff81987f8f71abf813060f23395bd02bf4860c7f35e00ceb5",
             "host": "a50e37f553c0f1c076899c36fa6bc5d246d13bc243a11b252faf754813b7bd6b",
             "at": {
               "p": [
@@ -11176,7 +11179,7 @@
           },
           "seed": 94958,
           "built": {
-            "hash": "0a01c5181a660ac32bb58ea9e4b91cd6d22621d242738ca0047dd5991c89159d",
+            "hash": "eace1b0047ae70b6e651035c830855b01a6b311098b1038526850fb135ab4751",
             "host": "cd625475b2e8f54d5c1ca904dac09d103713d40139a1f9cf4e9aee10350c310b",
             "at": {
               "p": [
@@ -11303,7 +11306,7 @@
           },
           "seed": 96760,
           "built": {
-            "hash": "fbd8d1ca42f1277e50b6254fbf0f0e49916e28c8eeb329e37cbaae229ef015ae",
+            "hash": "b01c402241e49bafcd8d7e5ae2285e30e1057da1df0602838ede6d1fafc20853",
             "host": "53ffa7b6b640b127ed41e129cc5c19b489f7d51a6d798c6530397e1aaaa0c6a7",
             "at": {
               "p": [
@@ -11481,7 +11484,7 @@
           },
           "seed": 26777,
           "built": {
-            "hash": "e3208c10fdd23b44eca7906e62835a0e02f38cf0a1f64e078f7665ef13aae3ce",
+            "hash": "816dd68d86a1bd215afd4e8d42396a7bd7076916432ba7a3cffcbf1e5ec1c38c",
             "host": "42a9da42be8bde667e9bcd3f98498e3d7e3fed8c47381f0c231b33c9ca1921b6",
             "at": {
               "p": [
@@ -11648,7 +11651,7 @@
           },
           "seed": 41764,
           "built": {
-            "hash": "d94a9c80985bde5d32f6e36b996392ec0e45aefc62f8ea62725c8840f1212d35",
+            "hash": "dbb08bded884e0a9ae0f3909681374519fe7139463c7c236e692b2262bd7db52",
             "host": "dc90e16528141c188fcd7e5f7e2b7b2d507965ae2ddda19619bcd5a836966e5e",
             "at": {
               "p": [
@@ -12444,7 +12447,164 @@
               0.5897147732608004
             ]
           },
-          "seed": 13544
+          "seed": 13544,
+          "settings": {
+            "dark": [
+              0.1095,
+              0.1651,
+              0.1441
+            ],
+            "light": [
+              0.1683,
+              0.2307,
+              0.0742
+            ]
+          },
+          "built": {
+            "hash": "7ba38de7897d6f76fedaba7358e2ef86ac320e37ad44ba4f986b409bb0cc7b2f",
+            "host": "59ddbbc3e1fd8e12a351871d8d7c7e83aa6eba43ef661231371ef7de5fc393f6",
+            "at": {
+              "p": [
+                6227.983640607395,
+                -192.69914098005248,
+                -723.6220512439446
+              ],
+              "n": [
+                0.2683674704285634,
+                0.761718705962862,
+                0.5897147732608004
+              ]
+            }
+          }
+        },
+        {
+          "type": "Decoration3D",
+          "id": "fern-d5bfd",
+          "name": "Fern",
+          "kind": "fern",
+          "onRock": {
+            "p": [
+              6071.056759568476,
+              -184.19330552088113,
+              -764.2571533715859
+            ],
+            "n": [
+              0.2696020952506479,
+              0.9567074142442931,
+              0.1096614506855508
+            ]
+          },
+          "turn": [
+            0.0000641245044967209,
+            0,
+            0,
+            0.9999999979440239
+          ],
+          "scale": [
+            2.2698984612508006,
+            2.2698984612508006,
+            2.2698984612508006
+          ],
+          "seed": 10120,
+          "settings": {
+            "palette": [
+              "#3d254f",
+              "#4c2e61",
+              "#5a2c75",
+              "#733a93",
+              "#6f3a99",
+              "#6b3c9c",
+              "#6c3c9c"
+            ],
+            "brightness": 0.4,
+            "paint_tint": 0.8
+          }
+        },
+        {
+          "type": "Decoration3D",
+          "id": "fern-59ti2",
+          "name": "Fern2",
+          "kind": "fern",
+          "onRock": {
+            "p": [
+              5835.484313568685,
+              -213.25897436702493,
+              -333.4790947893555
+            ],
+            "n": [
+              -0.3036424050950019,
+              0.9527853376651272,
+              -0.001179049817695861
+            ]
+          },
+          "turn": [
+            0.0000641245044967209,
+            0,
+            0,
+            0.9999999979440239
+          ],
+          "scale": [
+            2.2698984612508006,
+            2.2698984612508006,
+            2.2698984612508006
+          ],
+          "seed": 10120,
+          "settings": {
+            "palette": [
+              "#3d254f",
+              "#4c2e61",
+              "#5a2c75",
+              "#733a93",
+              "#6f3a99",
+              "#6b3c9c",
+              "#6c3c9c"
+            ],
+            "brightness": 0.4,
+            "paint_tint": 0.8
+          }
+        },
+        {
+          "type": "Decoration3D",
+          "id": "fern-rfa5v",
+          "name": "Fern3",
+          "kind": "fern",
+          "onRock": {
+            "p": [
+              7332.6724797029,
+              -189.68198357316416,
+              -822.2226421042014
+            ],
+            "n": [
+              0.017989814043746406,
+              0.9995948265647449,
+              -0.02205786244559851
+            ]
+          },
+          "turn": [
+            0.0000641245044967209,
+            0,
+            0,
+            0.9999999979440239
+          ],
+          "scale": [
+            2.2698984612508006,
+            2.2698984612508006,
+            2.2698984612508006
+          ],
+          "seed": 10120,
+          "settings": {
+            "palette": [
+              "#3d254f",
+              "#4c2e61",
+              "#5a2c75",
+              "#733a93",
+              "#6f3a99",
+              "#6b3c9c",
+              "#6c3c9c"
+            ],
+            "brightness": 0.4,
+            "paint_tint": 0.8
+          }
         }
       ],
       "generator": "solid",
@@ -17590,7 +17750,7 @@
           },
           "seed": 3825,
           "built": {
-            "hash": "34e4a6bbc1c83fd0a570448c2c83683a41ee69e26dee8369fc7da16bd110e2ad",
+            "hash": "4d865f3e82ac3f98188b1d76c80c23f7d1251514576103b92b57162ab9d849a9",
             "host": "becd6a5f72b0e3c7b3a51974da2ed83bc184b6bf4e74664f91e58cea115af953",
             "at": {
               "p": [
@@ -17676,7 +17836,7 @@
           },
           "seed": 43312,
           "built": {
-            "hash": "332df3bb4880659b9b4ce62e8688fb5cbd0c10b7d6f95db72779270205e6672a",
+            "hash": "a33482d8c720439489db22ccc179d9be1b85ad8f9a1302d6faccc194b2a05ef1",
             "host": "b985effe589c1cd6782b1c0ea39e81dc4c43a482391bec6e6ab41658a822a609",
             "at": {
               "p": [
@@ -17751,7 +17911,7 @@
           },
           "seed": 59953,
           "built": {
-            "hash": "d1d083e8956fb148f342f7829cb0d02ab7f450a8c40c9514f082fb0aa85e5a80",
+            "hash": "6d9ffe6b68bf054b06f36de4a476c8fb851a09f364e42f073ab803096113e9ca",
             "host": "e3051ad8002dce22bf14b2ffc55ffd84b5f61fed4d0120451588a354a8d7bd51",
             "at": {
               "p": [
@@ -17836,7 +17996,7 @@
           },
           "seed": 93943,
           "built": {
-            "hash": "972a9be00215736400f5cfd2d88b7eca8e0238f592ff2a4c0393078bedf5a07e",
+            "hash": "e640ee0732becef53f575bf035662d07254378b8642fd0e3547056d3d6ec461d",
             "host": "9582f317efbd9bbdc695504a6fa17b9215e4612c0069cbf4b322ed0a2162220f",
             "at": {
               "p": [
@@ -17940,7 +18100,7 @@
           },
           "seed": 41132,
           "built": {
-            "hash": "7365c6fb07aad87054a8a830a1621059846d121f0385b132331f1d1c6ac3374a",
+            "hash": "1c968b962dad33653d8794a48d181f2051b714e2880d7c94b8230b22a5387828",
             "host": "3df90883e94488b767e4f4265bf1eb6cb179ec7c272cc31935d83244b845dd20",
             "at": {
               "p": [
@@ -18049,7 +18209,7 @@
           },
           "seed": 57990,
           "built": {
-            "hash": "f94d6d412b54a5bf88ecb2d487ba6b355757afeeeb11d0a2c900178bb122e1b0",
+            "hash": "6de8fde668f1ccea7ac6c921811e99f7f2e438678a308a1e6b3b15f586565a8b",
             "host": "1351e58cdacd73e3a2b76032477054010648fe0f133a2b98f14dffb58ecfe9a2",
             "at": {
               "p": [
@@ -18135,7 +18295,7 @@
           },
           "seed": 24231,
           "built": {
-            "hash": "0897a56f8334269a265c9c6a577dc1bc5b526a0ae8b4366666e4c027e098d016",
+            "hash": "7f2e43dddb10ad1a75a677143d885cafbf594b21402e642b8033ced649e5136b",
             "host": "dd77974183ecba9c154928e7af104430424972f80619901dff489b60f59bde70",
             "at": {
               "p": [
@@ -18211,7 +18371,7 @@
           },
           "seed": 81563,
           "built": {
-            "hash": "7d5d09b9b5dc87e4cf1dd778d0b27986fb72073b612c8419c657d1bd2559602a",
+            "hash": "a3df909bd9677b176b7d0767bcc8692c53d73b2ca10a9dd89ef94c7f4fa08e38",
             "host": "cb6e0d2aba52b8bd7267fe62f63db5cfac29f1e3d1a0e8d838ea41cfbdb6bedc",
             "at": {
               "p": [
@@ -18484,7 +18644,7 @@
           },
           "seed": 19284,
           "built": {
-            "hash": "dd99a7548e9e5e983988033df1867c34125b43c1d81b72564bfbd85af9394795",
+            "hash": "0ccac6f028f2d9c3ac996b7449e4053dea2f9b3f5f8c72930ff801b4723d732d",
             "host": "a0c6acb25bbd2e7d0e3a11732f6963644d76336feaa5e47c8e6ac39d60d14bf9",
             "at": {
               "p": [
@@ -19349,6 +19509,127 @@
       "type": "Formation3D",
       "id": "hdwr1q1b",
       "name": "Formation26",
+      "children": [
+        {
+          "type": "Decoration3D",
+          "id": "fern-771vc",
+          "name": "Fern",
+          "kind": "fern",
+          "onRock": {
+            "p": [
+              -191.29539114321332,
+              73.03953639759726,
+              75.5414153778138
+            ],
+            "n": [
+              -0.5430615574056129,
+              0.8330650587378161,
+              -0.10529365022806073
+            ]
+          },
+          "turn": [
+            0.0000641245044967209,
+            0,
+            0,
+            0.9999999979440239
+          ],
+          "scale": [
+            2.2698984612508006,
+            2.2698984612508006,
+            2.2698984612508006
+          ],
+          "seed": 10120,
+          "settings": {
+            "palette": [
+              "#3d254f",
+              "#4c2e61",
+              "#5a2c75",
+              "#733a93",
+              "#6f3a99",
+              "#6b3c9c",
+              "#6c3c9c"
+            ],
+            "brightness": 0.4,
+            "paint_tint": 0.8
+          }
+        },
+        {
+          "type": "Decoration3D",
+          "id": "fern-oyf8b",
+          "name": "Fern2",
+          "kind": "fern",
+          "onRock": {
+            "p": [
+              135.22051181066104,
+              488.37621912757004,
+              195.12052599184534
+            ],
+            "n": [
+              -0.5865339899554012,
+              0.5144886299175256,
+              -0.6255232436229567
+            ]
+          },
+          "turn": [
+            -5.5511151231257815e-17,
+            2.7755575615628907e-17,
+            1.3877787807814454e-17,
+            1
+          ],
+          "scale": [
+            2.0943714597601533,
+            2.0943714597601533,
+            2.0943714597601533
+          ],
+          "seed": 9843,
+          "settings": {
+            "brightness": 0.72
+          }
+        },
+        {
+          "type": "Decoration3D",
+          "id": "fern-lgtu4",
+          "name": "Fern3",
+          "kind": "fern",
+          "onRock": {
+            "p": [
+              312.51882969410485,
+              833.2304830816917,
+              193.28582754555143
+            ],
+            "n": [
+              -0.6232707311812218,
+              0.06125756664908441,
+              -0.7796031722492271
+            ]
+          },
+          "turn": [
+            0.0000641245044967209,
+            0,
+            0,
+            0.9999999979440239
+          ],
+          "scale": [
+            3.1092073337788615,
+            3.1092073337788615,
+            3.1092073337788615
+          ],
+          "seed": 10120,
+          "settings": {
+            "palette": [
+              "#3d254f",
+              "#4c2e61",
+              "#5a2c75",
+              "#733a93",
+              "#6f3a99",
+              "#6b3c9c",
+              "#6c3c9c"
+            ],
+            "brightness": 0.4,
+            "paint_tint": 0.8
+          }
+        }
+      ],
       "generator": "solid",
       "variant": "boulder",
       "params": {
@@ -19371,7 +19652,7 @@
           "of": [
             {
               "prim": "mesh",
-              "file": "f20dabeac5b276c3bbc12274b0576d35b61593c8f24478017299efe061dc8452.bin"
+              "file": "83328b83e0eda7a7e89f675fbfe9542badbc2f2842512498cf7b9d41b9b96e8d.bin"
             }
           ]
         }
@@ -19483,7 +19764,7 @@
             "emission_threshold": 0.1
           },
           "built": {
-            "hash": "2bb34dcdaef7c59c1b9c4aaa48ed91e4b802536cb514adf987005bcfcfb07ce5",
+            "hash": "8acbfa4047c5b24106b7828e98f0025deb81663b81fb33a232473f9e968da869",
             "host": "b84712b26bc7c038a754cfd125d2f6c158befc523dbd1bd8b6827749e6f7d8af",
             "at": {
               "p": [
@@ -19946,6 +20227,78 @@
       "x": 5875.223235527992,
       "y": -189.4040439725361,
       "rot": 3.7134780634219147
+    },
+    {
+      "type": "Formation3D",
+      "id": "key1bkg9",
+      "name": "Formation28",
+      "generator": "solid",
+      "variant": "boulder",
+      "params": {
+        "seed": 5547,
+        "stoneSize": 1,
+        "facets": 0.55,
+        "chisel": 0.25,
+        "knub": 0.3,
+        "curveTurn": 60,
+        "floor": 0,
+        "fixedScale": 0,
+        "facetFalloff": 1,
+        "edgeRadius": 0.3,
+        "fractureDensity": 4
+      },
+      "guide": {
+        "kind": "solid",
+        "tree": {
+          "op": "union",
+          "of": [
+            {
+              "prim": "mesh",
+              "file": "83328b83e0eda7a7e89f675fbfe9542badbc2f2842512498cf7b9d41b9b96e8d.bin"
+            }
+          ]
+        }
+      },
+      "built": {
+        "hash": "cc67da28040937019fa7f697ff17f25d1e66acc0e5aaf9e752bf9f6cb7a042ed",
+        "front": 4.0306,
+        "generatorHash": "de7feae439e3d283d6ee235bd07d499a99e3e536728f7163d4e6b4369d98a559",
+        "recipeVersion": 2,
+        "tiers": [
+          {
+            "triangles": 103897,
+            "colour": 2048,
+            "normal": 1024,
+            "bytes": 3780720
+          },
+          {
+            "triangles": 72478,
+            "colour": 1024,
+            "normal": 512,
+            "bytes": 3384456
+          },
+          {
+            "triangles": 72478,
+            "colour": 512,
+            "normal": 256,
+            "bytes": 3214236
+          },
+          {
+            "triangles": 72478,
+            "colour": 256,
+            "normal": 128,
+            "bytes": 3131940
+          }
+        ]
+      },
+      "x": 5777.756542703857,
+      "y": -522.771613227322,
+      "rot": 5.734148282295878e-16,
+      "z": -1175.5574472435667,
+      "tilt": [
+        1.5707963267948972,
+        1.1731687959997874
+      ]
     }
   ]
 }

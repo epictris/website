@@ -43,6 +43,14 @@ def lib():
 
 
 def _declare(L):
+    L.rk_moss_covers.restype = None
+    L.rk_moss_covers.argtypes = [_i64, _f64, _i64, _i64p, _f64, _u8p]
+    L.rk_moss_near2.restype = None
+    L.rk_moss_near2.argtypes = [_i64, _f64, _i64, _f64, ctypes.c_double, _u8p]
+    L.rk_moss_distance3.restype = None
+    L.rk_moss_distance3.argtypes = [_i64, _f64, _i64, _f64, _f64]
+    L.rk_moss_contour_distance.restype = None
+    L.rk_moss_contour_distance.argtypes = [_i64, _f64, _f64, _i64, _f64, ctypes.c_double, _f64]
     L.rk_cell_corners.restype = _i64
     L.rk_cell_corners.argtypes = [_i64, _f64, _f64]
     L.rk_cell_meets_surface.restype = ctypes.c_int32
@@ -78,6 +86,37 @@ def _declare(L):
 
 def _points(points):
     return np.ascontiguousarray(np.asarray(points, dtype=np.float64).reshape(-1, 3))
+
+
+def moss_covers(shapes, which, points):
+    points = _points(points)
+    which = np.ascontiguousarray(which, dtype=np.int64)
+    out = np.empty(len(points), dtype=np.uint8)
+    lib().rk_moss_covers(len(points), points, len(which), which, shapes, out)
+    return out.view(np.bool_)
+
+
+def moss_near2(points, reference, radius):
+    points = np.ascontiguousarray(points, dtype=np.float64).reshape(-1, 2)
+    reference = np.ascontiguousarray(reference, dtype=np.float64).reshape(-1, 2)
+    out = np.empty(len(points), dtype=np.uint8)
+    lib().rk_moss_near2(len(points), points, len(reference), reference, radius, out)
+    return out.view(np.bool_)
+
+
+def moss_distance3(points, reference):
+    points, reference = _points(points), _points(reference)
+    out = np.empty(len(points))
+    lib().rk_moss_distance3(len(points), points, len(reference), reference, out)
+    return out
+
+
+def moss_contour_distance(points, normals, segments, radius):
+    points, normals = _points(points), _points(normals)
+    segments = np.ascontiguousarray(segments, dtype=np.float64).reshape(-1, 9)
+    out = np.empty(len(points))
+    lib().rk_moss_contour_distance(len(points), points, normals, len(segments), segments, radius, out)
+    return out
 
 
 def cell_corners(normals, offsets):

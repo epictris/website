@@ -35,6 +35,8 @@ import { FORMATION_HASH, GEOMETRY_FILE, ROCK_FILE } from "../src/formation/store
 import sharp from "sharp";
 import { exportBlend, ROOT } from "./blendExport";
 import { readPaintUvMeshes } from "./paintUvMesh";
+import { splitMossPatches } from "../src/formation/mossPatches";
+import { buildMossPatches, currentMossBuild, mossBuildFingerprint } from "./mossPatchBuild";
 
 const TAG = "[decoration]";
 const fail = (msg: string): never => {
@@ -56,7 +58,9 @@ if (!existsSync(rock)) fail(`the store has no ${relative(ROOT, rock)}: generate 
 const hash = decorationHash(request);
 const dir = join(store, hash);
 const builtFile = isMaterialLayer(request) ? "mask.png" : layer ? "layer.png" : "decoration.glb";
-if (existsSync(join(dir, builtFile)) && !process.argv.includes("--force")) {
+const mossSource = request.kind === "moss" && !layer ? mossBuildFingerprint(ROOT) : undefined;
+if (existsSync(join(dir, builtFile)) && !process.argv.includes("--force")
+    && (!mossSource || currentMossBuild(dir, mossSource))) {
   console.log(`${TAG} ${hash.slice(0, 12)}: in the store`);
   const kept = JSON.parse(readFileSync(join(dir, "meta.json"), "utf8")) as { landed?: unknown; maps?: string };
   console.log(`DECORATION_BUILT ${JSON.stringify({ hash, landed: kept.landed ?? null, ...(kept.maps ? { maps: kept.maps } : {}) })}`);
@@ -64,6 +68,11 @@ if (existsSync(join(dir, builtFile)) && !process.argv.includes("--force")) {
 }
 console.log(`${TAG} ${hash.slice(0, 12)}: ${request.kind} on ${request.host.slice(0, 12)}`);
 if (isMaterialLayer(request)) await buildMaterialLayer();
+const patches = splitMossPatches(request);
+if (mossSource && patches.length > 1) {
+  await buildMossPatches(ROOT, store, request, patches, mossSource, process.argv.includes("--force"));
+  process.exit(0);
+}
 console.log(`${TAG} step 1/2: prepare the host and the ${request.kind}`);
 const scratch = mkdtempSync(join(ROOT, ".cache", "decoration-"));
 const req = join(scratch, "request.json");
@@ -138,7 +147,7 @@ mkdirSync(staging, { recursive: true });
 cpSync(join(scratch, "decoration.glb"), join(staging, "decoration.glb"));
 writeFileSync(
   join(staging, "meta.json"),
-  JSON.stringify({ hash, request, landed, nodes: meta.nodes, warnings: meta.warnings, times: { prepare: prepared, export: exported }, builtAt: new Date().toISOString() }, null, 2) + "\n",
+  JSON.stringify({ hash, request, landed, nodes: meta.nodes, warnings: meta.warnings, ...(mossSource ? { mossSource } : {}), times: { prepare: prepared, export: exported }, builtAt: new Date().toISOString() }, null, 2) + "\n",
 );
 rmSync(dir, { recursive: true, force: true });
 renameSync(staging, dir);

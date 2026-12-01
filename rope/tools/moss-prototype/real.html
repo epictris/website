@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Moss · existing generator comparison</title>
+<style>
+* { box-sizing: border-box } body { margin: 0; overflow: hidden; color: #e4ebd8; background: #273139; font: 14px system-ui, sans-serif } canvas { display: block }
+header { position: absolute; top: 28px; left: 32px; right: 32px; display: flex; justify-content: space-between; align-items: center; pointer-events: none }
+h1 { font: 29px Georgia, serif; margin: 0 0 7px } p { margin: 0; opacity: .7; font-size: 13px }
+header > div { max-width: 43% } nav { pointer-events: auto; display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 7px; max-width: 55% } nav label { white-space: nowrap } button { cursor: pointer; color: inherit; background: #405047; border: 1px solid #6c7d61; border-radius: 6px; padding: 9px 14px; margin-left: 6px }
+.label { position: absolute; top: 122px; left: 32px; font-size: 17px } .after { left: calc(50% + 32px) } .label small { display: block; opacity: .65; margin-top: 6px; font-size: 12px }
+.divider { position: absolute; top: 110px; bottom: 60px; left: 50%; width: 1px; background: #a4bca32b; pointer-events: none }
+footer { position: absolute; bottom: 24px; left: 32px; right: 32px; display: flex; justify-content: space-between; font-size: 12px; opacity: .75; pointer-events: none }
+</style></head><body>
+<header><div><h1>Your moss, with a fuller shape.</h1><p>Terrace.003 · original painted pattern · shared camera and lighting</p></div><nav><button id="overview">Overview</button><button id="close">Close-up</button><button id="wire">Wireframe</button></nav></header>
+<div class="label">Before<small>Original volume · stray clumps · packing gaps</small></div>
+<div class="label after">Updated<small>1.5× volume · continuous interior · 3× tuft density</small></div>
+<div class="divider"></div>
+<footer><span>Drag to orbit both views · scroll to zoom · neutral preview lighting</span><span id="timing">Loading real generator exports…</span></footer>
+<script type="module" src="/real.js"></script></body></html>

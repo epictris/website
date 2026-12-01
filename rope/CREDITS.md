@@ -31,6 +31,7 @@ _None yet._
 - **foliage-atlas** - "karin-lu", [source](https://github.com/karin-lu/website), contributor's own artwork, used with permission
 - **ivy-clump-atlas** - "Tristan Bray", assets-src/scenes/textures/ivy-leaf-stamps.png, drawn by tools/blender/ivy/mesh_io.py, own artwork
 - **ivy-cutout-atlas** - "Tristan Bray", assets-src/scenes/textures/ivy-leaf-stamps.png, drawn by tools/blender/ivy/mesh_io.py, own artwork
+- **moss-normal** - "User-supplied reference / OpenAI imagegen edit", User-supplied moss normal reference, edited with OpenAI imagegen; tools/moss-prototype/out/real/moss-normal-clean.png, User-provided asset; redistribution rights unverified
 
 ## Sounds
 

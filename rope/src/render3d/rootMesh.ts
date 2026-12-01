@@ -10,7 +10,8 @@
 // What it is made of, per branch:
 //
 // - the CENTRELINE, sampled every `RING_STEP`, rounded across sharp authoring
-//   corners and gently meandering within its girth (render-side only);
+//   corners the wood cannot follow and otherwise on the authored curve
+//   (render-side only);
 // - a RING of `SIDES` points about it, in the plane across the curve that holds
 //   the depth axis - a root drawn in the gameplay plane is round through z, so
 //   the frame never twists and needs no transport;
@@ -90,7 +91,7 @@ export function rootGeometry(
   shape: RootShape,
   opts: { trunk: boolean; seed: number },
 ): THREE.BufferGeometry | null {
-  const line = rootCenterline(shape, opts.seed);
+  const line = rootCenterline(shape);
   if (line.length < 2) return null;
   const along: number[] = [0];
   for (let i = 1; i < line.length; i++) along.push(along[i - 1]! + line[i]!.distanceTo(line[i - 1]!));
@@ -293,15 +294,19 @@ const LEAST_BEND = 1.5;
 const ROUNDING_PASSES = 4000;
 
 // The authored curve, ROUNDED only where it bends tighter than the wood can
-// follow (`roundTightBends`), and gently meandering within its girth. The
+// follow (`roundTightBends`), and otherwise exactly where it was drawn. The
 // collision is the authored curve itself, which a ring threads on, so the
-// wood keeps to it everywhere else: it was rounded with a girth-wide moving
-// average once, six radii either side, which carried every stretch near a
-// corner up to three quarters of a half-width off the collision (2026-11-01,
-// Tris: "the rendered root geometry doesn't align well with the collision
-// geometry"). Endpoints stay fixed. This is dressing only; neither collision
+// wood keeps to it: it was rounded with a girth-wide moving average once, six
+// radii either side, which carried every stretch near a corner up to three
+// quarters of a half-width off the collision (2026-11-01, Tris: "the rendered
+// root geometry doesn't align well with the collision geometry"), and it then
+// meandered by up to half its radius about the curve, which still drew it a
+// half-width off (2026-12-01, Tris: "the generated root geometry deviates
+// significantly from the center line"). The wood's irregularity is in its
+// section (swelling, flutes, the bark's relief), which leaves the spine on
+// the curve. Endpoints stay fixed. This is dressing only; neither collision
 // nor the editor's handles are edited.
-export function rootCenterline(shape: RootShape, seed: number): Vec2[] {
+export function rootCenterline(shape: RootShape): Vec2[] {
   const raw = resample(flattenPath(pathNodesOf(shape.verts), RING_STEP / 2), RING_STEP);
   const count = raw.length;
   if (count < 3) return raw;
@@ -309,18 +314,7 @@ export function rootCenterline(shape: RootShape, seed: number): Vec2[] {
     const f = i / (count - 1);
     return (shape.width + ((shape.tip ?? shape.width) - shape.width) * f) / 2;
   };
-  const line = roundTightBends(raw, (i) => radiusAt(i) * LEAST_BEND);
-  const wander = valueNoise1(seed * 9.3 + 4.7);
-  return line.map((p, i) => {
-    const radius = radiusAt(i);
-    // The meander's window, a girth either side: it fades in over one from
-    // each end and reads its direction across one.
-    const reach = Math.ceil(Math.max(2, radius * 6 / RING_STEP));
-    const fade = Math.min(1, i / reach, (count - 1 - i) / reach);
-    const tangent = line[Math.min(count - 1, i + reach)]!.sub(line[Math.max(0, i - reach)]!).normalized();
-    const wiggle = radius * 0.48 * (wander(i * RING_STEP / 0.24) * 2 - 1) * fade;
-    return new Vec2(p.x - tangent.y * wiggle, p.y + tangent.x * wiggle);
-  });
+  return roundTightBends(raw, (i) => radiusAt(i) * LEAST_BEND);
 }
 
 // A polyline with every bend tighter than `least(i)` opened out to it, and

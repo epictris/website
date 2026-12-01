@@ -10,6 +10,15 @@ extern "C" {
 // library built from other sources.
 const char* rk_source_hash();
 
+// moss.cpp: projected brush coverage, nearby outside texels and outline distance.
+void rk_moss_covers(int64_t n, const double* points, int64_t count, const int64_t* which,
+                    const double* shapes, uint8_t* out);
+void rk_moss_near2(int64_t n, const double* points, int64_t count, const double* reference,
+                   double radius, uint8_t* out);
+void rk_moss_distance3(int64_t n, const double* points, int64_t count, const double* reference, double* out);
+void rk_moss_contour_distance(int64_t n, const double* points, const double* normals,
+                              int64_t count, const double* segments, double radius, double* out);
+
 // cells.cpp: feasible intersections of every three normalized planes.
 // out holds at most count*(count-1)*(count-2)/6 points.
 int64_t rk_cell_corners(int64_t count, const double* planes, double* out);

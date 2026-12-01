@@ -7,7 +7,7 @@
 
 import { Builder } from "./builder";
 import { DOWN, UP, hexLinear, jround, mixRgb, rand, smoothstep, tangentOn, type RGB } from "./hash";
-import { LEAVES, PAINTED_LEAVES, SILHOUETTE_LEAVES, byLight, cardUv, palette, type Piece } from "./library";
+import { LEAVES, PAINTED_LEAVES, SILHOUETTE_LEAVES, brighten, byLight, cardUv, palette, type Piece, tint } from "./library";
 import { placedTexel } from "./lod";
 import { NO_AVOID, type Avoid, type Surface } from "./surface";
 import { GrowthError, type PlantContext, type PlantOutput } from "./types";
@@ -328,15 +328,9 @@ function leaves(out: Builder, points: V[], normals: V[], supported: boolean[], a
     }
     let scale = TINT_SCALE;
     if (piece.keepColour) {
-      // A painted leaf keeps its colours; Paint Tint shifts its average toward
-      // the chosen green, keeping its painted light and dark.
-      if (p.paintTint > 0) {
-        const avg = piece.avg ?? hexLinear("#7aa744");
-        const ratio: RGB = [shade[0] / Math.max(avg[0], 1e-3), shade[1] / Math.max(avg[1], 1e-3), shade[2] / Math.max(avg[2], 1e-3)];
-        shade = mixRgb([1, 1, 1], ratio, p.paintTint);
-      } else {
-        shade = [1, 1, 1];
-      }
+      // A painted leaf keeps its painted light and dark, its average taking
+      // the chosen colour; Paint Tint how bright (library.ts `tint`).
+      shade = tint(shade, piece.avg ?? hexLinear("#7aa744"), p.paintTint);
       scale = PAINT_SCALE * (natural ? 0.9 + 0.16 * age : 1);
     }
     const tone = (0.92 + r(5) * 0.16 * (0.4 + p.variation)) * scale;
@@ -436,6 +430,7 @@ export function growVine(ctx: PlantContext): PlantOutput {
   const texel = placedTexel(ctx.root.y - reach, ctx.slope);
   const { out, stats } = grow(ctx.host.surface, ctx.root, ctx.normal, ctx.direction, vineParams(ctx, texel));
   const arrays = out.arrays();
+  brighten(arrays.color, v("brightness") as number);
   return {
     parts: [{ name: "vine", arrays, look: { look: "foliage" }, castShadow: true }],
     stats: { leaves: stats.leaves, triangles: arrays.index.length / 3 },

@@ -118,7 +118,7 @@ export { LIGHT_FILE };
 // hands it to Blender differently. It is in every grown piece's file name
 // (`grownBakeFile`), so every bake with a grown plant in it goes out of date,
 // and no rock's cached map (light_bake.py `RockCache`) outlives the change.
-export const GROWN_BAKE_VERSION = 1;
+export const GROWN_BAKE_VERSION = 2;
 
 // What the bake grows a grown decoration from: what the renderer grows it
 // from (treeLook.ts `regrow`).

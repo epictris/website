@@ -174,9 +174,10 @@ def _code_digest():
     global _code
     if _code is None:
         h = hashlib.sha1(bpy.app.version_string.encode())
-        for path in (build.__file__, mesh_io.__file__, os.path.join(os.path.dirname(build.__file__), "stampbrush", "geometry.py")):
+        for path in (build.__file__, build.paint_cache.__file__, mesh_io.__file__, os.path.join(os.path.dirname(build.__file__), "stampbrush", "geometry.py")):
             with open(path, "rb") as f:
                 h.update(hashlib.sha1(f.read()).digest())
+        h.update(build.native._build.source_hash().encode())
         _code = h.hexdigest()
     return _code
 

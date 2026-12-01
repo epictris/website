@@ -21,7 +21,7 @@
 
 import { Builder } from "./builder";
 import { clamp, DOWN, hexLinear, jround, rand, sign, smoothstep, tangentOn, UP, X_AXIS, type RGB } from "./hash";
-import { BROAD_LEAVES, byLight, cardUv, CROZIERS, FRONDS, NARROW_LEAVES, palette, type Piece, SPRIG } from "./library";
+import { BROAD_LEAVES, byLight, cardUv, CROZIERS, FRONDS, NARROW_LEAVES, brighten, palette, type Piece, SPRIG, tint } from "./library";
 import { placedTexel } from "./lod";
 import { NO_AVOID, type Avoid, type Surface } from "./surface";
 import { GrowthError, type PlantContext, type PlantOutput } from "./types";
@@ -134,12 +134,6 @@ function mix(a: RGB, b: RGB, t: number): RGB {
 
 function scale(c: RGB, k: number): RGB {
   return [c[0] * k, c[1] * k, c[2] * k];
-}
-
-// White moved toward the ratio that takes a piece's average paint to `shade`.
-function tint(shade: RGB, avg: RGB, amount: number): RGB {
-  const ratio: RGB = [shade[0] / Math.max(avg[0], 1e-3), shade[1] / Math.max(avg[1], 1e-3), shade[2] / Math.max(avg[2], 1e-3)];
-  return mix([1.0, 1.0, 1.0], ratio, amount);
 }
 
 interface Frame {
@@ -1051,6 +1045,7 @@ export function growFern(ctx: PlantContext): PlantOutput {
   const p = fernParams(ctx.values, ctx.seed, texel);
   const { out, fronds, leaves } = grow(ctx.host.surface, ctx.root, ctx.normal, ctx.direction, p);
   const arrays = out.arrays();
+  brighten(arrays.color, Number(ctx.values("brightness")));
   return {
     parts: [{ name: "fern", arrays, look: { look: "foliage" }, castShadow: true }],
     stats: { fronds, leaves, triangles: arrays.index.length / 3 },

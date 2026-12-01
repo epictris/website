@@ -59,6 +59,8 @@ function valuesOf(settings: Record<string, unknown>): Values {
   return (key: string) => {
     // The add-on picks its greens by a mask; the game takes them as a palette.
     if (key === "palette" && Array.isArray(settings["shades"])) return shadesPalette(settings["shades"] as boolean[]);
+    // Brightness is the game's too: the add-on grows at 1.
+    if (key === "brightness") return 1;
     if (key in settings) return settings[key] as ReturnType<Values>;
     if (key in defaults) return defaults[key]!.default as ReturnType<Values>;
     throw new Error(`no setting ${key}`);

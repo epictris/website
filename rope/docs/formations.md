@@ -222,7 +222,8 @@ A decoration is a `Decoration3D` node, always a child of the `Formation3D` it gr
 Its id is what its paint is filed under, and was kept through the move to the node tree, so no paint sidecar changed.
 
 A decoration stands on its formation's **rock**, as drawn: its `onRock` is the point of the rock that was clicked, with the rock's normal there, in the formation's frame (`src/editor/decorations.ts`).
-A drag stands it wherever the pointer meets the rock, on that face, and the gizmo's move lands the point it is carried to on the nearest point of the rock turned the decoration's way.
+It is moved only by its gizmo or **G**, which land the point it is carried to on the nearest point of the rock turned the decoration's way.
+A press on the rock with a decoration selected is an ordinary click (it selects what it lands on) and never moves the decoration (since 2026-12-01; before, a press on its own rock stood it there, so a click meant to select something else carried a selected fern onto whatever face it landed on).
 Until 2026-11-30 it was tied to the **guide** instead: its `anchor` was the nearest point of the guide's surface to the click, and it was drawn where that point, carried along the guide's normal, met the rock.
 On a collision guide (an outline pushed through the rock's depth) that put the decoration on another face than the one clicked: measured over ball's collision rocks, 18% of clicks stood tilted more than 30 degrees from the clicked face, some upside down, and some 46 cm from the click.
 The gate folds a retired `anchor` into `onRock`, keeping where it was drawn (`dropGuideAnchors` in `src/level/nodes.ts`).
@@ -230,7 +231,11 @@ The overlay marks a decoration's point on its rock only while it is selected (si
 Decorations are made and edited in the **Decorations workspace** ([editor](editor.md#workspaces-2d-formations-decorations-texturing)): its palette arms a kind for a click on any generated rock, a rock's panel lists what grows on it (with a `+` per kind for that rock alone), and **Grow N out of date** grows every stale one.
 Its toolbar's **Select** (on whenever no kind is armed; picking it disarms, as Esc does) is how one is picked: a click on what grew selects that decoration, not its rock's body first as the editor's click-the-body-then-into-it would (since 2026-11-25); a click on bare rock selects the rock.
 
-- **Placed** (a fern, a vine, mushrooms, orbs, glow flora): grown by the game where it stands, live, and grown again as it is dragged, as its settings change and as its seed does ([foliage](foliage.md), since 2026-11-30; until then grown once by a Blender job and only moved after): dragging it stands it where the pointer meets the rock every frame, moved in place without rebuilding the scene.
+- **Placed** (a fern, a vine, mushrooms, orbs, glow flora): grown by the game where it stands, live, and grown again as it is moved, as its settings change and as its seed does ([foliage](foliage.md), since 2026-11-30; until then grown once by a Blender job and only moved after): a move by the gizmo or G stands it on the rock every frame, moved in place without rebuilding the scene.
+  **Copy and paste** (since 2026-12-01): placed decorations selected alone copy as decorations (`writeClipboard(..., true)` marks the payload), and Ctrl+V stands copies of them on whichever generated rock is under the pointer, where the pointer meets it, the rest of a multiple copy as far from the first as they were (`DecorationController.paste`).
+  A copy keeps its kind, seed, settings, turn and size, so it grows as the one copied did.
+  With no generated rock under the pointer the paste warns and does nothing.
+  A painted one (moss, ivy) is strokes on its own rock and copies with the rock, as any other selection does.
   A **bouncy-look mushroom** is placed and moved the same way but never grown: the game draws it from its settings (`isProcedural`, [bouncy-mushrooms](bouncy-mushrooms.md#as-scenery)).
   **Its gizmo** (since 2026-11-25, `DecorationController.gizmo`) stands on it in 3D, turned as it is; before, it had the 2D object's handles, on its mark carried onto the gameplay plane, and moved only the mark.
   Its move slides it over the rock (the handles' point landed on the rock as a drag lands it); its turn and its size are the decoration's own `turn` (a quaternion) and `scale` (a factor per axis), on top of the frame of its point on the rock (its normal as z), about its root.
@@ -243,7 +248,7 @@ Its toolbar's **Select** (on whenever no kind is armed; picking it disarms, as E
   **Esc** throws away the strokes since the last Enter, or since the brush came on, in one undo step, and ends the brush (`DecorationController.cancel`, 2026-11-26, Tris: "enter to confirm, esc to cancel"): a patch made since goes, a patch a stroke absorbed comes back, and every other has its strokes put back, its strokes alone, so a growth that landed meanwhile is kept.
   Every other end (Done, Select, a press off the rock, the selection or the workspace moving on: `end`) keeps the strokes, grown or not.
   Letting the button go only ends the stroke, so several strokes, with the view moved between them, wait on one growth (since 2026-11-25; before, every release grew it and the next stroke waited on that).
-  **The palette's brush** (moss or ivy armed on the toolbar) is a tool of the workspace, not of the selection: a press paints the rock it lands on, adding to that rock's paint of the kind (`paintedOn`: the last made, unless lost) or starting it there, selects nothing (since 2026-11-25; selecting the new moss put its panel and gizmo over the rock being painted), and stays armed; its radius is in the tool settings while it is armed, and Enter grows everything it painted since it was armed.
+  **The palette's brush** (moss or ivy armed on the toolbar) is a tool of the workspace, not of the selection: a press paints the rock it lands on, selects nothing (since 2026-11-25; selecting the new moss put its panel and gizmo over the rock being painted), and stays armed; its radius is in the tool settings while it is armed, and Enter grows everything it painted since it was armed. Moss adds to a patch under the brush or starts a separate decoration when none is reached; ivy retains the last-patch fallback (`paintedOn`). Touching strokes still join patches.
   Enter with nothing left to grow ends it, back to Select (since 2026-11-25), so painting ends Enter, Enter; "nothing left" is judged by the growth last asked for (`apply` keeps each one's request hash), since a growth on its way still reads as stale and judging by `stale` would ask for it again instead of ending.
   The same holds for the panel's brush and for an armed placed kind (a fern: Enter stops it, and so does a right-click, which a placed kind has no eraser for).
   Enter is taken before the editor's focus checks: the toolbar's Moss button keeps the focus after it is clicked, and a focused button's own Enter would click it and disarm the brush.
@@ -263,7 +268,38 @@ Its toolbar's **Select** (on whenever no kind is armed; picking it disarms, as E
   A large edit to a guide means placing its decorations again.
 
 A decoration's panel offers its add-on's settings as fields, the same sections and fields the add-on's Blender panel shows for its kind and under the same conditions (`src/editor/decorationSettings.ts`), with each field's label, description, type, bounds and options read off the add-on's registered properties into `src/level/decorationSchema.json` by `tools/blender/decoration_schema_export.py` (`just decoration-schema`; a field renamed in an add-on stops it).
-A value at its default is not written; colours are kept linear, as Blender's are. A change marks the decoration stale and **Grow again** builds it.
+
+Moss request version 8 (2026-12-01) enables continuous coverage without stray
+clumps and a Volume multiplier (default 1.5), while preserving its original
+painted pattern, and defaults to 18 grass tufts/m² (explicit saved densities
+remain authoritative). Existing moss becomes stale and can be rebuilt with Grow N out
+of date; material-layer request hashes stay unchanged. Native outline queries
+and a bounded `.cache/moss-paint/` cache speed up cold builds and volume edits
+across separate workers; details and measured checks are in
+[blender-moss](blender-moss.md#continuous-moss-and-faster-builds-2026-12-01).
+Version 4 also fixes clamped texture-chart gutters that made the alpha-cut
+outline disagree across shared mesh edges, and bounds hole filling to enclosed gaps.
+Version 5 reconstructs the distance field on the actual sheet contour, removing
+the binary alpha jumps that still made the silhouette sawtoothed on curved rock.
+Version 6 locally relaxes inverted interior patches after rock clearance, with
+fixed boundaries and guards against new inversions and rock intersections.
+Version 7 adds the approved tucked perimeter dabs and 2 cm paint blend; the
+shared renderer applies the fuzzy normal map at strength 1 with 30 cm tiling.
+Host selection uses bounded temporary arrays, and fold repair retries only
+changed faces; see the large-host measurements in [blender-moss](blender-moss.md).
+The opt-in **Preserve Curves** quality setting allocates mound vertices by curvature: selectively rounds coarse
+curved edges, then simplifies within a sampled shape-error limit while keeping
+the boundary fixed. Triangles / m² is a starting budget, increased when needed
+to preserve the shape; the starting `moss-2d3t8` patch uses 13.3% fewer final
+triangles with a rounder crown. Complex patches can cost more to generate and
+draw, so existing moss retains the previous allocation unless enabled. Request
+version was 7 when introduced; the setting changes the affected patch's hash. See [vertex allocation](blender-moss.md#curvature-aware-vertex-allocation-2026-12-01).
+Version 8 builds separated moss regions as independently cached complete
+meshes and atlases, combining them for the game. A local paint edit rebuilds
+only the changed region; nearby regions that can interact stay one job. Shared
+settings or host changes invalidate affected regions. New palette-brush presses
+on separate areas create separate moss objects. See [patch builds](blender-moss.md#independent-patch-builds-2026-12-01).
+A value at its default is not written. Colours retain the generator's storage space: moss Dark/Light/Grass Tip and ivy colours are sRGB; moss emission and foliage colour vectors are linear. The schema's `gamma` flag tells the picker whether conversion is needed. The schema exporter explicitly identifies the legacy sRGB properties whose Blender subtype incorrectly says `COLOR`. Correcting these swatches (2026-12-01) changes no saved values or generated assets. A change marks the decoration stale and **Grow again** builds it.
 
 **Plants and ivy are grown by the game** since 2026-11-30, in TypeScript, from these settings, live ([foliage](foliage.md)): what follows is how a moss is still grown, and how every decoration was until then.
 A decoration's panel also offers **Copy parameters** and **Paste parameters**, to give one decoration another of its kind's settings ([foliage](foliage.md#the-editor)).

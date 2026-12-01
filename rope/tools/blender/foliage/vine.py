@@ -320,14 +320,9 @@ def _leaves(out, points, normals, supported, along, surface, p, avoid, obstacles
             shade = shades[int(r(8) * len(shades)) % len(shades)]
         scale = TINT_SCALE
         if piece.keep_colour:
-            # A painted leaf keeps its colours; Paint Tint shifts its average toward
-            # the chosen green, keeping its painted light and dark.
-            if p.paint_tint > 0.0:
-                avg = piece.avg or library.hex_linear("#7aa744")
-                ratio = tuple(s / max(a, 1e-3) for s, a in zip(shade, avg))
-                shade = _mix((1.0, 1.0, 1.0), ratio, p.paint_tint)
-            else:
-                shade = (1.0, 1.0, 1.0)
+            # A painted leaf keeps its painted light and dark, its average taking
+            # the chosen colour; Paint Tint how bright (library.tint).
+            shade = library.tint(shade, piece.avg or library.hex_linear("#7aa744"), p.paint_tint)
             scale = PAINT_SCALE * (0.9 + 0.16 * age if natural else 1.0)
         tone = (0.92 + r(5) * 0.16 * (0.4 + p.variation)) * scale
         offset = len(out)

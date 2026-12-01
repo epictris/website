@@ -105,12 +105,6 @@ def _scale(c, k):
     return tuple(x * k for x in c)
 
 
-def _tint(shade, avg, amount):
-    """White moved toward the ratio that takes a piece's average paint to `shade`."""
-    ratio = tuple(s / max(a, 1e-3) for s, a in zip(shade, avg))
-    return _mix((1.0, 1.0, 1.0), ratio, amount)
-
-
 def _rotate(v, axis, angle):
     return Quaternion(axis, angle) @ v
 
@@ -361,7 +355,7 @@ class _Fern:
         width, _half = _card_size(piece, length)
         # The painted colour tinted toward a green picked by age (outer, older fronds darker).
         shade = self.by_light[self.shade_index(key, age)]
-        tinted = _tint(shade, piece.avg, self.s.paint_tint)
+        tinted = library.tint(shade, piece.avg, self.s.paint_tint)
         tone = PAINT_SCALE * (0.92 + self.r(key, 5) * 0.12)
         bu = piece.base_uv[0]
         offset = len(self.out)
@@ -630,7 +624,7 @@ class _Fern:
         grad = jround((clamp(v, 0.0, 1.0) - 0.5) * (n - 1) * 1.4) if self.sprig else 0
         start = jround((n - 1) / 2) if self.sprig else shade_idx
         sh = self.by_light[min(n - 1, max(0, start + grad + jitter))]
-        c = _tint(sh, piece.avg, s.paint_tint)
+        c = library.tint(sh, piece.avg, s.paint_tint)
         tone = 0.6 + 0.62 * smoothstep(v, 0.0, 1.0) if self.sprig else 0.74 + 0.3 * smoothstep(v, 0.0, 0.7)
         return _scale(c, PAINT_SCALE * (0.9 + 0.16 * self.r(k2, 5)) * (1.0 + (self.r(k2, 12) - 0.5) * 0.5 * s.leaf_variation) * tone)
 

@@ -90,20 +90,29 @@ or the texture changed.
 
 import heapq
 import math
+import copy
 import os
 import random
+import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 import numpy as np
 from mathutils import Vector, noise
 from mathutils.bvhtree import BVHTree
 from mathutils.kdtree import KDTree
 
+# Also works when the add-on is loaded through Blender's extension symlink.
+_TOOLS = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+if _TOOLS not in sys.path:
+    sys.path.insert(0, _TOOLS)
+import native
+
 from .stampbrush.geometry import edges as mesh_edges
 from .stampbrush.geometry import clip, compact, kdtree, mask, normalize, refine, smooth_field, smoothstep, stamps_world, vertex_normals
+from . import paint_cache
 
 # A dab must be at least this concave (area over its convex hull's). Measured over
 # 2000 draws of HARMONICS: median 0.985, 5th percentile 0.956, and 18 % at or under
@@ -141,6 +150,7 @@ class Params:
     # "MOUND": a mound of moss with its own printed texture; "TEXTURE": no
     # geometry, the dabs painted into the rock's colour map on export.
     kind: str = "MOUND"
+    solid: bool = True  # continuous painted interior, without detached stray clumps
     resolution: float = 0.05  # edge length the host is refined to under the paint
     threshold: float = 0.35  # paint coverage at which moss starts
     # Dabs
@@ -163,6 +173,7 @@ class Params:
     dark: tuple = (0.0237, 0.0567, 0.0419)  # the study's darkest (sRGB 0.167, 0.264, 0.226)
     light: tuple = (0.0882, 0.1758, 0.0179)  # the study's lightest (sRGB 0.329, 0.456, 0.142)
     # Height
+    volume: float = 1.5  # broad mound height multiplier; 1 restores the old thickness
     floor: float = 0.001  # the darkest moss stands this proud, away from the rim
     lift: float = 0.09  # the lightest moss stands this much prouder than the darkest
     up_floor: float = 0.3  # share of the height a wall keeps
@@ -178,19 +189,20 @@ class Params:
     edge_round: float = 0.012  # its top rounds down to the lip over this
     overhang: float = 0.004  # the lip stands this high and its foot this far in, under it
     edge_detail: float = 0.006  # edge length of the mesh along the outline
-    strays: float = 4.0  # detached clumps per metre of outline
+    strays: float = 0.0  # detached clumps per metre of outline (only with solid off)
     stray_reach: float = 0.08  # ... at most this far out
     min_patch: float = 0.002  # m^2: mound islands smaller than this go (strays stay)
     # Grass: sprigs of thin blades standing out of the moss's top
-    grass: float = 6.0  # tufts per m^2 of up-facing moss
+    grass: float = 18.0  # tufts per m^2 of up-facing moss
     grass_height: float = 0.045
     grass_blades: int = 10  # in a tuft, about
     grass_tip: tuple = (0.3185, 0.4179, 0.0467)  # linear (sRGB 0.6, 0.68, 0.24): the lightest tip
-    mound_density: float = 400.0  # triangles per m^2 of mound
+    mound_density: float = 400.0  # starting triangles per m^2; printed shape error can raise this
+    adaptive_mesh: bool = False  # opt-in: preserve curved shape; complex hosts can cost more
     # Print
     texel: float = 0.005
     max_texture: int = 4096
-    print_edge: float = 0.002
+    print_edge: float = 0.02
 
 
 class BuildError(Exception):
@@ -357,6 +369,7 @@ class _Shapes:
         self.ay = np.array([tuple(d.ay) for d in dabs], dtype=np.float64).reshape(-1, 3)
         self.r = np.array([d.r for d in dabs], dtype=np.float64)
         self.harm = np.array([d.harm for d in dabs], dtype=np.float64).reshape(len(dabs), len(HARMONICS), 2)
+        self.packed = np.ascontiguousarray(np.column_stack((self.c, self.ax, self.ay, self.r, self.harm.reshape(len(dabs), 6))))
 
     def covers(self, which, pts):
         """For each of `pts` (N, 3), whether it lies inside the outline of any
@@ -364,16 +377,7 @@ class _Shapes:
         under 1 for any of them."""
         if len(which) == 0:
             return np.zeros(len(pts), bool)
-        d = pts[None, :, :] - self.c[which][:, None, :]
-        x = np.einsum("enk,ek->en", d, self.ax[which])
-        y = np.einsum("enk,ek->en", d, self.ay[which])
-        th = np.arctan2(y, x)
-        harm = self.harm[which]
-        s = 0
-        for j in range(harm.shape[1]):
-            s = s + harm[:, j, 0, None] * np.cos((j + 1) * th - harm[:, j, 1, None])
-        rr = self.r[which][:, None] * (1 + s)
-        return (np.hypot(x, y) / np.maximum(rr, 1e-9) < 1.0).any(0)
+        return native.moss_covers(self.packed, which, pts)
 
 
 class _Grid:
@@ -539,7 +543,7 @@ class Grown:
 
 
 # The parameters only `finish` reads: the mound's triangle budget and the print.
-FINISH_PARAMS = ("mound_density", "texel", "max_texture", "print_edge", "grass", "grass_height", "grass_blades", "grass_tip")
+FINISH_PARAMS = ("mound_density", "adaptive_mesh", "texel", "max_texture", "print_edge", "grass", "grass_height", "grass_blades", "grass_tip")
 
 
 def build(co, tri, host_matrix, stamps, p, decimate):
@@ -558,13 +562,90 @@ def has_paint(stamps):
     return len(stamps) > 0 and bool((stamps.strength > 0).any())
 
 
-def grow(co, tri, host_matrix, stamps, p):
-    """Steps 1-8 short of the decimate: the dabs and the full-resolution mound, or
-    None when there is no moss to grow."""
-    if not has_paint(stamps):
-        return None
-    if len(tri) == 0:
-        return None
+def _paint_growth(co, tri, host_matrix, stamps, p):
+    data = _paint_growth_raw(co, tri, host_matrix, stamps, p)
+    if data is not None and p.kind == "MOUND" and p.solid:
+        host = BVHTree.FromPolygons(co.tolist(), tri.tolist())
+        data, _report = _tucked_edge_dabs(data, host)
+    return data
+
+
+EDGE_SCALE = 1.5
+PROTRUSION = .25  # share of the dab's full width beyond the local paint boundary
+
+
+def _tucked_edge_dabs(data, host):
+    v,t,hull,painted,tval,layers,strays = data
+    base = layers[0]
+    if not base:
+        return data, {"changed_dabs": 0}
+    shapes = _Shapes(base)
+    centres = kdtree(np.array([d.c[:] for d in base]))
+    max_radius = max(d.rmax for d in base)
+    graph = _Graph(v,t)
+    crossing = graph.edges[painted[graph.edges[:,0]] != painted[graph.edges[:,1]]]
+    if not len(crossing):
+        return data, {"changed_dabs":0,"edge_scale":EDGE_SCALE,"protrusion":PROTRUSION}
+    inside = np.where(painted[crossing[:,0]],crossing[:,0],crossing[:,1])
+    outside = np.where(painted[crossing[:,0]],crossing[:,1],crossing[:,0])
+    boundary = .5 * (v[inside] + v[outside])
+    directions = normalize(v[outside] - v[inside])
+    boundary_kd = kdtree(boundary)
+    result, ratios = [], []
+    for i,d in enumerate(base):
+        if boundary_kd.find(d.c)[2] > 1.5*d.rmax:
+            result.append(d); continue
+        outline = _outline(d.harm)[::6]*d.r
+        q = np.array(d.c)+outline[:,:1]*np.array(d.ax)+outline[:,1:]*np.array(d.ay)
+        near = [j for _c,j,_dist in centres.find_range(d.c,d.rmax+max_radius)
+                if j != i and base[j].n.dot(d.n) > .5]
+        if shapes.covers(near,q).all():
+            result.append(d); continue
+        # A local fit to the authored paint boundary, not the outward tip of
+        # the old lobe. Keep facing directions together at corners/creases.
+        neighbours = boundary_kd.find_n(d.c,6)
+        first = neighbours[0][1]
+        ids = np.array([j for _c,j,_dist in neighbours if directions[j]@directions[first] > .5])
+        distance = np.linalg.norm(boundary[ids]-np.array(d.c),axis=1)
+        weights = 1 / np.maximum(distance,.01)**2; weights /= weights.sum()
+        origin = weights@boundary[ids]
+        outward = weights@directions[ids]
+        normal = np.array(d.n)
+        outward -= normal*(outward@normal)
+        if np.linalg.norm(outward)<1e-6:
+            result.append(d);continue
+        outward /= np.linalg.norm(outward)
+        child=copy.copy(d)
+        child.r *= EDGE_SCALE; child.rmax *= EDGE_SCALE
+        ring=_outline(child.harm)*child.r
+        offsets=ring[:,:1]*np.array(child.ax)+ring[:,1:]*np.array(child.ay)
+        projection=offsets@outward
+        width=float(np.ptp(projection))
+        # Set the outermost tip one quarter-width outside the boundary; all
+        # remaining width is tucked inside. Retain the original shape/tone.
+        wanted=PROTRUSION*width-float(projection.max())
+        at=np.array(d.c)+outward*(wanted-(np.array(d.c)-origin)@outward)
+        accepted=False
+        for _ in range(5):
+            on,n,_face,_distance=host.find_nearest(Vector(at))
+            if on is None or n.dot(d.n)<.2:break
+            child.c=on
+            error=wanted-(np.array(on)-origin)@outward
+            if abs(error)<.00025:
+                accepted=True;break
+            at=np.array(on)+outward*error
+        if not accepted:
+            result.append(d);continue
+        ratios.append(float(((np.array(child.c)-origin)@outward+projection.max())/width))
+        result.append(child)
+    report={"changed_dabs":len(ratios),"base_dabs":len(base),"edge_scale":EDGE_SCALE,"protrusion":PROTRUSION,
+            "measured_min":min(ratios,default=0),"measured_max":max(ratios,default=0)}
+    assert len(result)==len(base)  # no new specks, rings or additional dabs
+    return (v,t,hull,painted,tval,[result,*layers[1:]],strays),report
+
+
+def _paint_growth_raw(co, tri, host_matrix, stamps, p):
+    """Undisplaced paint and its tone field. Independent of mound volume."""
     rng = random.Random(p.seed)
     centres, snormals = stamps_world(stamps, host_matrix)
     radii = stamps.radius.astype(np.float64)
@@ -623,9 +704,53 @@ def grow(co, tri, host_matrix, stamps, p):
             w = smoothstep(1.0, 1.0 - 0.01 / np.maximum(rr, 1e-6), u)
             cur = tval[idx]
             tval[idx] = np.where(np.isnan(cur), d.t, cur + (d.t - np.nan_to_num(cur)) * w)
+    return v, t, hull, painted, tval, layers, strays
+
+
+def _pack_paint(v, t, hull, painted, tval, layers, strays):
+    rows = [(*d.c, *d.n, *d.ax, *d.ay, d.r, d.rmax, d.k, d.t, d.h,
+             *(x for harmonic in d.harm for x in harmonic), *d.tone) for layer in layers for d in layer]
+    return dict(v=v, t=t, hull=hull, painted=painted, tval=tval,
+                dabs=np.asarray(rows, dtype=np.float64).reshape(-1, 26),
+                offsets=np.cumsum([0] + [len(layer) for layer in layers]),
+                strays=np.asarray(strays, dtype=np.float64).reshape(-1, 3))
+
+
+def _unpack_paint(data):
+    layers = []
+    for start, end in zip(data["offsets"][:-1], data["offsets"][1:]):
+        layer = []
+        for row in data["dabs"][start:end]:
+            d = Dab.__new__(Dab)
+            d.c, d.n, d.ax, d.ay = (Vector(row[i:i+3]) for i in (0, 3, 6, 9))
+            d.r, d.rmax, d.k, d.t, d.h = float(row[12]), float(row[13]), int(row[14]), float(row[15]), float(row[16])
+            d.harm = tuple((float(row[i]), float(row[i+1])) for i in (17, 19, 21))
+            d.tone = tuple(float(x) for x in row[23:26])
+            layer.append(d)
+        layers.append(layer)
+    return (data["v"], data["t"], data["hull"], data["painted"], data["tval"], layers, list(data["strays"]))
+
+
+def grow(co, tri, host_matrix, stamps, p):
+    """Grow paint once, then shape it. Persistent paint reuse survives workers."""
+    if not has_paint(stamps) or len(tri) == 0:
+        return None
+    digest = paint_cache.key(co, tri, np.asarray(host_matrix), stamps, p, FINISH_PARAMS)
+    cached = paint_cache.read(digest)
+    if cached is None:
+        painted_data = _paint_growth(co, tri, host_matrix, stamps, p)
+        if painted_data is None:
+            return None
+        paint_cache.write(digest, _pack_paint(*painted_data))
+    else:
+        painted_data = _unpack_paint(cached)
+        print("[moss] paint growth reused", flush=True)
+    v, t, hull, painted, tval, layers, strays = painted_data
+    g, kd = _Graph(v, t), kdtree(v)
+    res = max(p.resolution, 0.004)
     if p.kind == "TEXTURE":
         return _grown_decal(co, tri, host_matrix, v, t, hull, g, kd, tval, layers)
-    bvh = BVHTree.FromPolygons([tuple(x) for x in co], [tuple(x) for x in tri.tolist()])
+    bvh = BVHTree.FromPolygons(co.tolist(), tri.tolist())
     mound = _mound(p, v, t, hull, tval, layers, strays, res, g, painted, bvh)
     if mound is None:
         return None
@@ -640,6 +765,8 @@ def _mound(p, v, t, hull, tval, layers, strays, res, g, painted, bvh):
     outline of the dark base, rounded over at its lip and tucked under it to
     the rock. Returns (vertices, triangles, lip) in the world, `lip` marking
     the vertices of the rounded edge (the rounding and the skirt), or None."""
+    # Volume changes only the broad geometry, never the dab growth or palette.
+    p = replace(p, floor=p.floor * p.volume, lift=p.lift * p.volume)
     base = layers[0]
     printed = p.edge_kind == "PRINT"
     # A printed edge: the mesh runs `apron` past the outline, which the print
@@ -670,6 +797,14 @@ def _mound(p, v, t, hull, tval, layers, strays, res, g, painted, bvh):
         if painted[comp].all():
             s[comp] = 1e-4
             pin[comp] = 1.0
+    if p.solid:
+        # Packing gaps smaller than a mesh edge can be invisible to the above
+        # component test. The paint, not the dab packing, owns the interior.
+        # Erode by one graph ring so interpolation cannot fill an authored
+        # erasure or replace the dabs' organic outer boundary.
+        interior = painted & ~g._border(painted)
+        pin[interior] = 1.0
+        s[interior] = np.maximum(s[interior], 1e-4)
     # The tone's height is blurred here, over the rock refined evenly to
     # `resolution`, and carried onto the finer edge by interpolation: blurred
     # over the edge's own fine triangles, its tone steps stood as centimetre
@@ -1053,7 +1188,7 @@ def _grown_decal(co, tri, host_matrix, v, t, hull, g, kd, tval, layers):
     m_remap = np.full(len(v), -1, np.int64)
     m_remap[used] = np.arange(len(used))
     mv, mt = v[used] + hull[used] * DECAL_LIFT, m_remap[mt]
-    bvh = BVHTree.FromPolygons([tuple(x) for x in co], [tuple(x) for x in tri.tolist()])
+    bvh = BVHTree.FromPolygons(co.tolist(), tri.tolist())
     return Grown(mv, mt, layers, bvh, kd, tval, np.array(host_matrix, dtype=np.float64))
 
 
@@ -1087,6 +1222,12 @@ def finish(grown, p, decimate):
         target = p.mound_density * (area_in + APRON_DENSITY * (area - area_in))
         ratio = min(1.0, max(0.005, target / max(len(mt), 1)))
         attrs = [pin, sheet_n[:, 0], sheet_n[:, 1], sheet_n[:, 2], pile]
+        # Add support only where a smooth edge bows visibly away from its
+        # chord. Simplification alone cannot round a coarse source crown.
+        if p.adaptive_mesh:
+            mv, mt, attrs = _refine_curvature(mv, mt, attrs, 0.002)
+        reference = (mv, mt)
+        ratio = min(1.0, max(0.005, target / max(len(mt), 1)))
         if ratio < 1.0:
             # The open edge stays where the cut put it: collapsing the apron
             # freely chained the collapses, and the open edge came 6 cm INSIDE
@@ -1094,22 +1235,32 @@ def finish(grown, p, decimate):
             # prices a vertex out (6 mm in), so what still moved goes back
             # onto the ring the cut made. The apron is never seen.
             ring = _open_edges(mv, mt)
-            # Keep the crease and a ring of its neighbours: otherwise a run
-            # of individually legal collapses chords across the junction,
-            # and the clearance pass folds the long triangles as it lifts them.
-            keep = _boundary(mt, len(mv)) | _crease_vertices(mv, mt)
-            mv, mt, attrs = decimate(mv, mt, ratio, attrs, keep)
+            # Judge the surface we keep, rather than locking whole rings of
+            # vertices around every crease. Such locks concentrate collapse
+            # elsewhere and can flatten a crown despite a large mesh budget.
+            if p.adaptive_mesh:
+                mv, mt, attrs = _simplify_surface(mv, mt, ratio, attrs, decimate,
+                                                 max(0.002, min(0.005, p.resolution * 0.04)))
+            else:
+                keep = _boundary(mt, len(mv)) | _crease_vertices(mv, mt)
+                mv, mt, attrs = decimate(mv, mt, ratio, attrs, keep)
             _snap_to_ring(mv, _boundary(mt, len(mv)), ring)
-            mt, flipped = _flip_folds(mv, mt, (grown.vertices, grown.triangles))
+            mt, flipped = _flip_folds(mv, mt, reference)
             if DEBUG:
                 print("[moss.debug] decimate: %d folded edges flipped" % flipped)
         # On the rock, never in it, triangle interiors included (`_clear_of_rock`:
         # the sheet sags through a convex crease, the collapse chords long
         # triangles under facet edges, and the rock poked through; Tris,
         # 2026-10-10).
-        clear = 0.5 * p.floor
+        clear = 0.5 * p.floor * p.volume
         rv, _rn, rt = grown.rock
-        mv, mt, attrs, lifted, split, in_rock, _weld = _clear_of_rock(mv, mt, attrs, _RockDistance(rv, rt), clear)
+        rock = _RockDistance(rv, rt)
+        mv, mt, attrs, lifted, split, in_rock, _weld = _clear_of_rock(mv, mt, attrs, rock, clear)
+        # Clearance alone cannot repair a sheet folded over itself. Fair the
+        # inverted patches after all displacement/simplification, before UVs.
+        # The pass preserves triangle clearance, so no later lift can fold
+        # these repaired patches again.
+        mv = _fair_folded_patches(mv, mt, normalize(np.stack(attrs[1:4], 1)), rock, clear)
         if DEBUG:
             print("[moss.debug] clear of the rock: %d vertices lifted, %d edges split, %.1f cm2 still in it; pinhole mark %d vertices before, %.2f max / %d over %.2f after" % (
                 lifted, split, in_rock * 1e4, int((pin > 0.5).sum()), float(attrs[0].max()), int((attrs[0] > PIN_FILL).sum()), PIN_FILL))
@@ -1431,6 +1582,174 @@ def _relax(q, rest, nrm, pin, e, passes, eps, radius=None, tri=None, obstacle=No
     return q
 
 
+FAIR_PASSES = 48  # bounded local relaxation; no change to the mesh budget
+FOLD_AREA_EPS = 1e-12  # m²: signed double-area tolerance for collapsed slivers
+
+
+def _fair_folded_patches(v, t, sheet_n, rock, clear):
+    """Relax inverted patches with a fixed two-ring boundary and rock obstacle.
+
+    Thin source strips can fold during draping/pile displacement without an
+    individual triangle passing through zero area. Flipping diagonals and
+    clearing the rock leave those pinches intact. The carried sheet normals
+    identify the inverted faces independently of the folded mesh's normals.
+    Only their two-ring neighbourhood moves; attributes remain attached to
+    the same vertices and the print is baked afterwards.
+
+    Each step refuses both new inversions and triangle/rock intersections.
+    A vertex-only obstacle followed by another clearance pass is insufficient:
+    lifting the resulting chords creates new folds at the patch boundary.
+    """
+    if not len(t):
+        return v
+    guide = sheet_n[t].mean(1)
+
+    def orientation(points, triangles, reference):
+        cross = np.cross(points[triangles[:, 1]] - points[triangles[:, 0]],
+                         points[triangles[:, 2]] - points[triangles[:, 0]])
+        return (cross * reference).sum(1)
+
+    bad = orientation(v, t, guide) < -FOLD_AREA_EPS
+    if not bad.any():
+        return v
+    active = np.zeros(len(v), bool)
+    active[np.unique(t[bad])] = True
+    for _ in range(2):
+        active[np.unique(t[active[t].any(1)])] = True
+    active &= ~_boundary(t, len(v))
+    ids = np.flatnonzero(active)
+    if not len(ids):
+        return v
+    touched = active[t].any(1)
+    patch, reference = t[touched], guide[touched]
+    used, local = np.unique(patch, return_inverse=True)
+    local = local.reshape(-1, 3)
+    # Existing unresolved rock contacts remain the clearance pass's report.
+    # They must not prevent unrelated repair regions from progressing.
+    already_meets = _meets_rock(v[used], local, rock)
+    edges = _Graph(v, t).edges
+    a, b = edges.T
+    degree = np.maximum(np.bincount(edges.ravel(), minlength=len(v)), 1)
+    v = v.copy()
+    for _ in range(FAIR_PASSES):
+        _tick()
+        average = np.stack([np.bincount(a, v[b, k], len(v)) + np.bincount(b, v[a, k], len(v))
+                            for k in range(3)], 1) / degree[:, None]
+        candidate = v.copy()
+        candidate[ids] = 0.5 * v[ids] + 0.5 * average[ids]
+        for i in ids:
+            distance, on, out = rock.query(candidate[i])
+            if on is not None and distance < clear:
+                candidate[i] = on + out * clear
+        good = orientation(v, patch, reference) >= -FOLD_AREA_EPS
+        check = np.arange(len(patch))
+        for attempt in range(32):  # bounded backtracking, independent of host size
+            faces = patch[check]
+            vertices, indices = np.unique(faces, return_inverse=True)
+            invalid = good[check] & (orientation(candidate, faces, reference[check]) < -FOLD_AREA_EPS)
+            invalid |= _meets_rock(candidate[vertices], indices.reshape(-1, 3), rock) & ~already_meets[check]
+            if not invalid.any():
+                break
+            held = np.unique(faces[invalid])
+            previous = candidate[held].copy()
+            candidate[held] = 0.5 * (candidate[held] + v[held]) if attempt < 16 else v[held]
+            moved = held[(candidate[held] != previous).any(1)]
+            if not len(moved):
+                # Numerical contact can persist even after all proposed motion
+                # is withdrawn. Preserve the last validated state.
+                candidate = v
+                break
+            # Only these corners changed since the preceding validation.
+            # Everything else was already accepted, so rebuilding its BVH on
+            # every retry made a small crease pay for the entire repair patch.
+            touched_vertices = np.zeros(len(v), bool)
+            touched_vertices[moved] = True
+            check = np.flatnonzero(touched_vertices[patch].any(1))
+        else:
+            # Keep the last validated state if a pathological patch stalls.
+            break
+        if np.array_equal(candidate, v):
+            # A fully withdrawn step is a fixed point: another identical
+            # pass cannot repair it, and used to repeat the same BVH work.
+            break
+        v = candidate
+    if DEBUG:
+        remaining = int((orientation(v, t, guide) < -FOLD_AREA_EPS).sum())
+        print(f"[moss.debug] fair folds: {int(bad.sum())} -> {remaining}; {len(ids)} local vertices")
+    return v
+
+
+def _refine_curvature(v, t, attrs, tolerance):
+    """One conforming split of curved edges, using cubic PN edge midpoints.
+
+    Flat triangles cost nothing. Preserve the open boundary and exclude sharp
+    opposing normals: those need the existing clearance/fold handling, not a
+    smooth patch stretched across a crease. All original vertices stay put.
+    """
+    n = vertex_normals(v, t)
+    edges = mesh_edges(t)
+    a, b = edges.T
+    d = v[b] - v[a]
+    offset = (n[b] * (d * n[b]).sum(1)[:, None]
+              - n[a] * (d * n[a]).sum(1)[:, None]) / 8.0
+    boundary = _boundary(t, len(v))
+    chosen = (~boundary[edges].any(1)
+              & ((n[a] * n[b]).sum(1) > 0.5)
+              & (np.linalg.norm(offset, axis=1) > tolerance))
+    if not chosen.any():
+        return v, t, attrs
+    v, t, attrs, new, _kept = _split_edges(v, t, attrs, edges[chosen])
+    target = v.copy()
+    target[new] += offset[chosen]
+    v, _held = _untangle(v, target, t)
+    return v, t, attrs
+
+
+def _simplify_surface(v, t, ratio, attrs, decimate, tolerance):
+    """Distribute collapses by quadric error, bounded by sampled surface error.
+
+    Lock only the outer boundary. Verify both directions (source vertices
+    against the result, result face centres against the source) so peaks are
+    not lost and chords do not cut across hollows. The density is the starting
+    budget; increase it only until the shape fits, then bisect the bracket.
+    Eight bounded trials; the unchanged source is the safe upper bound.
+    """
+    boundary = _boundary(t, len(v))
+    reference = BVHTree.FromPolygons(v.tolist(), t.tolist())
+    best = (v, t, attrs)
+    lower, upper = 0.0, 1.0
+    accepted = False
+    for _ in range(8):
+        _tick()
+        candidate = decimate(v, t, ratio, attrs, boundary)
+        q, faces, _carried = candidate
+        surface = BVHTree.FromPolygons(q.tolist(), faces.tolist())
+        fits = True
+        for points, target in ((v, surface), (q[faces].mean(1), reference)):
+            for i, point in enumerate(points):
+                if i % 4096 == 0:
+                    _tick()
+                hit = target.find_nearest(Vector(point))
+                if hit[0] is None or hit[3] > tolerance:
+                    fits = False
+                    break
+            if not fits:
+                break
+        if fits:
+            best, upper, accepted = candidate, ratio, True
+        else:
+            lower = ratio
+        if upper - lower < 0.025:
+            break
+        # The unchanged source is already a valid upper bound. When doubling
+        # reaches it, search the remaining bracket instead of immediately
+        # returning the full mesh (especially costly on large decorations).
+        ratio = (lower + upper) * 0.5 if accepted or ratio * 2.0 >= upper else ratio * 2.0
+    if DEBUG:
+        print(f"[moss.debug] surface budget: {len(t)} -> {len(best[1])} triangles; error <= {tolerance * 1000:.1f} mm", flush=True)
+    return best
+
+
 CREASE_ANGLE = 30.0  # degrees between neighbouring faces of the grown mound
 
 
@@ -1473,7 +1792,7 @@ def _flip_folds(v, t, mound):
     them a flip from right (2026-10-10). No vertex moves, so what the
     vertices carry stays theirs. Returns (triangles, edges flipped)."""
     fv, ft = mound
-    bvh = BVHTree.FromPolygons([tuple(x) for x in fv], [tuple(x) for x in ft.tolist()])
+    bvh = BVHTree.FromPolygons(fv.tolist(), ft.tolist())
     fn = normalize(np.cross(fv[ft[:, 1]] - fv[ft[:, 0]], fv[ft[:, 2]] - fv[ft[:, 0]]))
 
     def under(x):
@@ -1611,7 +1930,7 @@ class _Shell:
 
     def __init__(self, co, tri):
         self.co, self.tri = co, tri
-        self.bvh = BVHTree.FromPolygons([tuple(x) for x in co], [tuple(x) for x in tri.tolist()])
+        self.bvh = BVHTree.FromPolygons(co.tolist(), tri.tolist())
         self.lo, self.hi = co.min(0), co.max(0)
         a, b, c = co[tri[:, 0]], co[tri[:, 1]], co[tri[:, 2]]
         self.fn = normalize(np.cross(b - a, c - a))
@@ -1930,7 +2249,7 @@ def _clear_of_rock(v, t, attrs, rock, clear, weld=None):
 
 def _meets_rock(v, t, sdf):
     """Which triangles of the mesh meet a triangle of the rock (BVHTree.overlap: exact triangle pairs)."""
-    mound = BVHTree.FromPolygons([tuple(x) for x in v], [tuple(x) for x in t.tolist()])
+    mound = BVHTree.FromPolygons(v.tolist(), t.tolist())
     bad = np.zeros(len(t), bool)
     for sh in sdf.shells:
         for i, _j in mound.overlap(sh.bvh):
@@ -2216,7 +2535,7 @@ def _strays(p, g, v, hull, kd, base):
     than a quarter of `dab_min`, so each is a cushion of its own. Drawn from
     their own random stream, so the growth inside is the same with or without
     them. Returns their centres."""
-    if p.strays <= 0.0 or p.stray_reach <= 0.0 or not base:
+    if p.solid or p.strays <= 0.0 or p.stray_reach <= 0.0 or not base:
         return []
     rng = random.Random(p.seed * 7919 + 1)
     out = -_union_field(base, v, hull, p.stray_reach)
@@ -2412,6 +2731,10 @@ def _print(mv, mt, layers, p, swatch=False, pin=None, sheet_n=None, pile=None):
     sheet = np.zeros((size, size, 3))
     piled = np.zeros((size, size))
     valid = np.zeros((size, size), bool)
+    # Each chart's gutter extrapolates its nearest triangle. Repeating the
+    # nearest interior texel clamps the signed-distance field at chart seams,
+    # so the two UV copies of a shared edge can cut at different places.
+    nearest = np.full((size, size), np.inf)
     for f in range(len(mt)):
         if not f % 4096:
             _tick()
@@ -2419,59 +2742,41 @@ def _print(mv, mt, layers, p, swatch=False, pin=None, sheet_n=None, pile=None):
         den = (by_ - cy) * (ax_ - cx) + (cx - bx) * (ay_ - cy)
         if abs(den) < 1e-12:
             continue
-        x0 = int(math.floor(min(ax_, bx, cx)))
-        y0 = int(math.floor(min(ay_, by_, cy)))
-        x1 = int(math.ceil(max(ax_, bx, cx)))
-        y1 = int(math.ceil(max(ay_, by_, cy)))
+        chart_lo = place[chart[f]]
+        chart_hi = chart_lo + wh[chart[f]]
+        x0 = max(int(chart_lo[0]), int(math.floor(min(ax_, bx, cx))) - pad)
+        y0 = max(int(chart_lo[1]), int(math.floor(min(ay_, by_, cy))) - pad)
+        x1 = min(int(chart_hi[0]), int(math.ceil(max(ax_, bx, cx))) + pad)
+        y1 = min(int(chart_hi[1]), int(math.ceil(max(ay_, by_, cy))) + pad)
         ys, xs = np.mgrid[y0:y1, x0:x1]
         tx, ty = xs + 0.5, ys + 0.5
         l1 = ((by_ - cy) * (tx - cx) + (cx - bx) * (ty - cy)) / den
         l2 = ((cy - ay_) * (tx - cx) + (ax_ - cx) * (ty - cy)) / den
         lam = np.stack([l1, l2, 1 - l1 - l2], -1)
-        inside = (lam >= -1e-6).all(-1)
-        if not inside.any():
-            # A triangle thinner than a texel holds no texel centre: it gets
-            # the texel under its centre, else its atlas box was filled from
-            # whatever chart lay beside it, a streak across the moss (the
-            # slivers the open edge's snap and the chord splits leave, 2026-10-10).
-            cx_, cy_ = int(min(max(px_uv[f][:, 0].mean(), 0), size - 1)), int(min(max(px_uv[f][:, 1].mean(), 0), size - 1))
-            inside = (ys == cy_) & (xs == cx_)
-            lam = np.full(inside.shape + (3,), 1.0 / 3.0)
-            if not inside.any():
-                continue
-        lam = lam[inside]
-        yy_, xx_ = ys[inside], xs[inside]
+        interior = (lam >= -1e-6).all(-1)
+        distance = np.full(tx.shape, np.inf)
+        for a,b in ((0,1),(1,2),(2,0)):
+            aa,bb = px_uv[f,a],px_uv[f,b]
+            delta = bb-aa
+            along = np.clip(((tx-aa[0])*delta[0]+(ty-aa[1])*delta[1])/max(float(delta@delta),1e-20),0,1)
+            distance = np.minimum(distance,(tx-aa[0]-along*delta[0])**2+(ty-aa[1]-along*delta[1])**2)
+        distance[interior] = 0
+        use = (distance <= pad*pad) & (distance < nearest[ys,xs])
+        if not use.any():
+            continue
+        lam = lam[use]
+        yy_, xx_ = ys[use], xs[use]
+        nearest[yy_,xx_] = distance[use]
         pos[yy_, xx_] = lam @ mv[mt[f]]
         nrm[yy_, xx_] = lam @ vn[mt[f]]
         if pin is not None:
-            pinned[yy_, xx_] = lam @ pin[mt[f]]
+            pinned[yy_, xx_] = np.clip(lam @ pin[mt[f]],0,1)
         if sheet_n is not None:
             sheet[yy_, xx_] = lam @ sheet_n[mt[f]]
         if pile is not None:
-            piled[yy_, xx_] = lam @ pile[mt[f]]
+            piled[yy_, xx_] = np.maximum(0,lam @ pile[mt[f]])
         valid[yy_, xx_] = True
-    # the gutter: every chart grown by `pad` texels from its own edge, so filtering
-    # and the first mips at a chart's border read the chart's colour
-    # (Each new texel copies its neighbour's texel directly: rolling the whole
-    # position and normal images per direction was a second of a build.)
-    for _ in range(pad):
-        grow = np.zeros_like(valid)
-        ty, tx, sy, sx = [], [], [], []
-        for dy, dx in ((0, 1), (0, -1), (1, 0), (-1, 0)):
-            sh_valid = np.roll(valid, (dy, dx), axis=(0, 1))
-            yy_, xx_ = np.nonzero(sh_valid & ~valid & ~grow)
-            ty.append(yy_)
-            tx.append(xx_)
-            sy.append((yy_ - dy) % size)
-            sx.append((xx_ - dx) % size)
-            grow[yy_, xx_] = True
-        ty, tx, sy, sx = (np.concatenate(a) for a in (ty, tx, sy, sx))
-        pos[ty, tx] = pos[sy, sx]
-        nrm[ty, tx] = nrm[sy, sx]
-        pinned[ty, tx] = pinned[sy, sx]
-        sheet[ty, tx] = sheet[sy, sx]
-        piled[ty, tx] = piled[sy, sx]
-        valid |= grow
+    del nearest
     yy, xx = np.nonzero(valid)
     tp, tn = pos[yy, xx], normalize(nrm[yy, xx])
     hash_ = _TexelHash(tp, p) if len(tp) else None
@@ -2486,7 +2791,7 @@ def _print(mv, mt, layers, p, swatch=False, pin=None, sheet_n=None, pile=None):
         # each texel's foot on the sheet, where the dabs and their outlines are
         tsn = normalize(sheet[yy, xx]) if sheet_n is not None else tn
         foot = tp - tsn * piled[yy, xx][:, None] if pile is not None else tp
-        sd = outline_texels(layers[0], p, foot, tsn, None, pinned[yy, xx] if pin is not None else None, texel)
+        sd = outline_texels(layers[0], p, foot, tsn, None, pinned[yy, xx] if pin is not None else None, texel, raster=(yy, xx, size))
         img[yy, xx, 3] = np.clip(0.5 + sd / (2.0 * SDF_RANGE), 0.0, 1.0)
     else:
         img[yy, xx, 3] = 1.0
@@ -2863,10 +3168,60 @@ def _enclosed(pts, nrm, near_dabs):
     return out
 
 
-def outline_texels(base, p, tp, tn, hash_=None, pinned=None, texel=None):
+def _surface_outline_distance(tp, tn, field, inside, raster, texel):
+    """Re-distance the coverage contour on the texels' actual sheet.
+
+    A dab's outline lives in its tangent plane. On a curved host its sampled
+    arc can be centimetres from the place where projected coverage ends, or
+    be discarded as covered by a neighbour. Signing that unrelated distance
+    creates binary alpha steps. March the coverage field here instead, with
+    sub-texel crossings, then measure to those surface segments. Hole-fill
+    coverage is included, so buried dab edges cannot become interior lips.
+    """
+    yy, xx, size = raster
+    ids = np.full((size, size), -1, dtype=np.int32)
+    ids[yy, xx] = np.arange(len(tp))
+    # Triangulated marching squares: both halves share the same interpolated
+    # diagonal crossing. Reject atlas neighbours that are not sheet neighbours.
+    mask = np.zeros((size, size), bool)
+    mask[yy, xx] = inside
+    mixed = ((mask[:-1, :-1] != mask[:-1, 1:]) | (mask[:-1, :-1] != mask[1:, 1:]) |
+             (mask[:-1, :-1] != mask[1:, :-1]))
+    neighbours = (ids[:-1, :-1], ids[:-1, 1:], ids[1:, 1:], ids[1:, :-1])
+    for cell in neighbours:
+        mixed &= cell >= 0
+    corners = np.stack([cell[mixed] for cell in neighbours], axis=1)
+    if not len(corners):
+        return np.where(inside, SDF_RANGE, -SDF_RANGE)
+    neighbours = np.roll(corners, -1, axis=1)
+    continuous = (np.linalg.norm(tp[corners] - tp[neighbours], axis=2) < 3 * texel).all(1)
+    continuous &= ((tn[corners] * tn[neighbours]).sum(2) > 0.5).all(1)
+    corners = corners[continuous]
+    triangles = np.concatenate([corners[:, [0, 1, 2]], corners[:, [0, 2, 3]]])
+    signs = inside[triangles]
+    triangles = triangles[signs.any(1) & ~signs.all(1)]
+    # Filled pinholes retain the coverage decision; they have no contour in
+    # their interior. Raw radial values locate ordinary dab edges sub-texel.
+    magnitude = np.where(np.isfinite(field), np.maximum(np.abs(field), 1e-12), SDF_RANGE)
+    a = triangles[:, [0, 1, 2]]
+    b = triangles[:, [1, 2, 0]]
+    cross = inside[a] != inside[b]
+    a, b = a[cross], b[cross]
+    along = magnitude[a] / (magnitude[a] + magnitude[b])
+    points = tp[a] + along[:, None] * (tp[b] - tp[a])
+    normal = normalize(tn[triangles].mean(1))
+    segments = np.concatenate([points.reshape(-1, 6), normal], axis=1)
+    distance = native.moss_contour_distance(tp, tn, segments, SDF_RANGE)
+    return np.where(inside, distance, -distance)
+
+
+def outline_texels(base, p, tp, tn, hash_=None, pinned=None, texel=None, raster=None):
     """A printed edge: the signed distance (m, positive inside) from every texel
     to the outline of the union of the `base` dabs, clipped to SDF_RANGE each
-    side. Not the dabs' own field (`_union_field`, which is each dab's
+    side. The print supplies `raster`: coverage is evaluated on this sheet,
+    and `_surface_outline_distance` reconstructs its contour on that same
+    surface. Arbitrary point probes without a raster retain the sampled-dab
+    distance below. Not the dabs' own field (`_union_field`, which is each dab's
     distance to its own outline, so it dips to nothing at every edge between
     overlapping dabs and in every pinhole of the packing): the outlines are
     sampled OUTLINE_STEP apart, the samples inside another dab or facing a
@@ -2931,6 +3286,34 @@ def outline_texels(base, p, tp, tn, hash_=None, pinned=None, texel=None):
                 out[i].append(d)
         return out
 
+    # ---- the texels: the field's sign (a pinhole's texels inside)
+    field = np.full(len(tp), -np.inf)
+    for d in base:
+        sel, pts, _h = slab(d, reach_pin)
+        if len(sel) == 0:
+            continue
+        u, rr = d.u(pts)
+        field[sel] = np.maximum(field[sel], rr * (1.0 - u))
+    inside = field >= 0.0
+    if pinned is not None:
+        # A coarse triangle's interpolated fill mark is only a candidate.
+        # Near a perimeter it can extend beyond every dab and print that
+        # triangle's straight edge into the silhouette. Fill only a gap
+        # surrounded by nearby dabs; preserve the analytic outside outline.
+        fill = np.flatnonzero(~inside & (pinned > PIN_FILL))
+        if len(fill):
+            fill_reach = max(reach_pin, p.resolution)
+            enclosed = _enclosed(tp[fill], tn[fill], facing_near(tp[fill], tn[fill], fill_reach))
+            inside[fill[enclosed]] = True
+    gap = np.nonzero(~inside & (field > -reach_pin))[0]
+    if len(gap):
+        inside[gap[_enclosed(tp[gap], tn[gap], facing_near(tp[gap], tn[gap], reach_pin))]] = True
+    if DEBUG:
+        print("[moss.debug] outline: texels inside %d of %d (%d by the mesh's fill, %d surrounded)" % (
+            int(inside.sum()), len(tp), int(((field < 0.0) & (pinned > PIN_FILL)).sum()) if pinned is not None else 0, int((inside[gap]).sum()) if len(gap) else 0))
+    if raster is not None:
+        return _surface_outline_distance(tp, tn, field, inside, raster, texel)
+
     # ---- the outline: each dab's, sampled, where no other dab covers it
     samples = []  # (dab, its kept samples (S, 3))
     shapes = _Shapes(base)
@@ -2952,23 +3335,6 @@ def outline_texels(base, p, tp, tn, hash_=None, pinned=None, texel=None):
     sn = np.concatenate([np.tile(np.asarray(d.n), (len(q), 1)) for d, q in samples])
     # a sample facing a pinhole is no outline: one surrounded by dabs
     keep = ~_enclosed(sp, sn, facing_near(sp, sn, reach_pin))
-    # ---- the texels: the field's sign (a pinhole's texels inside)
-    field = np.full(len(tp), -np.inf)
-    for d in base:
-        sel, pts, _h = slab(d, reach_pin)
-        if len(sel) == 0:
-            continue
-        u, rr = d.u(pts)
-        field[sel] = np.maximum(field[sel], rr * (1.0 - u))
-    inside = field >= 0.0
-    if pinned is not None:
-        inside |= pinned > PIN_FILL
-    gap = np.nonzero(~inside & (field > -reach_pin))[0]
-    if len(gap):
-        inside[gap[_enclosed(tp[gap], tn[gap], facing_near(tp[gap], tn[gap], reach_pin))]] = True
-    if DEBUG:
-        print("[moss.debug] outline: texels inside %d of %d (%d by the mesh's fill, %d surrounded)" % (
-            int(inside.sum()), len(tp), int(((field < 0.0) & (pinned > PIN_FILL)).sum()) if pinned is not None else 0, int((inside[gap]).sum()) if len(gap) else 0))
     # A sample is an outline only where the moss ends: one with no texel
     # OUTSIDE within OUTLINE_LOOK of it (in its dab's plane, within the slab)
     # is dropped. Across a crease the dabs of the two faces do not overlap in
@@ -2986,8 +3352,7 @@ def outline_texels(base, p, tp, tn, hash_=None, pinned=None, texel=None):
             txy = np.stack([rel @ ax, rel @ ay], 1)
             rq = q - cc
             sxy = np.stack([rq @ ax, rq @ ay], 1)
-            near = ((sxy[:, None, :] - txy[None, :, :]) ** 2).sum(-1) < look * look
-            keep[at : at + len(q)] &= (near & ~inside[sel][None, :]).any(1)
+            keep[at : at + len(q)] &= native.moss_near2(sxy, txy[~inside[sel]], look)
         else:
             keep[at : at + len(q)] = False
         at += len(q)
@@ -3012,10 +3377,7 @@ def outline_texels(base, p, tp, tn, hash_=None, pinned=None, texel=None):
         dn = np.asarray(d.n)
         flat = (tn[sel] @ dn) > COPLANAR
         pts = pts - np.outer(np.where(flat, h, 0.0), dn)
-        step = max(1, int(3_000_000 // max(len(q), 1)))
-        for a in range(0, len(pts), step):
-            dd = np.sqrt(((pts[a : a + step, None, :] - q[None, :, :]) ** 2).sum(-1)).min(1)
-            np.minimum.at(dist, sel[a : a + step], dd)
+        np.minimum.at(dist, sel, native.moss_distance3(pts, q))
     dist = np.minimum(dist, SDF_RANGE)
     return np.where(inside, dist, -dist)
 

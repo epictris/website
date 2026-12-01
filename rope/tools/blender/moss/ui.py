@@ -68,6 +68,7 @@ class MOSS_PT_main(bpy.types.Panel):
                 box.label(text="Painted into the rock on export", icon="TEXTURE")
             col = box.column(align=True)
             col.prop(s, "detail", slider=True)
+            col.prop(s, "solid")
             if s.detail != 1.0:
                 col.label(text=f"Dabs {s.dab_min / s.detail * 100:.1f}-{s.dab_max / s.detail * 100:.1f} cm at this detail")
             if s.kind == "MOUND" and ob.get("moss_built_kind") == "TEXTURE":
@@ -128,6 +129,8 @@ class MOSS_PT_quality(_Sub, bpy.types.Panel):
         s = ops.active_moss(context).moss
         col = layout.column(align=True)
         col.prop(s, "mound_density")
+        if s.edge_kind == "PRINT":
+            col.prop(s, "adaptive_mesh")
         if s.triangles and s.area > 0:
             col.label(text=f"{s.triangles:,} tris, {s.triangles / s.area:,.0f} / m²")
         col = layout.column(align=True)
@@ -168,7 +171,7 @@ class MOSS_PT_height(_Sub, bpy.types.Panel):
 
     def draw(self, context):
         s = ops.active_moss(context).moss
-        _grid(self.layout, s, ("floor", "lift", "up_floor", "height_blur", "rim", "drape"))
+        _grid(self.layout, s, ("volume", "floor", "lift", "up_floor", "height_blur", "rim", "drape"))
 
 
 class MOSS_PT_emission(_Sub, bpy.types.Panel):
@@ -200,7 +203,8 @@ class MOSS_PT_edge(_Sub, bpy.types.Panel):
                     col.label(text=f"{s.in_rock * 1e4:.1f} cm\u00b2 of moss in the rock", icon="ERROR")
             else:
                 _grid(self.layout, s, ("edge_round", "overhang", "edge_detail"))
-        _grid(self.layout, s, ("strays", "stray_reach"))
+        if not s.solid:
+            _grid(self.layout, s, ("strays", "stray_reach"))
 
 
 class MOSS_PT_grass(_Sub, bpy.types.Panel):

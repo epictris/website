@@ -151,6 +151,7 @@ export function levelStoredFiles(raw: LevelSource, controller?: string): StoredF
   // leaf cards or, deep enough behind the plane, the clump cards.
   const grown = new Set<string>();
   for (const { node } of lookNodes(data.tree ?? [])) if (node.type === "Decoration3D" && !node.disabled && isGrown(node.kind)) grown.add(node.kind);
+  if (lookNodes(data.tree ?? []).some(({ node }) => node.type === "Decoration3D" && !node.disabled && node.kind === "moss")) add(RAW_ASSETS["moss-normal"]);
   if (grown.has("fern") || grown.has("vine")) add(RAW_ASSETS["foliage-atlas"]);
   if (grown.has("ivy")) {
     add(RAW_ASSETS["ivy-cutout-atlas"]);

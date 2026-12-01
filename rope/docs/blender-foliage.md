@@ -196,7 +196,7 @@ Then `Fronds` (how many it tries to fit; a tight spot fits fewer), `Length`, `Dr
 A **hanging vine** has `Length`, `Leaf Size`, `Leaf Gap`, `Stem Radius`, `Cling` (how long it holds to the rock over a steep side or an overhang before it lets go and hangs), `Bend` (how softly a hanging stem turns down), `Leaf Spread`, `Variation` and `Natural Leaves` (gravity droop, curved blades, colour and size by age; off is karin's earlier flat look), and the leaves it picks from: 14 painted watercolour leaves, which keep their own colours, and 24 brush silhouettes, which are white and take a green; **Painted**, **Silhouettes** and **All** choose a whole set, and each leaf is a toggle with its thumbnail.
 The defaults are the vines karin placed in the river (`ball.json` on her branch: about a metre long, 10 cm leaves 14 cm apart); her generator's own defaults (3.4 m, 24 cm leaves) were not what she used.
 
-Both kinds have **Colour**: `Paint Tint` (how far a painted piece's own colours move toward the chosen greens, keeping its painted light and dark) and the six **Greens** a plant is tinted from.
+Both kinds have **Colour**: `Paint Tint` (a painted piece takes the chosen green's colour, keeping its painted light and dark; the tint is how far its brightness moves from the paint's to the green's) and the six **Greens** a plant is tinted from.
 Ages walk along the greens from dark to light: a vine's leaves darken toward its root and freshen toward its tip, a fern's outer, older fronds are darker.
 
 ## Glow flora (2026-11-14)

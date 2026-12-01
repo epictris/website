@@ -39,12 +39,30 @@ export interface ClipboardPayload extends LevelTree {
   [CLIPBOARD_KEY]: number;
 }
 
+// A copy of DECORATIONS alone says so (since 2026-12-01). Its fragment still
+// carries the rock they grew on, as every fragment carries what its nodes sit
+// in, but a paste of it stands copies of the decorations on the rock under the
+// pointer instead of grafting that rock in beside the old one.
+export const DECORATIONS_KEY = "rope-clipboard-decorations";
+
 // What a copy of `items` writes: the fragment of the tree they are, in pixels.
-export function writeClipboard(model: EdModel, items: readonly EdItem[]): string {
+// `decorations`: the items are placed decorations, and a paste puts them on a
+// rock (`isDecorationCopy`).
+export function writeClipboard(model: EdModel, items: readonly EdItem[], decorations = false): string {
   const nodes = new Set(items.map((i) => i.node));
   const fragment = scaleLevelTree(toTree(model, (id) => nodes.has(id)), PIXELS_PER_METER);
   const { meta: _m, environment: _e, camera: _c, fogMasked: _f, ...rest } = fragment;
-  return JSON.stringify({ [CLIPBOARD_KEY]: CLIPBOARD_VERSION, ...rest });
+  return JSON.stringify({ [CLIPBOARD_KEY]: CLIPBOARD_VERSION, ...(decorations ? { [DECORATIONS_KEY]: true } : {}), ...rest });
+}
+
+// Whether a payload is a copy of decorations alone.
+export function isDecorationCopy(text: string): boolean {
+  try {
+    const parsed = JSON.parse(text) as unknown;
+    return typeof parsed === "object" && parsed !== null && (parsed as Record<string, unknown>)[DECORATIONS_KEY] === true;
+  } catch {
+    return false;
+  }
 }
 
 // A pasted payload as the model it describes, in metres: what the editor
@@ -59,7 +77,7 @@ export function readClipboard(text: string): EdModel | null {
   if (typeof parsed !== "object" || parsed === null) return null;
   const payload = parsed as Record<string, unknown>;
   const version = payload[CLIPBOARD_KEY];
-  const { [CLIPBOARD_KEY]: _v, player: _spawn, meta: _meta, environment: _env, camera: _camera, ...rest } = payload;
+  const { [CLIPBOARD_KEY]: _v, [DECORATIONS_KEY]: _d, player: _spawn, meta: _meta, environment: _env, camera: _camera, ...rest } = payload;
   let tree: LevelTree;
   if (version === CLIPBOARD_VERSION && isLevelTree(rest)) {
     tree = { ...(rest as unknown as LevelTree), format: TREE_FORMAT };

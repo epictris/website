@@ -87,8 +87,10 @@ The palette is a list of sRGB colours (`settings.palette`, `["#2c4f25", ...]`), 
 Until one is set it is the add-on's six greens (`SHADES` in `library.ts`, which the add-on picked from with its `shades` toggles), so a plant with no palette grows exactly as before.
 The palette is the game's own field: the add-on has no property for it, so `decoration_schema_export.py` declares it in `GAME_FIELDS`, and the parity checks turn a case's `shades` mask into the palette it means (`shadesPalette`).
 
-**Paint Tint** is how far a leaf moves from its paint toward its palette colour: each channel is scaled by the ratio that takes the piece's average paint to the colour, so the paint's light and dark survive.
-At 0.6 (the default) a little of the paint's own green stays; at 1 the leaves take the palette's colours, which is what a non-green plant (violet ferns, blue sprigs) wants.
+A leaf's colour is always its palette colour: each channel of the painted piece is scaled by the ratio that takes the piece's average paint to that colour, so the paint's light and dark survive (`tint` in `library.ts`).
+**Paint Tint** is only how bright: at 1 the leaf is exactly as bright as its palette colour, at 0 as bright as the paint, between them in between (linear luminance), so 0.6, the default, lifts the add-on's dark greens toward the brighter paint as it always did.
+Until 2026-12-01 Paint Tint mixed the paint's own colour back in, not just its brightness: 40% of the painted green at 0.6, which outweighed a dark violet palette and grew olive and grey-blue ferns instead of violet ones; the default green ferns shifted a little (slightly bluer, as the greens are) when it changed, and the add-on (`library.py` `tint`) changed with it, so the parity checks still compare like with like.
+**Brightness** multiplies every colour of the plant, the stems and crown too (1, the default, changes nothing); it is the game's own field (`GAME_FIELDS`), which the parity checks give the add-on's 1.
 The stems keep their painted greens and browns.
 
 The ivy's leaf atlas is white, so its Colour section (three tones that patch across the carpet, the crown and shade colours) dyes it entirely; it has no palette.

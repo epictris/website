@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Moss · material study</title>
+<style>
+* { box-sizing: border-box } body { margin: 0; overflow: hidden; background: #f3efe6; color: #293c29; font: 14px system-ui, sans-serif } canvas { display: block }
+header { position: absolute; top: 34px; left: 40px; pointer-events: none } .eyebrow { font-size: 11px; letter-spacing: .2em; text-transform: uppercase; opacity: .6 } h1 { font: 44px Georgia, serif; margin: 9px 0 } header p { margin: 0; opacity: .65 }
+aside { position: absolute; right: 28px; top: 32px; width: 202px; padding: 20px; border: 1px solid #53633a24; border-radius: 12px; background: #faf8f1df; backdrop-filter: blur(12px) } label { display: flex; align-items: center; gap: 9px; margin: 14px 0; font-size: 13px } input { accent-color: #65872e } button { cursor: pointer; border: 1px solid #677b4b55; border-radius: 5px; background: transparent; padding: 7px 10px; color: inherit; margin: 4px 3px 0 0 }
+footer { position: absolute; bottom: 28px; left: 40px; right: 28px; display: flex; justify-content: space-between; align-items: end; pointer-events: none; font-size: 12px; line-height: 1.7; color: #56624e } #stats { text-align: right; font-variant-numeric: tabular-nums }
+</style></head><body>
+<header><div class="eyebrow">Real-time material study / 01</div><h1>A softer kind of moss.</h1><p>Layered brush marks · darker edges · lighter crowns</p></header>
+<aside><div class="eyebrow">Explore the layers</div>
+<label><input id="detail" type="checkbox" checked>Stepped paint</label>
+<label style="display:block">Color steps <input id="steps" aria-label="Color steps" type="range" min="3" max="7" step="1" value="6" style="width:100%;margin-top:8px"></label>
+<label style="display:block">Brush size <input id="scale" aria-label="Brush size" type="range" min="0.6" max="1.8" step="0.1" value="1" style="width:100%;margin-top:8px"></label>
+<label><input id="fringe" type="checkbox" checked>Fuzzy tufts</label>
+<label><input id="plants" type="checkbox" checked>Grass & flowers</label>
+<label><input id="wire" type="checkbox">Wireframe</label>
+<button id="hero">Overview</button><button id="close">Close-up</button></aside>
+<footer><div>Drag to orbit · scroll to zoom<br>Live WebGL prototype · shared textures · no shell layers</div><div id="stats"></div></footer>
+<script type="module" src="/scene.js"></script></body></html>

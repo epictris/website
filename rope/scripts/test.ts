@@ -72,6 +72,7 @@ const steps: Step[] = [
   { name: "rolling texture", cmd: ["bun", "run", "scripts/test-rolling-texture.ts"] },
   { name: "sound layer projects", cmd: ["bun", "run", "scripts/test-layer-project.ts"] },
   { name: "formations", cmd: ["bun", "run", "scripts/test-formations.ts"] },
+  { name: "moss patches", cmd: ["bun", "run", "scripts/test-moss-patches.ts"] },
   { name: "foliage", cmd: ["bun", "run", "scripts/test-foliage.ts"] },
   { name: "sculpt", cmd: ["bun", "run", "scripts/test-sculpt.ts"] },
   { name: "split join", cmd: ["bun", "run", "scripts/test-split-join.ts"] },

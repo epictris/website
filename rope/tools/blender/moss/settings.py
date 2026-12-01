@@ -88,6 +88,8 @@ class MossSettings(bpy.types.PropertyGroup):
                                            "exported (Blender shows them on a decal that is not exported)", 1)],
         description="Grow a mound of moss, or only paint its colour onto the rock")
     seed: IntProperty(name="Seed", default=0, min=0, update=_changed)
+    solid: BoolProperty(name="Continuous Moss", default=_D.solid, update=_changed,
+                        description="Keep the painted interior solid and omit detached stray clumps; preserve the painted outer edge and erased areas")
     detail: FloatProperty(name="Detail", default=1.0, min=0.1, max=1.0, update=_changed,
                           description="How fine the moss is grown: at 0.5 the dabs and texels are twice as big and a "
                                       "build takes about a quarter of the time. Where the colours fall is kept. "
@@ -121,7 +123,9 @@ class MossSettings(bpy.types.PropertyGroup):
     emission_threshold: FloatProperty(name="Glow Threshold", default=0.65, min=0.0, max=0.99,
                                        description="Only tones above this fraction of Dark to Light glow; the dark rim stays matte", update=_emission_changed)
 
-    floor: _length("Floor", _D.floor, 0.0, 0.05, "How proud of the rock the darkest moss stands, away from the rim")
+    volume: FloatProperty(name="Volume", default=_D.volume, min=0.1, soft_max=3.0, update=_changed,
+                          description="Multiply the broad mound's thickness without changing its painted pattern; 1 is the original volume")
+    floor: _length("Floor", _D.floor, 0.0, 0.05, "How proud of the rock the darkest moss stands, away from the rim, before Volume")
     lift: _length("Lift", _D.lift, 0.0, 0.3, "How much prouder the lightest moss stands than the darkest: the lighter, the taller")
     up_floor: _factor("Wall Share", _D.up_floor, "The share of its height moss keeps on a wall (a full pile on a wall faces the ground)")
     height_blur: _length("Height Blur", _D.height_blur, 0.0, 0.2, "How far the height is smoothed, so blotches are pillows, not terraces")
@@ -159,8 +163,12 @@ class MossSettings(bpy.types.PropertyGroup):
     # Quality: what build.finish reads (build.FINISH_PARAMS), so a change here
     # remakes the mesh and the print from the last growth, without growing again.
     mound_density: FloatProperty(name="Triangles / m²", default=_D.mound_density, min=50.0, soft_max=20000.0,
-                                 description="Poly count: the mound is decimated to this many triangles per square metre "
-                                             "(at most what Resolution gives)", update=_changed)
+                                 description="Triangle budget per square metre. Preserve Curves may retain extra "
+                                             "vertices where curvature needs them", update=_changed)
+    adaptive_mesh: BoolProperty(name="Preserve Curves", default=_D.adaptive_mesh,
+                               description="Round coarse bends and allocate triangles by shape error. Can reduce blockiness "
+                                           "with fewer triangles on small patches, but complex patches can take longer and use more geometry",
+                               update=_changed)
     texel: _length("Texel Size", _D.texel, 0.0003, 0.02, "Texture quality: the size of a texel of the print in the world; smaller is sharper")
     # The item's number is the size, so a file from when this was an int keeps its value.
     max_texture: EnumProperty(name="Max Texture", default=str(_D.max_texture),

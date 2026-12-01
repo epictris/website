@@ -113,7 +113,11 @@ export class DecorationController {
   // Whether a stroke paints or erases is the button's, not the brush's: the
   // left paints, the right erases (2026-11-26; before, a Paint / Erase toggle).
   painting: { itemId: number; radius: number; palette?: boolean } | null = null;
-  private drag: { mode: "move" | "paint"; itemId: number; last: THREE.Vector3 | null; erase?: boolean } | null = null;
+  // A stroke of the brush under way. A placed decoration is never moved by a
+  // press on its rock, only by its gizmo or G (2026-12-01: a click meant to
+  // select something else stood a selected fern wherever it landed, on
+  // another rock's face or buried in this one's).
+  private drag: { itemId: number; last: THREE.Vector3 | null; erase?: boolean } | null = null;
   // What the paint covers, drawn over the rock while the brush is on.
   readonly preview = new THREE.Group();
   // What the preview was last built for; null means stale, build again. Not
@@ -168,11 +172,12 @@ export class DecorationController {
     return model.items.filter((i) => i.object === "decoration" && kids.has(i.node));
   }
 
-  // The formation item a gesture now would land on: the one being placed on,
-  // painted on, or the selected decoration's.
-  target(selected: readonly EdItem[]): number | null {
+  // The formation item a gesture now would land on: the one being placed on
+  // or painted on.
+  target(): number | null {
     if (this.placing) return this.placing.formationId;
-    return this.selectedTarget(selected);
+    const d = this.painting ? this.item(this.painting.itemId) : null;
+    return d ? (this.formationOf(d)?.id ?? null) : null;
   }
 
   // Whether the next press may land on any generated rock (the palette's
@@ -201,11 +206,6 @@ export class DecorationController {
     this.previewKey = null;
     this.syncPreview();
     this.host.rebuildInspector();
-  }
-
-  private selectedTarget(selected: readonly EdItem[]): number | null {
-    const d = this.painting ? this.item(this.painting.itemId) : selected.length === 1 && selected[0]!.object === "decoration" ? selected[0]! : null;
-    return d ? (this.formationOf(d)?.id ?? null) : null;
   }
 
   // --- requests and results ---------------------------------------------------
@@ -405,7 +405,7 @@ export class DecorationController {
   // it was a decoration's. The right button is the paint brush's eraser on
   // the rock it paints, and nothing else: off the rock, or with no brush, it
   // navigates as it always has.
-  press(hit: SurfaceHit | null, selected: readonly EdItem[], erase = false): boolean {
+  press(hit: SurfaceHit | null, erase = false): boolean {
     if (erase && !this.brush) return false;
     // A press OFF the rock leaves placing or painting and is then an ordinary
     // click (it selects what it lands on), as a click away from a tool is in
@@ -427,7 +427,8 @@ export class DecorationController {
       if (palette && isPainted(kind)) {
         // The patch under the brush, or the rock's own; the stroke takes in
         // any other it reaches (`stroke`).
-        const existing = this.patchesUnder(f, kind, this.stampAt(f, hit, this.radius, erase), undefined, material)[0] ?? this.paintedOn(f, kind, material);
+        const existing = this.patchesUnder(f, kind, this.stampAt(f, hit, this.radius, erase), undefined, material)[0]
+          ?? (kind === "moss" ? null : this.paintedOn(f, kind, material));
         // An eraser on a rock with none of this paint has nothing to do.
         if (!existing && erase) return true;
         if (existing) {
@@ -447,7 +448,7 @@ export class DecorationController {
         }
         this.session.add(d.id);
         this.painting = { itemId: d.id, radius: this.radius, palette: true };
-        this.drag = { mode: "paint", itemId: d.id, last: null, erase };
+        this.drag = { itemId: d.id, last: null, erase };
         this.stroke(d, hit);
         return true;
       }
@@ -461,7 +462,7 @@ export class DecorationController {
       if (isPainted(kind)) {
         this.before.set(item.id, null);
         this.painting = { itemId: item.id, radius: this.radius };
-        this.drag = { mode: "paint", itemId: item.id, last: null, erase: false };
+        this.drag = { itemId: item.id, last: null, erase: false };
         this.stroke(item, hit);
       } else if (!isProcedural(kind)) this.grow(item);
       return true;
@@ -474,15 +475,8 @@ export class DecorationController {
       }
       this.touch(d);
       this.host.beginAction();
-      this.drag = { mode: "paint", itemId: d.id, last: null, erase };
+      this.drag = { itemId: d.id, last: null, erase };
       this.stroke(d, hit);
-      return true;
-    }
-    const d = selected.length === 1 && selected[0]!.object === "decoration" && !isPainted(selected[0]!.decoration!.kind) ? selected[0]! : null;
-    if (d && hit && hit.itemId === this.formationOf(d)?.id) {
-      this.host.beginAction();
-      this.drag = { mode: "move", itemId: d.id, last: null };
-      this.moveTo(d, hit);
       return true;
     }
     return false;
@@ -496,11 +490,10 @@ export class DecorationController {
     const g = this.drag;
     const d = g ? this.item(g.itemId) : null;
     if (!g || !d || !hit || hit.itemId !== this.formationOf(d)?.id) return;
-    if (g.mode === "move") this.moveTo(d, hit);
-    else this.stroke(d, hit);
+    this.stroke(d, hit);
   }
 
-  // A button let go: the drag it began ends (the left's paint or move, the
+  // A button let go: the stroke it began ends (the left's paint, the
   // right's erase), and nothing grows yet. A painted decoration grows on Enter
   // (`apply`), so several strokes, with the view moved between them, wait on
   // one growth rather than each on its own. True when it was the drag's.
@@ -619,44 +612,66 @@ export class DecorationController {
     // face that was clicked, turned as it is.
     const local = toFormation(f, hit.point, hit.normal);
     const onRock = { p: v3(local.p), n: v3(local.n.normalize()) };
-    const model = this.host.model();
-    const taken = new Set(model.items.flatMap((i) => (i.decoration ? [i.decoration.id] : [])));
-    let id = "";
-    do id = `${kind}-${Math.floor(Math.random() * 36 ** 5).toString(36)}`; while (taken.has(id));
-    const decoration: EdDecoration = {
-      id,
+    this.host.beginAction();
+    const item = this.addOn(f, {
+      id: this.freshId(kind),
       kind,
       formation: f.formation!.id,
       onRock,
       ...(isProcedural(kind) ? proceduralStart() : { seed: Math.floor(Math.random() * 100000) }),
       ...(isPainted(kind) ? { strokes: [] } : {}),
       ...(kind === "material" && material ? { settings: { material } } : {}),
-    };
+    });
+    if (select) this.host.select([item.id]);
+    return item;
+  }
+
+  // PASTE: copies of placed decorations (`sources`, each with where it stood
+  // in the world when it was copied) stood on `f`'s rock, the first where
+  // `hit` is and the rest as far from it as they were from the first, each
+  // landed on the rock (`landOnRock`). A copy keeps its kind, seed, settings,
+  // turn and size, so it grows as the one copied did; only its place and its
+  // id are its own. Selected, as a paste is.
+  paste(f: EdItem, hit: SurfaceHit, sources: readonly { decoration: EdDecoration; world: THREE.Vector3 }[]): void {
+    if (!sources.length || !f.formation?.built) return;
+    const rock = rockOf(f, () => {});
+    const first = toFormation(f, hit.point, hit.normal);
+    const n = v3(first.n.normalize());
     this.host.beginAction();
+    const items = sources.map((src) => {
+      const at = hit.point.clone().add(src.world.clone().sub(sources[0]!.world));
+      const p = at.equals(hit.point) ? first.p : toFormation(f, at, hit.normal).p;
+      const onRock = at.equals(hit.point) || !rock ? { p: v3(p), n } : landOnRock(rock, { p: v3(p), n });
+      const { lost: _l, ...rest } = src.decoration;
+      return this.addOn(f, { ...rest, id: this.freshId(rest.kind), formation: f.formation!.id, onRock });
+    });
+    this.host.select(items.map((i) => i.id));
+  }
+
+  // An id for a new decoration of `kind` no decoration in the level has.
+  private freshId(kind: DecorationKind): string {
+    const taken = new Set(this.host.model().items.flatMap((i) => (i.decoration ? [i.decoration.id] : [])));
+    let id = "";
+    do id = `${kind}-${Math.floor(Math.random() * 36 ** 5).toString(36)}`; while (taken.has(id));
+    return id;
+  }
+
+  // `decoration` added to the level as a child of the rock it grows on, `f`,
+  // its id its node's.
+  private addOn(f: EdItem, decoration: EdDecoration): EdItem {
     const item: EdItem = {
       ...f,
       id: newBodyId(),
       object: "decoration",
-      pos: markPos(f, onRock),
+      pos: markPos(f, decoration.onRock),
       rot: 0,
       shape: { kind: "rect", w: 0.15, h: 0.15 },
       formation: null,
       decoration,
     };
-    // A child of the rock it grows on, its id its node's.
-    addItem(model, item, f.node, undefined, undefined, id);
+    addItem(this.host.model(), item, f.node, undefined, undefined, decoration.id);
     this.host.markDirty();
-    if (select) this.host.select([item.id]);
     return item;
-  }
-
-  // A placed decoration dragged along its rock: it stands where the pointer
-  // meets the rock, every frame, on that face.
-  private moveTo(d: EdItem, hit: SurfaceHit): void {
-    const f = this.formationOf(d);
-    if (!f || !d.decoration) return;
-    const local = toFormation(f, hit.point, hit.normal);
-    this.standAt(d, f, { p: v3(local.p), n: v3(local.n.normalize()) });
   }
 
   // A placed decoration stood at `onRock` (a point of its rock, in the
@@ -807,7 +822,7 @@ export class DecorationController {
   // The brush a press would paint with now: the one that is on, or the one an
   // armed painted kind starts; erasing while a right drag is.
   get brush(): { radius: number; erase: boolean } | null {
-    const erase = this.drag?.mode === "paint" && !!this.drag.erase;
+    const erase = !!this.drag?.erase;
     if (this.painting) return { radius: this.painting.radius, erase };
     if (this.placing && isPainted(this.placing.kind)) return { radius: this.radius, erase };
     return null;
@@ -902,8 +917,8 @@ export class DecorationController {
           ? "Painted onto the rock, and grown as it is painted."
           : "Painted onto the rock, grown again whenever the paint or the rock changes."
         : isProcedural(kind)
-          ? "Placed on the rock and dragged along it; drawn by the game as a bouncy mushroom is, with nothing to grow, and bounces nothing."
-          : "Placed on the rock and dragged along it; grown where it stands, again as its parameters change."));
+          ? "Placed on the rock and moved over it by its gizmo or G; drawn by the game as a bouncy mushroom is, with nothing to grow, and bounces nothing."
+          : "Placed on the rock and moved over it by its gizmo or G; grown where it stands, again as its parameters change."));
     }
     parent.appendChild(adds);
   }
