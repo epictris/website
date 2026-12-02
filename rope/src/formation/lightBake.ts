@@ -45,7 +45,9 @@
 // or glow plant lights the bake and a fern's leaves shade it.
 
 import * as THREE from "three";
-import { isMover, type LevelBodyData, type LevelSource } from "../level/levelFormat";
+import { DEFAULT_FOG_FALLOFF, DEFAULT_SHELTER_FRONT, isMover, type EnvironmentData, type FogRegionData, type LevelBodyData, type LevelSource, type ShelterData } from "../level/levelFormat";
+import { DEFAULT_SUN_COLOR, DEFAULT_SUN_INTENSITY, FOG_REFERENCE_DISTANCE, regionAirOf, skyInputs } from "../render3d/environment";
+import { placedOutline } from "../render3d/shelterCover";
 import { normalizeLevelData, scaleNormalized } from "../level/levelFormat";
 import { PX } from "../engine/units";
 import { formationDataOf, isBodyNode, lookNodes, poseOfFrame, type DecorationNode, type FormationNode, type LevelNode, type ModelNode } from "../level/nodes";
@@ -73,6 +75,10 @@ import { FORMATION_STORE, LIGHT_FILE } from "./store";
 // it was taken out the same day, a Final baked only the faces the light
 // reached). 5: every glowing mesh lights the bake simplified
 // (light_bake.py `simplify_emitters`).
+// Not bumped for the baked sun (2026-12-01): the shelters, the fog and the
+// sun are the manifest's own (`LightBakeManifest.shelters`, `fog`, `sun`), so
+// a level that has them names a new bake by its hash, and a level that has
+// none bakes as it did; a bump would only stop every bake on disk being drawn.
 export const LIGHT_BAKE_VERSION = 5;
 
 // A bake's QUALITY, chosen per bake in the editor: a quick one to iterate
@@ -183,12 +189,64 @@ export interface LightBakeLamp {
   range: number;
 }
 
+// THE BAKED SUN (docs/lighting-and-surfaces.md, "The baked sun"): behind a
+// shelter's outline the game draws no live sun (render3d/shelterSun.ts) and
+// the bake lights with it instead, through the rock, the shelters' walls and
+// the fog's air, so a cave lit through openings in its roof takes the
+// daylight the openings let in, dimmed by the air it crosses on the way down.
+// Three's world, metres.
+export interface LightBakeSun {
+  // The direction the light travels, unit length (the authored sunX/Y/Z in
+  // three's frame, as `skyInputs` takes it before turning it round).
+  direction: [number, number, number];
+  // Linear RGB, as three reads the authored colour.
+  color: [number, number, number];
+  // Three's directional intensity: the irradiance on a face square to it,
+  // which a Cycles sun lamp's strength is too.
+  intensity: number;
+}
+
+// A shelter's wall as the game builds it (shelterCover.ts `wallOf`): its
+// placed outline on the plane, extruded SHELTER_THICKNESS toward the camera
+// from `front`.
+export interface LightBakeShelter {
+  outline: [number, number][];
+  front: number;
+}
+
+// A fog region's air as a medium the light crosses (sun_bake.py
+// `fog_sigma`). Its pose and shape are the level's (metres, y down), as the
+// shader reads them (fogRegions.ts). `sigma` is its extinction in 1/m: the
+// Beer-Lambert medium that is as opaque at FOG_REFERENCE_DISTANCE as the
+// region's own fog law (`fogDensity`), 1 - exp(-(density d)^2), is there:
+// sigma = density^2 * FOG_REFERENCE_DISTANCE. The game's fog is an
+// exponential-squared law in the distance from the camera, which no medium
+// is; this is the medium that agrees with it at the distance it was authored
+// for.
+export interface LightBakeFog {
+  x: number;
+  y: number;
+  rot: number;
+  // Half width and half height, or the radius twice for a circle.
+  hw: number;
+  hh: number;
+  circle: boolean;
+  falloff: number;
+  sigma: number;
+}
+
 export interface LightBakeManifest {
   version: number;
   pieces: LightBakePiece[];
   // The baked lights, in tree order; absent when there are none, so a level
   // with none names the bake it always did.
   lamps?: LightBakeLamp[];
+  // The shelters' walls, the fog's air and the sun baked behind the
+  // shelters; each absent when the level has none (the sun: no shelter, or
+  // no sun).
+  shelters?: LightBakeShelter[];
+  fog?: LightBakeFog[];
+  sun?: LightBakeSun;
 }
 
 // Metres a baked light's position is rounded to.
@@ -234,6 +292,19 @@ export interface LightBakeField {
 }
 export const LIGHT_FIELD_FILE = "field.bin";
 
+// The sun in the air behind the shelters (sun_bake.py `shaft_volume`): how
+// much of the sun reaches each point of the box, past the rock and through
+// the air, one byte a sample (0..255 for 0..1), x fastest, then y, then z.
+// What the game's shafts are lit by (render3d/lightShafts.ts).
+export interface LightBakeSunVolume {
+  version: 1;
+  min: [number, number, number];
+  max: [number, number, number];
+  size: [number, number, number];
+  file: string;
+}
+export const LIGHT_SUN_FILE = "sun.bin";
+
 // What `light.json` in the store holds.
 export interface LightBakeResult {
   version: number;
@@ -243,6 +314,9 @@ export interface LightBakeResult {
   // The probe field's grid (`BakedFieldData` without its coefficients, which
   // are `file`, little-endian float32), or null when nothing glows.
   field: LightBakeField | null;
+  // The sun in the air behind the shelters, where the bake baked one and any
+  // air there sees it; absent otherwise.
+  sun?: LightBakeSunVolume;
   // How many emitting meshes the bake found, and how long it took.
   emitters: number;
   seconds: number;
@@ -388,7 +462,55 @@ export function lightBakeManifest(raw: LevelSource): LightBakeManifest {
       lamps.push(bakedLamp(p.node.id, data, new THREE.Vector3(0, 0, objectDepth(data.z, DEFAULT_LIGHT_Z)).applyMatrix4(world)));
     }
   }
-  return { version: LIGHT_BAKE_VERSION, pieces, ...(lamps.length ? { lamps } : {}) };
+  const shelters = (data.shelters ?? []).map(bakedShelter).filter((x): x is LightBakeShelter => x !== null);
+  const fog = (data.fogRegions ?? []).map((r) => bakedFog(r, data.environment)).filter((f) => f.sigma > 0);
+  const sun = shelters.length ? bakedSun(data.environment) : null;
+  return {
+    version: LIGHT_BAKE_VERSION,
+    pieces,
+    ...(lamps.length ? { lamps } : {}),
+    ...(shelters.length ? { shelters } : {}),
+    ...(fog.length ? { fog } : {}),
+    ...(sun ? { sun } : {}),
+  };
+}
+
+// Numbers a bake is keyed by, rounded so the same level worked out twice
+// names the same bake.
+const round6 = (v: number): number => roundTo(v, 1e-6);
+
+function bakedShelter(s: ShelterData): LightBakeShelter | null {
+  const outline = placedOutline(s);
+  if (!outline) return null;
+  return { outline: outline.map((p) => [round6(p.x), round6(p.y)]), front: round6(s.front ?? DEFAULT_SHELTER_FRONT) };
+}
+
+function bakedFog(r: FogRegionData, env: EnvironmentData | undefined): LightBakeFog {
+  const { density } = regionAirOf(r, env);
+  const circle = r.shape.kind === "circle";
+  return {
+    x: round6(r.x),
+    y: round6(r.y),
+    rot: round6(r.rot),
+    hw: round6(r.shape.kind === "circle" ? r.shape.r : r.shape.w / 2),
+    hh: round6(r.shape.kind === "circle" ? r.shape.r : r.shape.h / 2),
+    circle,
+    falloff: round6(Math.max(0, r.falloff ?? DEFAULT_FOG_FALLOFF)),
+    sigma: round6(density * density * FOG_REFERENCE_DISTANCE),
+  };
+}
+
+function bakedSun(env: EnvironmentData | undefined): LightBakeSun | null {
+  const intensity = env?.sunIntensity ?? DEFAULT_SUN_INTENSITY;
+  if (!(intensity > 0)) return null;
+  // `skyInputs`' direction before it is turned round: the way the light goes.
+  const d = skyInputs(env).sunDir.clone().negate();
+  const c = new THREE.Color(env?.sunColor ?? DEFAULT_SUN_COLOR);
+  return {
+    direction: [round6(d.x), round6(d.y), round6(d.z)],
+    color: [round6(c.r), round6(c.g), round6(c.b)],
+    intensity: round6(intensity),
+  };
 }
 
 // A body that will not be where it was baked.

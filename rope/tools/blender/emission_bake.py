@@ -70,6 +70,10 @@ def field_grid(objects, scene):
             continue
         corners = [ob.matrix_world @ Vector(c) for c in ob.bound_box]
         points.extend((c.x, c.z, -c.y) for c in corners)
+    if not points and "game_probe_min" in scene and "game_probe_max" in scene:
+        # Nothing glows but the box was given (light_bake.py: round the baked
+        # lamps and the sun's lit air).
+        points = [tuple(scene["game_probe_min"]), tuple(scene["game_probe_max"])]
     if not points:
         return None
     p = np.asarray(points)
@@ -104,6 +108,60 @@ def select(objects):
         ob.hide_set(False)
         ob.select_set(True)
     bpy.context.view_layer.objects.active = objects[0]
+
+
+class SunOnly:
+    """Within it, the bake's only light is the level's sun (light_bake.py,
+    sun_bake.py `add_sun`): the sun lamp lit, every baked lamp hidden, every
+    emitter's emission held at zero (it still occludes and bounces). Outside
+    it, the other way round: the sun hidden, as every lamp but the baked ones
+    is in this bake."""
+
+    def __init__(self, scene, sources):
+        self.scene = scene
+        self.sources = sources
+        self.undo = []
+
+    def __enter__(self):
+        for ob in self.scene.objects:
+            if ob.type != "LIGHT":
+                continue
+            if ob.get("game_baked_sun") or ob.get("game_baked_lamp"):
+                self.undo.append(("hide", ob, ob.hide_render))
+                ob.hide_render = not ob.get("game_baked_sun")
+        for mat in {m for ob in self.sources for m in ob.data.materials if m and m.node_tree}:
+            nt = mat.node_tree
+            for node in list(nt.nodes):
+                key = "Emission Strength" if node.type == "BSDF_PRINCIPLED" else "Strength" if node.type == "EMISSION" else None
+                if key is None:
+                    continue
+                socket = node.inputs[key]
+                if socket.is_linked:
+                    link = socket.links[0]
+                    zero = nt.nodes.new("ShaderNodeMath")
+                    zero.operation = "MULTIPLY"
+                    zero.inputs[1].default_value = 0.0
+                    source = link.from_socket
+                    nt.links.new(source, zero.inputs[0])
+                    nt.links.new(zero.outputs[0], socket)
+                    self.undo.append(("link", nt, socket, source, zero))
+                else:
+                    self.undo.append(("value", socket, socket.default_value))
+                    socket.default_value = 0.0
+        return self
+
+    def __exit__(self, *exc):
+        for entry in reversed(self.undo):
+            if entry[0] == "hide":
+                entry[1].hide_render = entry[2]
+            elif entry[0] == "link":
+                _, nt, socket, source, zero = entry
+                nt.links.new(source, socket)
+                nt.nodes.remove(zero)
+            else:
+                entry[1].default_value = entry[2]
+        self.undo.clear()
+        return False
 
 
 def target(mat, image, uv=UV):
@@ -366,6 +424,10 @@ def fibonacci_directions(count):
 # rays it casts first meet the back of a face: DDGI's probe classification.
 INSIDE_BACKFACE_SHARE = .25
 VALIDITY_RAYS = 32
+# Rocks the sun pass bakes at once: each holds three float maps beside its
+# lightmap while it is worked on (a 2048 map is 64 MB a map), and numpy
+# copies of four of them.
+SUN_BATCH = 4
 
 
 def probes_inside(solids, positions):
@@ -433,12 +495,16 @@ def dilate(coefficients, valid, dims, passes=8):
     return c.reshape(coefficients.shape)
 
 
-def bake_field(objects, scene, solids=None, log=print):
+def bake_field(objects, scene, solids=None, log=print, sun=None):
     """The probe field over the emitters (`field_grid`): each probe the
     irradiance of 48 tiny diffuse cards facing every way, projected onto nine
     SH coefficients. With `solids` (closed meshes), a probe inside one is not
-    baked but filled from its neighbours. Its coefficients come back as a
-    float32 array (`version`, `min`, `max`, `size` beside them)."""
+    baked but filled from its neighbours. With `sun` (`bake`'s), the cards are
+    baked again with the sun alone, and each probe takes the share of that the
+    bake carries where it stands (sun_bake.py `shelter_mask`), dimmed by the
+    air toward the sky, and the sunlit air's light on each card. Its
+    coefficients come back as a float32 array (`version`, `min`, `max`,
+    `size` beside them)."""
     grid = field_grid(objects, scene)
     if grid is None:
         return None
@@ -517,7 +583,42 @@ def bake_field(objects, scene, solids=None, log=print):
             rgba = read()
         if not np.all(rgba[:, 3] > 0):
             raise RuntimeError("Probe bake left unwritten samples; refusing to export an empty lighting field")
-        pixels = rgba[:, :3]
+        pixels = rgba[:, :3].copy()
+        if sun is not None:
+            import sun_bake
+            share = sun_bake.shelter_mask(positions, sun["shelters"])
+            if (share > 0).any():
+                sun_started = time.monotonic()
+                # Cleared first, so an unwritten re-bake reads as one rather
+                # than as the emitters' light a second time.
+                image.pixels.foreach_set(np.zeros(width * height * 4, np.float32))
+                with SunOnly(scene, sun["sources"]):
+                    diffuse_bake([ob])
+                rgba = read()
+                if not np.all(rgba[:, 3] > 0) and scene.cycles.device != "CPU":
+                    log("emission lighting: the probes' sun bake left samples unwritten on the GPU; again on the CPU")
+                    scene.cycles.device = "CPU"
+                    with SunOnly(scene, sun["sources"]):
+                        diffuse_bake([ob])
+                    rgba = read()
+                if not np.all(rgba[:, 3] > 0):
+                    raise RuntimeError("the probes' sun bake left unwritten samples")
+                lit = rgba[:, :3]
+                # Less what the air between the probe and the sky takes.
+                taken = share.copy()
+                taken[share > 0] *= sun_bake.fog_transmittance(positions[share > 0], sun.get("toward", (0, 1, 0)), sun.get("fog", []))
+                pixels += lit * np.repeat(taken, count)[:, None]
+                log(f"emission timing: probe cards in the sun {time.monotonic()-sun_started:.1f}s "
+                    f"({int((share > 0).sum())} probes take it)")
+            air = sun.get("air")
+            if air is not None:
+                # The lit air's light on each card, wherever the probe is:
+                # the cards face `directions`, which are the faces' normals.
+                air_started = time.monotonic()
+                glow, _ = sun_bake.air_irradiance(positions, directions, air.tree, air.air, sun_bake.position_seeds(positions))
+                pixels = (pixels.reshape(-1, count, 3) + glow[:, :, None]
+                          * (np.asarray(sun["light"], np.float32) / math.pi)[None, None]).reshape(-1, 3)
+                log(f"emission timing: probes in the lit air {time.monotonic()-air_started:.1f}s ({len(positions)} probes)")
         if not np.isfinite(pixels).all():
             raise ValueError("non-finite probe bake")
         log(f"emission timing: probe cards {time.monotonic()-started:.1f}s ({total:,} cards)")
@@ -538,18 +639,30 @@ def bake_field(objects, scene, solids=None, log=print):
         bpy.data.images.remove(image)
 
 
-def bake(objects, dynamic_names, log=print, *, surface_only=False, prepare_receiver=None, checkpoint=None, receivers=None, solids=None):
+def bake(objects, dynamic_names, log=print, *, surface_only=False, prepare_receiver=None, checkpoint=None, receivers=None, solids=None, sun=None):
     """`receivers`, when given, are the only objects that get a lightmap (the
     level light bake's rocks, light_bake.py); every other object of `objects`
     still occludes, bounces and, if it emits, lights. `solids` are the closed
-    meshes a probe can stand inside (`probes_inside`)."""
+    meshes a probe can stand inside (`probes_inside`).
+
+    `sun`, when given (light_bake.py: "shelters", "receivers", "toward",
+    "fog", "light", "air"), is the level's sun baked behind its shelters
+    (sun_bake.py): the sun lamp is in the scene, hidden through every pass
+    but its own. The probe field and each of the sun's `receivers` are baked
+    once more with the sun alone (`SunOnly`), and take the share of it the
+    bake carries where they are (`shelter_mask`, per probe and per texel by
+    its baked world position) times what the air between there and the sky
+    lets through (`fog_transmittance`), and the light the sunlit air throws
+    on them (`sun["air"]`, sun_bake.py `AirLight`)."""
     scene = bpy.context.scene
     sources = [ob for ob in objects if not mobile(ob, dynamic_names)
                and any(emits(m) for m in getattr(ob.data, "materials", []))]
     # The level's BAKED lights (light_bake.py `add_lamps`): the one kind of
     # lamp this bake lights with; every other lamp stays hidden.
     lamps = [ob for ob in scene.objects if ob.type == "LIGHT" and ob.get("game_baked_lamp")]
-    if not (sources or lamps) or not scene.get("game_bake_emission", True):
+    if sun is not None:
+        sun = {**sun, "sources": sources}
+    if not (sources or lamps or sun) or not scene.get("game_bake_emission", True):
         return {}, None
     noise_threshold = float(scene.get("game_light_noise_threshold", .001))
     if not math.isfinite(noise_threshold) or not 0 <= noise_threshold <= 1:
@@ -617,7 +730,7 @@ def bake(objects, dynamic_names, log=print, *, surface_only=False, prepare_recei
                         boosted.append((nt,socket,socket.default_value,None))
                         socket.default_value *= EMISSION_GAIN
         started = time.monotonic()
-        field = None if surface_only else bake_field(objects, scene, solids, log)
+        field = None if surface_only else bake_field(objects, scene, solids, log, sun)
         log(f"emission lighting: {math.prod(field['size']) if field else 0} probes")
         log(f"emission timing: probes {time.monotonic()-started:.1f}s")
         started = time.monotonic()
@@ -712,6 +825,8 @@ def bake(objects, dynamic_names, log=print, *, surface_only=False, prepare_recei
                     log(f"emission lighting: {min(first + 8, len(group))}/{len(group)} receivers "
                         f"at {count} samples, {time.monotonic()-started:.1f}s")
                 log(f"emission timing: {count}-sample bake {time.monotonic()-started:.1f}s")
+            if sun is not None:
+                bake_sun(images, sun, scene, log)
             from lightmap_denoise import LightmapDenoiser
             denoiser = LightmapDenoiser()
         started = time.monotonic()
@@ -782,6 +897,154 @@ def bake(objects, dynamic_names, log=print, *, surface_only=False, prepare_recei
         bpy.data.worlds.remove(dark)
         if objects:
             select(objects)
+
+
+def bake_positions(objects, scene, uv=UV):
+    """Each of `objects`' world position into the image its materials' active
+    image node holds, per texel of `uv`. At ONE sample: Cycles sums a data
+    pass over its samples rather than averaging it, so at the bake's 32 a
+    rock 50 m along read 1,600 m, and with adaptive sampling a different
+    multiple texel by texel (2026-12-01, test_sun_bake.py)."""
+    bake_data(objects, scene, uv, type="POSITION")
+
+
+def bake_normals(objects, scene, uv=UV):
+    """Each of `objects`' shading normal in its object's space, encoded
+    0.5 + 0.5 n, into the image its materials' active image node holds, per
+    texel of `uv`; at one sample, as `bake_positions`."""
+    bake_data(objects, scene, uv, type="NORMAL", normal_space="OBJECT",
+              normal_r="POS_X", normal_g="POS_Y", normal_b="POS_Z")
+
+
+def bake_data(objects, scene, uv, **kind):
+    saved = (scene.cycles.samples, scene.cycles.use_adaptive_sampling)
+    try:
+        scene.cycles.samples = 1
+        scene.cycles.use_adaptive_sampling = False
+        for first in range(0, len(objects), 8):
+            select(objects[first:first + 8])
+            bpy.ops.object.bake(target="IMAGE_TEXTURES", uv_layer=uv, margin=0,
+                                use_clear=False, use_selected_to_active=False, **kind)
+    finally:
+        scene.cycles.samples, scene.cycles.use_adaptive_sampling = saved
+
+
+def world_normals(ob, encoded):
+    """`bake_normals`' texels (n x 3, encoded) as unit normals in three's
+    world: object space to Blender's world by the inverse transpose of the
+    object's matrix, then Blender's (x, y, z) to three's (x, z, -y)."""
+    m = np.array(ob.matrix_world.to_3x3().inverted_safe().transposed())
+    n = (encoded * 2 - 1) @ m.T
+    n /= np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-9)
+    return np.column_stack((n[:, 0], n[:, 2], -n[:, 1]))
+
+
+def bake_sun(images, sun, scene, log=print):
+    """The sun's pass over the lightmaps already baked (`images`, `bake`'s),
+    in batches of SUN_BATCH rocks of `sun["receivers"]`: each baked again with
+    the sun alone (`SunOnly`), and its world position and normal per texel,
+    into maps of their own. To each texel then: the sun Cycles carried, by
+    the share of it the bake carries there (sun_bake.py `shelter_mask`) and
+    by what of it the air between there and the sky lets through; and the
+    light the lit air puts on it (`sun["air"]`, an `AirLight`), wherever the
+    texel is, since the game draws no light from its air but the shafts."""
+    import sun_bake
+    wanted = set(sun["receivers"])
+    todo = [(ob, image, materials) for ob, image, materials in images if ob in wanted]
+    if not todo:
+        return
+    started = time.monotonic()
+    air = sun.get("air")
+    colour = np.asarray(sun.get("light", (0, 0, 0)), np.float32)
+
+    def retarget(nodes, image):
+        for node in nodes:
+            node.image = image
+            node.id_data.nodes.active = node
+
+    def blank(name, size):
+        image = bpy.data.images.new(name, size[0], size[1], float_buffer=True)
+        image.generated_color = (0, 0, 0, 0)
+        return image
+
+    lit_texels = 0
+    for first in range(0, len(todo), SUN_BATCH):
+        batch = []
+        for ob, image, materials in todo[first:first + SUN_BATCH]:
+            nodes = [n for mat in materials for n in mat.node_tree.nodes if n.type == "TEX_IMAGE" and n.image == image]
+            batch.append((ob, image, nodes, *(blank(f"{image.name} {k}", image.size) for k in ("sun", "position", "normal"))))
+        obs = list(dict.fromkeys(ob for ob, *_ in batch))
+        try:
+            for ob, image, nodes, light, where, facing in batch:
+                retarget(nodes, light)
+            with SunOnly(scene, sun["sources"]):
+                diffuse_bake(obs)
+            for ob, image, nodes, light, where, facing in batch:
+                retarget(nodes, where)
+            bake_positions(obs, scene)
+
+            def unwritten_share(light, where):
+                placed = lightmap_pixels(where)[:, :, 3] > .5
+                return float((lightmap_pixels(light)[:, :, 3][placed] <= 0).mean()) if placed.any() else 0.0
+
+            if any(unwritten_share(light, where) > 0.01 for *_, light, where, _f in batch) and scene.cycles.device != "CPU":
+                log("sun: the sun bake left texels unwritten on the GPU; again on the CPU")
+                previous_device = scene.cycles.device
+                try:
+                    scene.cycles.device = "CPU"
+                    for ob, image, nodes, light, where, facing in batch:
+                        light.pixels.foreach_set(np.zeros(len(light.pixels), np.float32))
+                        retarget(nodes, light)
+                    with SunOnly(scene, sun["sources"]):
+                        diffuse_bake(obs)
+                finally:
+                    scene.cycles.device = previous_device
+            for ob, image, nodes, light, where, facing in batch:
+                retarget(nodes, facing)
+            bake_normals(obs, scene)
+            for ob, image, nodes, light, where, facing in batch:
+                base, sunlit, at = lightmap_pixels(image), lightmap_pixels(light), lightmap_pixels(where)
+                written = (at[:, :, 3] > .5).ravel()
+                if not written.any():
+                    log(f"sun: {ob.name}: the position bake placed no texel")
+                    retarget(nodes, image)
+                    continue
+                # Blender's position is (x, y, z) with z up and y away; three's
+                # world is (x, z, -y).
+                p = at[:, :, :3].reshape(-1, 3)[written]
+                p = np.column_stack((p[:, 0], p[:, 2], -p[:, 1]))
+                share = sun_bake.shelter_mask(p, sun["shelters"]).astype(np.float32)
+                flat = base.reshape(-1, 4)
+                lit = sunlit.reshape(-1, 4)[written, :3]
+                missed = float((sunlit.reshape(-1, 4)[written, 3] <= 0).mean())
+                if missed > 0.01:
+                    raise RuntimeError(f"the sun bake left {missed:.0%} of {ob.name}'s texels unwritten")
+                if air is not None:
+                    n = world_normals(ob, lightmap_pixels(facing).reshape(-1, 4)[written, :3])
+                    glow, through = np.zeros(len(p), np.float32), np.ones(len(p), np.float32)
+                    for a in range(0, len(p), 1 << 20):
+                        glow[a:a + (1 << 20)], through[a:a + (1 << 20)] = air.at(p[a:a + (1 << 20)], n[a:a + (1 << 20)])
+                    # The bake writes irradiance over π (a sun of 1 bakes 1/π).
+                    flat[written, :3] += lit * (share * through)[:, None] + glow[:, None] * colour[None] / math.pi
+                    baked = through[share > 0]
+                    log(f"sun: {ob.name}: {int(written.sum()):,} texels, sun up to {float(lit.max()):.3g}, "
+                        + (f"the air lets {float(baked.min()):.2f}..{float(baked.max()):.2f} of it through where it is baked, "
+                           if len(baked) else "none of it baked here, ")
+                        + f"the lit air lights it up to {float(glow.max() * colour.max() / math.pi):.3g}")
+                else:
+                    flat[written, :3] += lit * share[:, None]
+                lit_texels += int((share > 0).sum())
+                if not np.isfinite(base).all():
+                    raise ValueError(f"non-finite sunlit lightmap: {ob.name}")
+                image.pixels.foreach_set(base.ravel())
+                retarget(nodes, image)
+        finally:
+            for ob, image, nodes, light, where, facing in batch:
+                retarget(nodes, image)
+                for extra in (light, where, facing):
+                    bpy.data.images.remove(extra)
+    log(f"emission timing: sun pass {time.monotonic()-started:.1f}s ({len(todo)} rocks, {lit_texels:,} texels take it"
+        + (f", the lit air {air.seconds:.1f}s" if air is not None else "") + ")")
 
 
 def lightmap_pixels(image):

@@ -495,7 +495,9 @@ A typed amount is applied with the grid snap off (`applyTransform`), since the h
 
 - **G** moves in the plane facing the camera through where the target stood, or in a plane parallel to the gameplay plane for a target that cannot leave it; an axis is a world axis.
 - **R** turns by the pointer's angle round the target's centre on screen (counterclockwise on screen turns it counterclockwise as seen), about the view axis, or the world z for a target that turns only in the plane; an axis is a world axis. It snaps to 15° while snap is on, as the rings do.
-- **S** sizes by the pointer's distance from the target's centre on screen over the distance it started at; an axis is one of the target's own (the scale boxes are local too).
+- **S** sizes by the pointer's distance from the target's centre on screen over the distance it started at; an axis is a world axis, as for **G** and **R** (since 2026-12-01; the scale boxes stay local).
+  A target turned off the world's axes is sized as Blender sizes an object in object mode: each of its own axes by how far the world scale stretches it (`ownScale`), exact while it stands on the world's axes and the nearest size with no shear otherwise, since no target can record one.
+  So a box turned 45° and sized ×2 along X grows by 1.58 along both of its own axes.
   A body has no size, so **S** on a body holding a solid guide sizes the guide: every shape, about its middle (`guideScaleHandlers`).
   Along an axis of the guide's frame too, as long as every shape lies along its axes, turned by right angles or not at all (`scaleTreeAxes`: each shape's own axis takes the factor of the frame axis it lies along); a guide holding a shape turned any other way sizes evenly only (`scaleTree`), since a per-axis factor on such a shape is a shear no pose can hold, and X / Y / Z say so; pick one shape in the stack to size it along an axis then.
 

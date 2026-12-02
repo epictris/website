@@ -29,6 +29,7 @@ from mathutils import Matrix, Vector
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import emission_bake  # noqa: E402
+import sun_bake  # noqa: E402
 
 TAG = "[light-blender]"
 
@@ -50,6 +51,17 @@ FIELD_REACH = 3
 FIELD_SPACING = .3
 FIELD_CAP = 32768
 FIELD_FILE = "field.bin"
+# The sun in the air, for the game's shafts (sun_bake.py `shaft_volume`): one
+# byte a sample, sampled half the probe field's spacing apart, at most this
+# many samples.
+SUN_FILE = "sun.bin"
+SUN_CAP = 2_000_000
+# Metres round the air the sun lights that a rock is given a lightmap within
+# for it: what the sun bounces onto, and the lit air lights most.
+SUN_REACH = 4
+# The lattice the lit air's light on the rock is worked out on (sun_bake.py
+# `AirLight`): twice the probe field's spacing, never finer than this.
+AIR_SPACING = 0.5
 # The lightmap's side is the paint UV's over this (the quality's `mapScale`),
 # and never under MIN_MAP.
 MAP_SCALE = 1
@@ -340,6 +352,7 @@ def import_piece(piece):
         if ob.parent is None:
             ob.matrix_world = world @ ob.matrix_world
         ob["light_piece"] = piece["id"]
+        ob["light_kind"] = piece["kind"]
     bpy.context.view_layer.update()
     return [ob for ob in new if ob.type == "MESH"]
 
@@ -473,6 +486,7 @@ def main():
     global MAP_SCALE
     MAP_SCALE = int(settings.get("map_scale", 1))
     field_spacing = float(settings.get("field_spacing", FIELD_SPACING))
+    settings["air"] = {k: spec.get(k) for k in ("sun", "shelters", "fog")}
     clear_scene()
 
     phase("scene", f"{len(spec['pieces'])} pieces")
@@ -503,23 +517,65 @@ def main():
     emitters = [ob for ob in objects if any(emission_bake.emits(m) for m in ob.data.materials)]
     lamps = add_lamps(spec.get("lamps", []))
     log(f"{len(objects)} meshes, {len(rocks)} rocks, {len(emitters)} emitting, {len(lamps)} baked lamps, {time.monotonic() - t0:.1f}s")
-    if not emitters and not lamps:
+
+    # The sun behind the shelters (sun_bake.py): the shelters' walls stand in
+    # the scene for every pass, as the cave's front does; the sun lights only
+    # its own. The air is not in the scene: Cycles cannot carry a bake ray
+    # that starts inside a volume, so sun_bake.py marches it (`AirLight`).
+    sun, shafts = None, None
+    walls = sun_bake.add_shelter_walls(spec.get("shelters", []))
+    fog = spec.get("fog", [])
+    scene_lo, scene_hi = scene_bounds(objects)
+    objects.extend(walls)
+    # A wall is closed: a probe inside one is filled from its neighbours.
+    solids.extend(walls)
+    if spec.get("sun") and spec.get("shelters"):
+        sun_lamp = sun_bake.add_sun(spec["sun"])
+        toward = -np.asarray(spec["sun"]["direction"], float)
+        toward /= np.linalg.norm(toward)
+        started = time.monotonic()
+        occluders = [ob for ob in objects if ob.type == "MESH"
+                     # A plant's leaves are cut from cards by their alpha, which a ray
+                     # through the BVH cannot see: they shade the lightmaps, not the air.
+                     and ob.get("light_kind") != "grown"]
+        tree = sun_bake.occluder_tree(occluders)
+        lo, hi = shelter_box(spec["shelters"], scene_lo, scene_hi)
+        shafts = sun_bake.shaft_volume(tree, toward, spec["shelters"], fog, lo, hi, field_spacing / 2, SUN_CAP, log)
+        log(f"sun timing: shaft volume {time.monotonic() - started:.1f}s")
+        if shafts is None:
+            log("sun: no air behind a shelter sees the sun")
+            sun_lamp.hide_render = True
+        else:
+            air = sun_bake.AirVolume(shafts, fog)
+            sun = {"shelters": spec["shelters"], "box": (np.asarray(shafts["min"]), np.asarray(shafts["max"])),
+                   "toward": toward, "fog": fog,
+                   # The sun's irradiance, colour by colour (three's linear).
+                   "light": (np.asarray(spec["sun"]["color"], float) * float(spec["sun"]["intensity"])).tolist(),
+                   "air": sun_bake.AirLight(tree, air, toward, fog, max(2 * field_spacing, AIR_SPACING), log)}
+
+    if not emitters and not lamps and sun is None:
         (out / "result.json").write_text(json.dumps({"lightmaps": [], "field": None, "emitters": 0, "warnings": warnings}))
         log("nothing glows: no light to bake")
         return
 
     # Only rocks the light can reach are worth a map: within LIGHTMAP_REACH of
-    # an emitter's bounds, or within a baked lamp's reach of it.
+    # an emitter's bounds, or within a baked lamp's reach of it, or within
+    # SUN_REACH of the air the sun lights.
     boxes = ([emitter_box(emitters, LIGHTMAP_REACH)] if emitters else []) + lamp_boxes(lamps)
-    reached = [ob for ob in rocks if any(overlaps(ob, lo, hi) for lo, hi in boxes)]
-    log(f"{len(reached)} of {len(rocks)} rocks in reach of the light")
+    sun_boxes = [blender_box(*sun["box"], SUN_REACH)] if sun else []
+    reached = [ob for ob in rocks if any(overlaps(ob, lo, hi) for lo, hi in boxes + sun_boxes)]
+    if sun:
+        sun["receivers"] = [ob for ob in reached if any(overlaps(ob, lo, hi) for lo, hi in sun_boxes)]
+    log(f"{len(reached)} of {len(rocks)} rocks in reach of the light"
+        + (f", {len(sun['receivers'])} of them in the sun's" if sun else ""))
 
     # The probe field: FIELD_REACH round the emitters and the lamps in every
     # direction (the ball, a plant at depth), FIELD_SPACING apart as far as
     # FIELD_CAP allows. Two metres apart over a fixed slab (the scene
     # export's) missed a mushroom's light at the ball entirely (2026-11-29:
     # E 0.011 under a glowing ledge whose rock read 40).
-    field_boxes = ([emitter_box(emitters, FIELD_REACH)] if emitters else []) + lamp_boxes(lamps, FIELD_REACH)
+    field_boxes = (([emitter_box(emitters, FIELD_REACH)] if emitters else []) + lamp_boxes(lamps, FIELD_REACH)
+                   + ([blender_box(*sun["box"], 0)] if sun else []))
     a = np.min([lo for lo, _ in field_boxes], axis=0)
     b = np.max([hi for _, hi in field_boxes], axis=0)
     scene["game_probe_min"] = [float(a[0]), float(a[2]), float(-b[1])]
@@ -546,7 +602,10 @@ def main():
     log(f"emission timing: simplify the emitters {time.monotonic() - started:.1f}s")
 
     phase("bake", f"{len(receivers)} rocks")
-    maps, field = emission_bake.bake(objects, set(), log, prepare_receiver=paint_uv_target, receivers=receivers, solids=solids)
+    if sun is not None:
+        sun["receivers"] = [ob for ob in sun["receivers"] if ob in receivers]
+    maps, field = emission_bake.bake(objects, set(), log, prepare_receiver=paint_uv_target, receivers=receivers,
+                                     solids=solids, sun=sun)
 
     phase("write")
     lightmaps = []
@@ -583,7 +642,12 @@ def main():
         # Binary: a dense field is tens of thousands of probes, 27 numbers each.
         np.asarray(field["coefficients"], "<f4").tofile(out / FIELD_FILE)
         header = {k: v for k, v in field.items() if k != "coefficients"} | {"file": FIELD_FILE}
-    (out / "result.json").write_text(json.dumps({"lightmaps": lightmaps, "field": header, "emitters": len(emitters), "warnings": warnings}))
+    sun_header = None
+    if shafts is not None:
+        np.round(np.clip(shafts["values"], 0, 1) * 255).astype(np.uint8).tofile(out / SUN_FILE)
+        sun_header = {"version": 1, "min": shafts["min"], "max": shafts["max"], "size": shafts["size"], "file": SUN_FILE}
+    (out / "result.json").write_text(json.dumps({"lightmaps": lightmaps, "field": header, "sun": sun_header,
+                                                 "emitters": len(emitters), "warnings": warnings}))
     log(f"{len(lightmaps)} lightmaps, {'a' if field else 'no'} probe field; {time.monotonic() - t0:.1f}s")
 
 
@@ -604,7 +668,7 @@ class RockCache:
     Nothing in it is ever wrong for its key, so the folder can be cleared at
     any time, and only costs bakes."""
 
-    CODE = ("light_bake.py", "emission_bake.py", "lightmap_encoding.py", "lightmap_denoise.py", "emission_strength.py",
+    CODE = ("light_bake.py", "emission_bake.py", "sun_bake.py", "lightmap_encoding.py", "lightmap_denoise.py", "emission_strength.py",
             "emission_gain.json", "native/src/fill.cpp")
 
     def __init__(self, root, pieces, objects, settings):
@@ -617,7 +681,9 @@ class RockCache:
             digest.update((here / name).read_bytes())
         self.code = digest.hexdigest()
         self.settings = {"samples": settings.get("samples"), "map_scale": settings.get("map_scale", 1),
-                         "emitter_triangles": int(settings.get("emitter_triangles", EMITTER_TRIANGLES))}
+                         "emitter_triangles": int(settings.get("emitter_triangles", EMITTER_TRIANGLES)),
+                         # The sun, the shelters and the air reach every rock.
+                         "air": settings.get("air")}
         # What a piece is, without where its files were unpacked to.
         self.pieces = {p["id"]: {k: v for k, v in p.items() if k not in ("glb", "rock")} for p in pieces}
         by_piece = {}
@@ -680,6 +746,30 @@ class RockCache:
         except OSError:
             # Another bake put the same entry first.
             shutil.rmtree(stage, ignore_errors=True)
+
+
+def scene_bounds(objects):
+    """Three's-world box round every object of the scene."""
+    pts = np.array([tuple(ob.matrix_world @ Vector(c)) for ob in objects for c in ob.bound_box])
+    lo, hi = pts.min(axis=0), pts.max(axis=0)
+    # Blender (x, y, z) is three's (x, z, -y).
+    return np.array((lo[0], lo[2], -hi[1])), np.array((hi[0], hi[2], -lo[1]))
+
+
+def shelter_box(shelters, scene_lo, scene_hi):
+    """Three's-world box where the sun may be baked: behind the shelters'
+    outlines, within the scene."""
+    pts = np.concatenate([np.asarray(s["outline"], float) for s in shelters])
+    front = max(float(s["front"]) for s in shelters)
+    lo = np.maximum(np.array((pts[:, 0].min(), pts[:, 1].min(), scene_lo[2])), scene_lo)
+    hi = np.minimum(np.array((pts[:, 0].max(), pts[:, 1].max(), front)), scene_hi)
+    return lo, hi
+
+
+def blender_box(lo, hi, margin):
+    """A three's-world box as a Blender-space one, `margin` metres out."""
+    a, b = sun_bake.to_blender(lo), sun_bake.to_blender(hi)
+    return np.minimum(a, b) - margin, np.maximum(a, b) + margin
 
 
 def emitter_box(emitters, margin):

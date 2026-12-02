@@ -77,6 +77,9 @@ import { setFogRegions, setFogRegionsShown, type RegionAir } from "./fogRegions"
 // (`lightReach.ts`), and every built-in vertex shader's position is invariant,
 // which the scenery's depth prepass rests on (`depthPrepass.ts`).
 import "./lightReach";
+// ...and the live sun taken off behind a shelter while the bake carries it
+// (`shelterSun.ts`).
+import "./shelterSun";
 import "./depthPrepass";
 import { threeY } from "./space";
 import { SunShadowFit } from "./sunShadow";

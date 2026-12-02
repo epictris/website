@@ -27,7 +27,7 @@
 import { spawn } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
-import { isLightBakeQuality, lampKey, LIGHT_BAKE_QUALITIES, LIGHT_BAKE_VERSION, LIGHT_FIELD_FILE, LIGHT_FILE, type LightBakeField, lightBakeHash, lightBakeManifest, lightmapFileName, type LightBakeManifest, type LightBakeResult } from "../src/formation/lightBake";
+import { isLightBakeQuality, lampKey, LIGHT_BAKE_QUALITIES, LIGHT_BAKE_VERSION, LIGHT_FIELD_FILE, LIGHT_FILE, LIGHT_SUN_FILE, type LightBakeField, type LightBakeSunVolume, lightBakeHash, lightBakeManifest, lightmapFileName, type LightBakeManifest, type LightBakeResult } from "../src/formation/lightBake";
 import { FORMATION_STORE, META_FILE, ROCK_FILE, type FormationMeta } from "../src/formation/store";
 import { ROOT } from "./blendExport";
 import { writeGrownGlb } from "./grownGlb";
@@ -196,6 +196,11 @@ writeFileSync(join(scratch, "input.json"), JSON.stringify({
   pieces,
   // The baked lights, each a Cycles point lamp (light_bake.py `add_lamps`).
   lamps: manifest.lamps ?? [],
+  // The shelters' walls, the fog's air and the sun baked behind the
+  // shelters (sun_bake.py).
+  shelters: manifest.shelters ?? [],
+  fog: manifest.fog ?? [],
+  sun: manifest.sun ?? null,
   settings: {
     samples: settings.samples,
     map_scale: settings.mapScale,
@@ -229,6 +234,7 @@ progress.start("store");
 const made = JSON.parse(readFileSync(join(out, "result.json"), "utf8")) as {
   lightmaps: { id: string; file: string; range: number; side: number }[];
   field: LightBakeField | null;
+  sun: LightBakeSunVolume | null;
   emitters: number;
   warnings: string[];
 };
@@ -237,6 +243,7 @@ rmSync(staging, { recursive: true, force: true });
 mkdirSync(staging, { recursive: true });
 const byId = new Map(manifest.pieces.map((p) => [p.id, p]));
 if (made.field) cpSync(join(out, made.field.file), join(staging, LIGHT_FIELD_FILE));
+if (made.sun) cpSync(join(out, made.sun.file), join(staging, LIGHT_SUN_FILE));
 const result: LightBakeResult = {
   version: LIGHT_BAKE_VERSION,
   hash,
@@ -247,6 +254,7 @@ const result: LightBakeResult = {
     return { id: m.id, formation: byId.get(m.id)!.formation!, file, range: m.range, side: m.side };
   }),
   field: made.field ? { ...made.field, file: LIGHT_FIELD_FILE } : null,
+  ...(made.sun ? { sun: { ...made.sun, file: LIGHT_SUN_FILE } } : {}),
   emitters: made.emitters,
   warnings: made.warnings,
   seconds: Math.round((performance.now() - t0) / 100) / 10,

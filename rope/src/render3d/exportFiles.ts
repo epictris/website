@@ -18,7 +18,6 @@ import { isGlowFlora, reattachGlowFloraDepth, wearGlowFlora } from "./glowFlora"
 import { isPicture, joinDepthPrepass, joinPictureDepth } from "./depthPrepass";
 import { wearMossSurface } from "./mossSurface";
 import { drawMossInOnePass, isPrintedMoss, wearMossMound } from "./mossMound";
-import { wearBackgroundLift } from "./backgroundLift";
 import { MODEL_ASSETS, modelFile } from "./models";
 
 // Someone else's work shipped inside an export: a texture Blender packed into
@@ -210,12 +209,6 @@ export function prepareExportMeshes(scene: THREE.Object3D, label: string, quiet 
   });
   const pictures = prepass.filter(joinPictureDepth).length;
   const depthFirst = prepass.filter((m) => !isPicture(m) && joinDepthPrepass(m)).length;
-  // This changes only colour, so keep the eligible meshes' existing
-  // depth prepass before adding the fragment shader hook.
-  for (const mesh of prepass) {
-    const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
-    for (const mat of mats) wearBackgroundLift(mat);
-  }
   if (quiet) return;
   if (depthFirst > 0) console.log(`[render3d] ${label}: ${depthFirst} meshes lay their depth first`);
   if (pictures > 0) console.log(`[render3d] ${label}: ${pictures} pictures lay their depth after them`);

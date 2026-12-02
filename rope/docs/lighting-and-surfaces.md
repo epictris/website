@@ -14,24 +14,17 @@ softbox independently. Both default to `1`; fractional values reduce their
 strength and values up to `3` increase it. The screenshot runner accepts the
 same switches through `--query`. Use `ballfill=0` to compare with the rim-only
 version. For the original look before these visibility changes, use
-`ballrim=0&ballfill=0&backlift=0`.
+`ballrim=0&ballfill=0`.
 
 Keep the steel's authored dark base colour: lifting its dark texture values
 was playtested and rejected because it changed the ball's appearance too much.
-Readability comes from the rim, reflection and background separation instead.
+Readability comes from the rim and the reflection instead.
 
-## Dark background separation
+## Dark background separation (removed)
 
-`render3d/backgroundLift.ts` lifts dark imported scenery toward a muted
-blue-grey, fading in from 1.5 to 6 metres behind the gameplay plane. It applies
-before tone mapping and fog, retains texture variation and leaves brighter
-surfaces alone. This is art-directed separation by world depth, independent of
-the authored fog regions; it also applies to dark distant outdoor scenery.
-It changes no vertex positions, so scenery keeps its depth prepass.
-
-`?backlift=0` disables it for comparison with the ball-only visibility changes;
-`backlift=1` is the default and `backlift=0.5` halves its strength. Both the game
-and screenshot runner read the switch.
+`render3d/backgroundLift.ts` (2026-11-21 to 2026-12-01) lifted the dark pixels of every baked export (rocks, plants, models) toward a cool grey, fading in from 1.5 to 6 metres behind the gameplay plane, by up to 35%.
+It was removed because it was invisible in the iteration look (only exports wore it), so a rock looked lighter the moment it was baked, and because depth read as air should come from the air: a fog region (see [Regional fog](#regional-fog)) says the same thing for every surface, baked or not, and is authored per place.
+The `?backlift=` switch went with it.
 
 ## Light and air
 
@@ -229,6 +222,7 @@ Each glow light takes the hue of the air where it hangs, faded to white over the
 While the fog is hidden or absent the shaft has `SHAFT_AIR`, masked by the regions' strongest edge as before.
 
 Regions mask the view at the gameplay plane, keeping foreground and backdrop transitions aligned in the side-on game. This is an art-directed 2D mask, not a physical volume. Surface fog, beams, motes and sun shafts share it.
+The light bake reads the same regions as a medium the light crosses, through every depth (see [The baked sun](#the-baked-sun)); the live sun and lamps are not dimmed by them.
 A level with no `fogRegions` at all (a flat level from before regions) draws the legacy level-wide fog from `EnvironmentData.fogAmount` / `fogColor` through three's own uniforms, untouched; an explicitly empty region list means clear everywhere.
 In the node tree, fog exists only on regions: deleting the last region leaves a level without fog.
 
@@ -240,7 +234,8 @@ A **shelter** (`ShelterData`, `LevelData.shelters`, `render3d/shelterCover.ts`; 
 A cave in a side-on level is drawn cut open on the camera's side, so the player can be seen in it, and the river's sun shines from that side (`sunZ` -0.1 travels away from the camera).
 With the wall gone nothing stands between the sun and the rock faces that face the camera, or the cave's back wall: they take full daylight, and the cave reads as an alcove in a sunlit cliff rather than somewhere enclosed.
 A shelter is that wall, never drawn: it casts the sun's shadow and does nothing else, so the sun stops at a real shadow edge cast from the wall's edge along the sun's own direction, and everything behind the wall - the camera-facing rock, the cave's inside, the ball and its chain as they go in - is out of the sun.
-The fill and environment remain active inside the cave. Fog is controlled separately by [regional fog](#regional-fog); normal play does not use baked light.
+The fill and environment remain active inside the cave. Fog is controlled separately by [regional fog](#regional-fog).
+Behind a shelter's outline the sun is the light bake's, not the live one, once a bake that carries it is drawn: it comes in through the openings in the real rock, dimmed by the air ([The baked sun](#the-baked-sun)).
 
 **How it is built.** Each shelter is its outline extruded `SHELTER_THICKNESS` (1 m) toward the camera from `front` metres in front of the plane (absent = `DEFAULT_SHELTER_FRONT`, 2.5 m: just in front of the river scene's most forward rock, `Terrace.006` at 2.3 m, so every rock face is behind it).
 It is invisible by MATERIAL: it writes neither colour nor depth, so every pass that draws it (the view, the reflection probe's cube, the depth of field's) draws nothing, while the shadow pass draws it with three's own depth material, which copies neither flag, so it writes the shadow map like any rock; and raycasts pass through it, so the editor's clicks reach what is behind it.
@@ -549,6 +544,59 @@ Not the whole budget: every light is unrolled in every program and its link grow
 A dark light costs a fragment the light read alone (`lightReach.ts`).
 
 **Published** since 2026-11-30: a level's light bake is a release bundle of its own (`formations-<level>-light.bin`) and the build ships its folder whole ([formations](formations.md#publishing)). Before, it was in no bundle, and a deployed level drew no bake and warned once (`levelLight.ts`).
+
+### The baked sun
+
+Since 2026-12-01 the level's sun is **baked behind its shelters**, so a sheltered cave can be lit through openings in its roof and its air can carry the shafts.
+Tris asked for a chamber in the river's cave with sunlight streaming in through a few holes in the roof as shafts that light up the fog, weaker lower down "as if the fog is diminishing the power of the sunlight", baked as much as possible.
+
+**Where the sun is baked, and where it is live.** Behind a shelter's outline (and behind its wall's front face) the bake carries the sun and the game draws none of it live; everywhere else the live sun is as it was and the bake adds none.
+Both read one mask, the share of the sun the bake carries at a point: 1 behind the outline, 0 outside, eased over `SHELTER_EDGE` (0.25 m) either side of the outline and of the front face, the largest over the shelters (`sun_bake.py` `shelter_mask`, `render3d/shelterSun.ts` `shelterSunBaked`, term for term).
+The bake gives a point that share of its sun and the game the rest of its live one, so they hand over where they agree: just inside the outline at the cave's mouth the baked sun comes in past the same wall the live one is shadowed by.
+In the game the share is taken off three's directional light in every lit program (a patch of `lights_fragment_begin` after `getDirectionalLightInfo`, the uniform shared by reference as the fog regions' is), only while a bake that carries the sun is drawn (`useShelterSun`), so a level without one draws exactly as before.
+Why not the simpler rule "bake the sun where a shelter blocks it": the shelter has to stand in the bake as the wall it is (or the sun pours in through the cut-away front), and then the live sun gets through a roof's holes too, so that rule would bake nothing there and double nothing anywhere else - the opposite of what was asked.
+
+**What the bake does** (`tools/blender/sun_bake.py`, called from `light_bake.py`):
+
+- The shelters' walls stand in the scene for every pass, black, as the game builds them (`add_shelter_walls`: the outline extruded 1 m toward the camera from `front`).
+- The fog regions' air is **not** in the Cycles scene (see "The air is not Cycles'" below): `sun_bake.py` marches it, on `fog_sigma`, each region's extinction times its edge weight where the point stands on the plane, the largest over the regions, through every depth.
+- The sun is a Cycles sun lamp (`add_sun`) of the level's colour, with three's directional intensity as its strength (both are the irradiance on a face square to it), the real sun's 0.53° across.
+- Each rock in its reach and the probe field are baked again with the sun alone (`emission_bake.py` `SunOnly`: the sun lit, every baked lamp hidden, every emitter's emission held at zero), in batches of four rocks, and take the share of it the mask gives, times what the air between them and the sky lets through (`fog_transmittance`): per probe by its position, per lightmap texel by its world position and normal (a POSITION and a NORMAL bake into the same UV, each at one sample, since Cycles sums a data pass over its samples). The light the sunlit air throws on them is added too (below). All of it is added to the emitters' light before the map is denoised and encoded.
+- The rocks given a map for it are those within `SUN_REACH` (4 m) of the air the sun lights; the probe field's box covers that air.
+
+**The air is not Cycles'.** A Cycles bake ray starts on the surface it bakes, and Cycles never learns that the surface stands inside a volume: measured 2026-12-02, a plane inside a fog box took the sun through 4 m of sigma 0.1 undimmed (0.318 where exp(-0.4)/π is 0.213) and none of the light the fog scattered, where the same plane just outside the box took both.
+A world volume carries no fog that varies by place, and a fog skin a centimetre off the surface was not entered either.
+Every rock in a cave stands in its fog, so until then the bake's fog did nothing in the cave; since then the air is worked out by `sun_bake.py` and laid over what Cycles baked:
+
+- *The sun's share through the air*: each texel's and probe's sun times `fog_transmittance` toward the sun. The sun Cycles bounced off the rock is dimmed by the receiver's share rather than by the share where it bounced: close for walls a few metres apart in air this thin (5 m of 0.018 /m is 9%).
+- *The lit air's light on the rock* (`AirLight`): what the air sends out, sigma times the sun it carries (the shafts' `sun.bin` values, so through the same rock and air) over 4π, gathered at a lattice twice the probe spacing apart (0.6 m at Final) round every texel.
+  Within 2 m it is marched along 64 randomly turned directions (a texel standing in a shaft); beyond, 160 points are drawn from the lit air, each seen past the rock or not, dimmed by the air between, over r² (next-event estimation).
+  The draw is in two steps, a coarse cell (2 m or more, at most 4096) in proportion to its light over its squared distance from the point, then a grid node in it in proportion to the light: drawn by the light alone, a face over a wide lit slab read 73% noise a point, since its few close samples carried the sum; this way 8%, and 3 m beside the test room's shaft it agrees with the sum over every lit cell to 0.6%.
+  A sample lands anywhere in its node's cell, but counts only with no rock between it and the node: a lit node's cell reached under a roof thinner than the cell and lit the rock below it.
+  The near march reads the grid trilinearly and has no such test: under a roof thinner than half a grid cell (0.15 m at Final) it takes that much of the light over the roof.
+  Each lattice point is projected onto nine SH coefficients over the face's normal, as the probe field's cards are. A texel blends its cell's corners from half a cell out along its normal, leaving out corners inside rock (DDGI's back-face rule) and corners it cannot see (one ray per 15 cm patch of surface and corner), so a roof thinner than the lattice does not pass the light over it down.
+  Every random number a point draws comes from its own seed (the lattice point's key, the probe's position; `draws`, splitmix64), so a rock baked again beside one taken from the cache carries the same light where they meet.
+  It is added wherever the texel is, inside the shelter's outline or not, since the game draws no light from its air but the shafts; the probe field takes it on its cards the same way.
+- What it leaves out: the air does not dim a glowing mushroom's or a lamp's light (2% over a metre of 0.018 /m), nor the sky's; the lit air's light is single scattering.
+
+**The air's extinction.** The game's fog is a law in the distance from the camera, `1 - exp(-(density d)^2)`, which no medium is.
+The bake's medium is the Beer-Lambert one that is as opaque at `FOG_REFERENCE_DISTANCE` (20 m) as the region's own law is there: sigma = density² × 20 per metre (`LightBakeFog.sigma`).
+At the river's grotto amount (0.52) that is 0.037 /m, so the sun keeps half its strength after 19 m of air; at 0.3, 0.018 /m.
+A region is air through every depth and up to its own edge, so **its top edge is where the chamber's air begins**: a region that reaches far above the roof dims the sun by all the air it crosses there too (a test room's sun under 50 m of 0.2 /m kept e^-10).
+Raising a region's amount hazes the view more and dims the sun lower down more, together, which is the coupling that was asked for.
+
+**The shafts** (`render3d/lightShafts.ts`, the baked sun's march).
+The bake also writes `sun.bin`: the share of the sun that reaches each point of the air behind the shelters, past the rock and the walls (a ray toward the sun through one BVH of every rock, model, mushroom and wall; not the plants, whose leaves are cut from cards by their alpha) and through the air (`fog_transmittance`, the same sigma marched toward the sun), one byte a sample, half the probe field's spacing apart (0.15 m at Final) over the box round the lit air (found on a search grid half a metre apart, so a shaft through a hole half a metre across is sampled somewhere along its length), at most 2 million samples.
+The game marches each view ray through that box with the spots' own law (a step collects the fog's F(b) - F(a) of the light its air carries, so the shaft and the rock around it agree about the air) and the sun's in-scatter as the light: E / 4π of radiance a unit of air for an isotropic haze, in the sun's own colour, with no gain and no fog tint.
+It shares the spots' half-resolution target and depth-aware upsample; nothing in view, nothing runs.
+A `sun.bin` that does not load costs the shafts alone, said once in the console: the maps and the field carry the sun behind the shelters either way, so the live sun stays off there whenever the drawn bake has a `sun` header (`TreeLook.bakedSunCarried`).
+The dev server serves only the store files it knows by name (`STORE_FILES`, src/server/formations.ts, built from the bake's own file-name constants); on 2026-12-02 `sun.bin` was missing from it, the editor got its own page back, and the whole bake went undrawn in the editor alone while the statically served game drew it.
+
+**What it does not do.** The live sun's shadow is gone behind a shelter while the bake is drawn, so the ball and the plants cast no sun shadow there: they are lit by the probe field, which carries the baked sun at the field's spacing (soft, never a crisp shaft edge on the ball).
+The shafts carry single scattering only; the light the air scatters onto the walls is in the lightmaps (`AirLight`).
+The haze is isotropic: real fog scatters forward, which would make a shaft brighter seen toward the sun and dimmer from the side; the side view is the game's, so that would mostly dim them.
+
+**Measured** (`tools/blender/test_sun_bake.py`, 2026-12-01 and -02): a sun of 1 bakes 1.0000 / π on a white plane, as three's directional light of 1 puts 1 on it; under a 1 m hole in a roof, in air at 0.2 /m filling the room, the air keeps 0.787 of the sun 1 m down and 0.353 5 m down (the ratio exp(-0.8) exactly), and none beside the hole or outside the shelter; a face looking down into 4 m of evenly lit air at 0.3 /m takes 0.2093 of the sun (single scattering's textbook integral: 0.2080), and one a metre over it in unlit fog 0.1251 (0.1217, the grid's top cell reaching 0.1 m over the slab); under a roof between a face and the lit air, none; 3 m beside the room's shaft the floor takes 0.000341 (the sum over every lit cell: 0.000343), and the air above it lets 0.289 of the sun through (6.25 m of 0.2 /m); a POSITION and a NORMAL bake at 32 adaptive samples place and face every texel right.
 
 ## Fireflies (removed)
 

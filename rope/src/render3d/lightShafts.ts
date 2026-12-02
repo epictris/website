@@ -67,6 +67,7 @@ import {
   type Shaft,
 } from "./beam";
 import { GAME_FOG_CAMERA, worldZInView } from "./editorFog";
+import type { BakedSunVolume } from "./levelLight";
 import type { FogRegionData } from "../level/levelFormat";
 import {
   fogRegionFog,
@@ -128,6 +129,9 @@ const MAX_FACTOR = 4;
 // Steps along the part of a ray inside one cone, each sample jittered within
 // its own step so the steps never band into contour lines.
 const SHAFT_STEPS = 32;
+// Steps along the part of a ray inside the baked sun's box: a box is longer
+// than a cone and holds several shafts.
+const SUN_STEPS = 48;
 
 // How far apart two depths may be, as a fraction of the nearer one, and
 // still be the same surface to the upsample.
@@ -157,31 +161,16 @@ const VIEW_Z_GLSL = /* glsl */ `
       : perspectiveDepthToViewZ(depth, cameraNear, cameraFar);
   }`;
 
-const MARCH_FRAGMENT = /* glsl */ `
+// What every march shares: the view ray of a small texel, and the air along
+// it by the fog's own law (spots' cones and the baked sun alike).
+const AIR_GLSL = /* glsl */ `
   ${REGION_FOG_GLSL}
   uniform mat4 viewToWorld;
   ${VIEW_Z_GLSL}
-  #ifdef SHADOWED
-    uniform sampler2DShadow tShadow;
-    uniform mat4 viewToShadow;
-    uniform float shadowSoftness;
-  #endif
   uniform mat4 projectionInverse;
   // The viewport inside the frame, in full-size pixels, and the factor.
   uniform vec4 rect;
   uniform float factor;
-  // The cone, in view space.
-  uniform vec3 apex;
-  uniform vec3 axis;
-  uniform vec3 across;
-  uniform vec3 across2;
-  uniform float coneCos;
-  uniform float penumbraCos;
-  uniform float coneTan;
-  uniform float reach;
-  uniform vec3 light;
-  uniform float phase;
-  uniform float time;
   // 0 none (SHAFT_AIR), 1 linear, 2 exponential squared: three's two fogs.
   uniform int fogMode;
   uniform float fogDensity;
@@ -229,6 +218,58 @@ const MARCH_FRAGMENT = /* glsl */ `
     float deep = fogAt(-b.z, tint);
     return deep - fogAt(-a.z, nearTint);
   }
+
+  // This small texel's view ray (view space, from the near plane), the
+  // distance along it to the surface it shows (\`tScene\`, and that surface's
+  // view z), and where it crosses the gameplay plane for the fog regions.
+  vec3 rayOrigin;
+  vec3 rayDir;
+  float tScene;
+  float sceneZ;
+  void viewRay() {
+    // The centre of the block of full-size pixels this small one covers.
+    vec2 local = min((floor(gl_FragCoord.xy) + 0.5) * factor, rect.zw - 0.5);
+    ivec2 pixel = ivec2(rect.xy + local);
+    sceneZ = viewZAt(pixel);
+    vec2 ndc = local / rect.zw * 2.0 - 1.0;
+    vec4 nearP = projectionInverse * vec4(ndc, -1.0, 1.0);
+    vec4 farP = projectionInverse * vec4(ndc, 1.0, 1.0);
+    rayOrigin = nearP.xyz / nearP.w;
+    rayDir = normalize(farP.xyz / farP.w - rayOrigin);
+    // Up to the surface this pixel shows, or the far plane past the sky.
+    tScene = (sceneZ - rayOrigin.z) / rayDir.z;
+    vec3 worldOrigin = (viewToWorld * vec4(rayOrigin, 1.0)).xyz;
+    vec3 worldAlong = (viewToWorld * vec4(rayOrigin + rayDir, 1.0)).xyz;
+    rayPoint = regionFogPoint(worldOrigin, worldAlong);
+    regionAir = fogMode != 0 && fogRegions.enabled == 1;
+  }
+
+  // Interleaved gradient noise (Jimenez): which point of its step each step
+  // is sampled at, different for neighbouring pixels.
+  float stepJitter(vec2 k) {
+    return fract(52.9829189 * fract(dot(gl_FragCoord.xy, k)));
+  }
+`;
+
+const MARCH_FRAGMENT = /* glsl */ `
+  ${AIR_GLSL}
+  #ifdef SHADOWED
+    uniform sampler2DShadow tShadow;
+    uniform mat4 viewToShadow;
+    uniform float shadowSoftness;
+  #endif
+  // The cone, in view space.
+  uniform vec3 apex;
+  uniform vec3 axis;
+  uniform vec3 across;
+  uniform vec3 across2;
+  uniform float coneCos;
+  uniform float penumbraCos;
+  uniform float coneTan;
+  uniform float reach;
+  uniform vec3 light;
+  uniform float phase;
+  uniform float time;
 
   // The colour a step's light takes from the air it scatters off: the air's
   // hue at full value (its largest channel scaled to 1), by SHAFT_FOG_TINT,
@@ -379,30 +420,16 @@ const MARCH_FRAGMENT = /* glsl */ `
   }
 
   void main() {
-    // The centre of the block of full-size pixels this small one covers.
-    vec2 local = min((floor(gl_FragCoord.xy) + 0.5) * factor, rect.zw - 0.5);
-    ivec2 pixel = ivec2(rect.xy + local);
-    float sceneZ = viewZAt(pixel);
-    vec2 ndc = local / rect.zw * 2.0 - 1.0;
-    vec4 nearP = projectionInverse * vec4(ndc, -1.0, 1.0);
-    vec4 farP = projectionInverse * vec4(ndc, 1.0, 1.0);
-    vec3 o = nearP.xyz / nearP.w;
-    vec3 d = normalize(farP.xyz / farP.w - o);
-    // Up to the surface this pixel shows, or the far plane past the sky.
-    float tScene = (sceneZ - o.z) / d.z;
-    vec3 worldOrigin = (viewToWorld * vec4(o, 1.0)).xyz;
-    vec3 worldAlong = (viewToWorld * vec4(o + d, 1.0)).xyz;
-    rayPoint = regionFogPoint(worldOrigin, worldAlong);
-    regionAir = fogMode != 0 && fogRegions.enabled == 1;
+    viewRay();
+    vec3 o = rayOrigin;
+    vec3 d = rayDir;
     vec2 span = coneInterval(o, d);
     float t0 = max(span.x, 0.0);
     float t1 = min(span.y, tScene);
     vec3 sum = vec3(0.0);
     if (t1 > t0) {
       float dt = (t1 - t0) / float(${SHAFT_STEPS});
-      // Interleaved gradient noise (Jimenez): which point of its step each
-      // step is sampled at, different for neighbouring pixels.
-      float jitter = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+      float jitter = stepJitter(vec2(0.06711056, 0.00583715));
       vec3 collected = vec3(0.0);
       for (int i = 0; i < ${SHAFT_STEPS}; i++) {
         float ta = t0 + float(i) * dt;
@@ -423,7 +450,7 @@ const MARCH_FRAGMENT = /* glsl */ `
     float h1 = min(around.y, tScene);
     if (h1 > h0) {
       float dt = (h1 - h0) / float(${HALO_STEPS});
-      float jitter = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.00583715, 0.06711056))));
+      float jitter = stepJitter(vec2(0.00583715, 0.06711056));
       vec3 collected = vec3(0.0);
       for (int i = 0; i < ${HALO_STEPS}; i++) {
         float ta = h0 + float(i) * dt;
@@ -435,6 +462,66 @@ const MARCH_FRAGMENT = /* glsl */ `
     }
     // The regions' edges are already in their own law; the level-wide fog and
     // SHAFT_AIR are masked by them here, as the surfaces are.
+    gl_FragColor = vec4(sum * (regionAir ? 1.0 : regionFogAt(rayPoint)), -sceneZ);
+  }`;
+
+// THE BAKED SUN'S SHAFTS: the air behind the shelters lit by the sun the
+// bake found reaching it (`BakedSunVolume`, tools/blender/sun_bake.py
+// `shaft_volume`: the share of the sun at each point, past the rock and the
+// shelters' walls and through the air above it). The same law as a spot's: a
+// step of the view ray collects the fog's F(b) - F(a) of the light its air
+// carries, here the sun's in-scatter, its irradiance E spread evenly over
+// every direction (an isotropic haze, E / 4 pi of radiance a unit of air),
+// times the share of it that is there. No gain and no fog tint: the haze
+// scatters the sun's own colour, and how much of it is the bake's to say.
+const SUN_MARCH_FRAGMENT = /* glsl */ `
+  ${AIR_GLSL}
+  uniform highp sampler3D tSun;
+  // The volume's box (three's world) and its samples on each axis.
+  uniform vec3 sunMin;
+  uniform vec3 sunMax;
+  uniform vec3 sunSize;
+  uniform vec3 light;
+
+  // The interval of t on o + t d (world) inside the box; empty when x >= y.
+  vec2 boxInterval(vec3 o, vec3 d) {
+    vec3 inv = 1.0 / d;
+    vec3 a = (sunMin - o) * inv;
+    vec3 b = (sunMax - o) * inv;
+    vec3 lo = min(a, b);
+    vec3 hi = max(a, b);
+    return vec2(max(max(lo.x, lo.y), lo.z), min(min(hi.x, hi.y), hi.z));
+  }
+
+  float sunAt(vec3 world) {
+    // Samples stand on the box's corners and every spacing between them.
+    vec3 uvw = ((world - sunMin) / (sunMax - sunMin) * (sunSize - 1.0) + 0.5) / sunSize;
+    return texture(tSun, uvw).r;
+  }
+
+  void main() {
+    viewRay();
+    // The view is rigid, so a distance along the ray is the same in either.
+    vec3 wo = (viewToWorld * vec4(rayOrigin, 1.0)).xyz;
+    vec3 wd = normalize((viewToWorld * vec4(rayDir, 0.0)).xyz);
+    vec2 span = boxInterval(wo, wd);
+    float t0 = max(span.x, 0.0);
+    float t1 = min(span.y, tScene);
+    vec3 sum = vec3(0.0);
+    if (t1 > t0) {
+      float dt = (t1 - t0) / float(${SUN_STEPS});
+      float jitter = stepJitter(vec2(0.06711056, 0.00583715));
+      float collected = 0.0;
+      for (int i = 0; i < ${SUN_STEPS}; i++) {
+        float ta = t0 + float(i) * dt;
+        float v = sunAt(wo + (ta + jitter * dt) * wd);
+        if (v > 0.0) {
+          vec3 tint = vec3(1.0);
+          collected += v * airBetween(rayOrigin + ta * rayDir, rayOrigin + (ta + dt) * rayDir, tint);
+        }
+      }
+      sum = light * collected;
+    }
     gl_FragColor = vec4(sum * (regionAir ? 1.0 : regionFogAt(rayPoint)), -sceneZ);
   }`;
 
@@ -540,6 +627,51 @@ function marchMaterial(shadowed: boolean): THREE.ShaderMaterial {
   });
 }
 
+function sunMarchMaterial(): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    vertexShader: VERTEX,
+    fragmentShader: SUN_MARCH_FRAGMENT,
+    uniforms: {
+      ...viewZUniforms(),
+      ...fogRegionUniforms(),
+      viewToWorld: { value: new THREE.Matrix4() },
+      projectionInverse: { value: new THREE.Matrix4() },
+      rect: { value: new THREE.Vector4() },
+      factor: { value: 2 },
+      tSun: { value: null },
+      sunMin: { value: new THREE.Vector3() },
+      sunMax: { value: new THREE.Vector3() },
+      sunSize: { value: new THREE.Vector3() },
+      light: { value: new THREE.Vector3() },
+      fogMode: { value: 0 },
+      fogDensity: { value: 0 },
+      fogNear: { value: 0 },
+      fogFar: { value: 1 },
+      fogGameCamera: { value: GAME_FOG_CAMERA },
+      worldZ: { value: new THREE.Vector4() },
+    },
+    toneMapped: false,
+    depthTest: false,
+    depthWrite: false,
+    // Added to the spots' light, as each spot's is to the others'.
+    blending: THREE.CustomBlending,
+    blendEquation: THREE.AddEquation,
+    blendSrc: THREE.OneFactor,
+    blendDst: THREE.OneFactor,
+    blendSrcAlpha: THREE.OneFactor,
+    blendDstAlpha: THREE.ZeroFactor,
+  });
+}
+
+// The sun the bake carries in the air behind the shelters, as the shafts
+// light it: the volume, and the level's sun (its linear colour and three's
+// intensity, the irradiance on a face square to it).
+export interface BakedSunShafts {
+  volume: BakedSunVolume;
+  color: THREE.Color;
+  intensity: number;
+}
+
 export class LightShafts {
   private factor = 2;
   private target: THREE.WebGLRenderTarget | null = null;
@@ -563,6 +695,10 @@ export class LightShafts {
     depthTest: false,
     depthWrite: false,
   });
+  private readonly sunMaterial = sunMarchMaterial();
+  // The baked sun, when its box is in view this frame (`select`).
+  private sunInView: BakedSunShafts | null = null;
+  private readonly sunBox = new THREE.Box3();
   private readonly marchQuad = new FullScreenQuad(this.plainMaterial);
   private readonly compositeQuad = new FullScreenQuad(this.compositeMaterial);
   private readonly frustum = new THREE.Frustum();
@@ -628,10 +764,18 @@ export class LightShafts {
     camera: THREE.Camera,
     fog: THREE.Fog | THREE.FogExp2 | null,
     regionAir: { regions: readonly FogRegionData[]; air: readonly RegionAir[] } | null = null,
+    sun: BakedSunShafts | null = null,
   ): boolean {
     this.inView.length = 0;
-    if (shafts.length === 0) return false;
+    this.sunInView = null;
+    if (shafts.length === 0 && !sun) return false;
     camera.updateMatrixWorld();
+    this.viewProjection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+    this.frustum.setFromProjectionMatrix(this.viewProjection);
+    if (sun && sun.intensity > 0 && this.frustum.intersectsBox(this.sunBox.set(sun.volume.min, sun.volume.max))) {
+      this.sunInView = sun;
+    }
+    if (shafts.length === 0) return this.sunInView !== null;
     const regions = fog ? regionAir : null;
     this.tint.setRGB(1, 1, 1);
     // One colour of air (the level-wide fog's, or every region's alike): its
@@ -647,8 +791,6 @@ export class LightShafts {
         g.intensity = s.glowIntensity * on;
       }
     }
-    this.viewProjection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
-    this.frustum.setFromProjectionMatrix(this.viewProjection);
     for (const s of shafts) {
       if (s.level <= 0 || !s.light.visible) continue;
       this.cone(s);
@@ -657,7 +799,7 @@ export class LightShafts {
       this.sphere.radius = Math.hypot(s.range / 2, far + SHAFT_HALO_RADIUS * 4);
       if (this.frustum.intersectsSphere(this.sphere)) this.inView.push(s);
     }
-    return this.inView.length > 0;
+    return this.inView.length > 0 || this.sunInView !== null;
   }
 
   // The selected shafts added to `frame`, which has just had the scene drawn
@@ -670,7 +812,7 @@ export class LightShafts {
     clock: number,
     rect: { x: number; y: number; w: number; h: number },
   ): void {
-    if (this.inView.length === 0) return;
+    if (this.inView.length === 0 && !this.sunInView) return;
     const r = this.renderer;
     this.fitTarget(rect.w, rect.h);
     const target = this.target!;
@@ -724,17 +866,7 @@ export class LightShafts {
         u.phase!.value = s.phase;
         u.time!.value = clock;
         u.regionTints!.value = this.regionTints;
-        if (fog instanceof THREE.FogExp2) {
-          u.fogMode!.value = 2;
-          u.fogDensity!.value = fog.density;
-        } else if (fog instanceof THREE.Fog) {
-          u.fogMode!.value = 1;
-          u.fogNear!.value = fog.near;
-          u.fogFar!.value = fog.far;
-        } else {
-          u.fogMode!.value = 0;
-        }
-        worldZInView(camera, u.worldZ!.value as THREE.Vector4);
+        airUniforms(u, fog, camera);
         if (shadowMap) {
           u.tShadow!.value = shadowMap;
           // The map spans the cone's full angle, 2 tan(angle) at unit
@@ -746,6 +878,30 @@ export class LightShafts {
           );
         }
         this.marchQuad.material = m;
+        this.marchQuad.render(r);
+      }
+
+      const sun = this.sunInView;
+      if (sun) {
+        const u = this.sunMaterial.uniforms;
+        u.tDepth!.value = frame.depthTexture;
+        u.cameraNear!.value = camera.near;
+        u.cameraFar!.value = camera.far;
+        u.orthographic!.value = orthographic;
+        (u.projectionInverse!.value as THREE.Matrix4).copy(camera.projectionMatrixInverse);
+        (u.viewToWorld!.value as THREE.Matrix4).copy(camera.matrixWorld);
+        (u.rect!.value as THREE.Vector4).set(rect.x, rect.y, rect.w, rect.h);
+        u.factor!.value = this.factor;
+        u.tSun!.value = sun.volume.texture;
+        (u.sunMin!.value as THREE.Vector3).copy(sun.volume.min);
+        (u.sunMax!.value as THREE.Vector3).copy(sun.volume.max);
+        const img = sun.volume.texture.image;
+        (u.sunSize!.value as THREE.Vector3).set(img.width, img.height, img.depth);
+        // An isotropic haze scatters E / 4 pi of radiance a unit of air.
+        const k = sun.intensity / (4 * Math.PI);
+        (u.light!.value as THREE.Vector3).set(sun.color.r * k, sun.color.g * k, sun.color.b * k);
+        airUniforms(u, fog, camera);
+        this.marchQuad.material = this.sunMaterial;
         this.marchQuad.render(r);
       }
 
@@ -776,6 +932,7 @@ export class LightShafts {
     this.freeTarget();
     this.shadowedMaterial.dispose();
     this.plainMaterial.dispose();
+    this.sunMaterial.dispose();
     this.compositeMaterial.dispose();
     this.marchQuad.dispose();
     this.compositeQuad.dispose();
@@ -808,6 +965,26 @@ export class LightShafts {
     this.target?.dispose();
     this.target = null;
   }
+}
+
+// The air's uniforms every march takes: the level-wide fog's law (the
+// regions' are their own uniform object), and world z in this view.
+function airUniforms(
+  u: Record<string, THREE.IUniform>,
+  fog: THREE.Fog | THREE.FogExp2 | null,
+  camera: THREE.Camera,
+): void {
+  if (fog instanceof THREE.FogExp2) {
+    u.fogMode!.value = 2;
+    u.fogDensity!.value = fog.density;
+  } else if (fog instanceof THREE.Fog) {
+    u.fogMode!.value = 1;
+    u.fogNear!.value = fog.near;
+    u.fogFar!.value = fog.far;
+  } else {
+    u.fogMode!.value = 0;
+  }
+  worldZInView(camera, u.worldZ!.value as THREE.Vector4);
 }
 
 const WHITE = new THREE.Color(1, 1, 1);

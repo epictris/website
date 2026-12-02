@@ -36,6 +36,7 @@ import type { Camera } from "../render/camera";
 import { GpuTimer } from "../render/gpuTimer";
 import { BodyVisual, pickTagOf, surfaceOf } from "./bodyVisuals";
 import { useBakedLighting } from "./bakedLighting";
+import { useShelterSun } from "./shelterSun";
 import { BallVisual } from "./ballVisual";
 import { ChainLayer } from "./chainVisual";
 import { LevelScene } from "./levelScene";
@@ -1746,6 +1747,11 @@ export class Scene3D {
       useBakedLighting(this.scene, slot.look?.bakedField() ?? null,
         this.shadowsOn && this.bakedContactShadows && level.ball && slot.ballVisual?.root.visible
           ? { position: slot.ballVisual.root.position, radius: level.ball.radius } : undefined);
+      // Behind the shelters the sun is the bake's, while one carrying it is
+      // drawn (shelterSun.ts); the air it lights there is the shafts'.
+      const sunVolume = slot.look?.bakedSun() ?? null;
+      useShelterSun(level.visualSource.data.shelters ?? null, slot.look?.bakedSunCarried() ?? false);
+      const sun = this.env.sun;
 
       // Inside the timer: the probe is six more draws of the scene, and the
       // perf HUD should say what the frame costs, not what the main view does.
@@ -1754,7 +1760,8 @@ export class Scene3D {
       // when a shaft is in view. Chosen before the reflection, because this is
       // also where the shafts' glow lights are set for the frame.
       const fog = this.env.shownFog();
-      const shafts = this.lightShafts.select(slot.lights.shafts(), this.camera, fog, this.env.regionAir());
+      const shafts = this.lightShafts.select(slot.lights.shafts(), this.camera, fog, this.env.regionAir(),
+        sunVolume && sun ? { volume: sunVolume, color: sun.color, intensity: sun.intensity } : null);
       // Before the ball's probe, so the pool the ball sees carries its mirror.
       this.mirrorPool();
       this.captureReflection(level);

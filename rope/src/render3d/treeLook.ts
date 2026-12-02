@@ -41,7 +41,7 @@ import { decodedFormationFile, decorationDelta, formationFile, loadFormationFile
 import { grownFor, grownNow, growthKey, lastGrown, requestGrowth, rockMeshOf } from "./growth";
 import { isWaking } from "./glow";
 import type { BakedField } from "./bakedLighting";
-import { loadLevelLight, type LevelLight } from "./levelLight";
+import { loadLevelLight, type BakedSunVolume, type LevelLight } from "./levelLight";
 import { approximateGlow, type GlowApproximation, type WorldGlow } from "./glowLights";
 import type { BakedLightRef } from "../level/levelFormat";
 import { bakedLamp, lampKey } from "../formation/lightBake";
@@ -183,6 +183,19 @@ export class TreeLook {
   // it is shown: what `Scene3D` lights the moving things by.
   bakedField(): BakedField | null {
     return this.bakedLightShown ? (this.light?.field ?? null) : null;
+  }
+
+  // The sun the bake carries in the air behind the shelters, once loaded and
+  // while shown: what the shafts are lit by.
+  bakedSun(): BakedSunVolume | null {
+    return this.bakedLightShown ? (this.light?.sun ?? null) : null;
+  }
+
+  // Whether the bake drawn carries the sun behind the shelters (in its maps
+  // and its field), so the live sun is taken off there (shelterSun.ts):
+  // whether or not its volume for the shafts loaded.
+  bakedSunCarried(): boolean {
+    return this.bakedLightShown && !!this.light?.result.sun;
   }
 
   // Show or hide the baked light (the editor's "baked light" toggle), to judge

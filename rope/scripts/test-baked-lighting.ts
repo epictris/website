@@ -85,3 +85,46 @@ assert.equal(bakedContactUniforms.bakedContactRadius.value,0);
 assert.ok(!shader.fragmentShader.includes("bakedContactVisibility"),"the player must not shadow its own probe lighting");
 field.dispose();
 console.log("baked lighting: validation, linear units, UV channel, SH, shader composition and level switching passed");
+
+// THE BAKED SUN'S SHARE (shelterSun.ts, tools/blender/sun_bake.py's twin,
+// whose test_sun_bake.py holds the same points): behind a shelter's outline
+// and its front 1, outside either 0, half on the outline and on the front.
+{
+  const { shelterSunBaked, shelterSunState, useShelterSun, SHELTER_EDGE } = await import("../src/render3d/shelterSun");
+  // A 10 m square from (0, 0) to (10, 10) in three's x, y (the level's y is
+  // down, so the shelter stands at y -5), its wall 2 m in front of the plane.
+  const square = { x: 5, y: -5, rot: 0, shape: { kind: "rect" as const, w: 10, h: 10 }, front: 2 };
+  const at = (x: number, y: number, z: number): number => shelterSunBaked([square], new THREE.Vector3(x, y, z));
+  assert.equal(at(5, 5, 0), 1);
+  assert.equal(at(5, 5, 3), 0);
+  assert.equal(at(-3, 5, 0), 0);
+  assert.ok(Math.abs(at(0, 5, 0) - 0.5) < 1e-9);
+  assert.ok(Math.abs(at(5, 5, 2) - 0.5) < 1e-9);
+  assert.equal(at(5, 5, 2 - 2 * SHELTER_EDGE), 1);
+  // Every lit program takes the share off its directional light...
+  assert.ok(THREE.ShaderChunk.lights_fragment_begin.includes("shelterSunBaked("));
+  assert.ok("shelterSun" in THREE.ShaderLib.standard.uniforms && "shelterSun" in THREE.ShaderLib.physical.uniforms);
+  // ...only while a bake carrying the sun is drawn.
+  useShelterSun([square], false);
+  assert.equal(shelterSunState().enabled, 0);
+  useShelterSun([square], true);
+  assert.equal(shelterSunState().enabled, 1);
+  assert.equal(shelterSunState().count, 1);
+  useShelterSun(null, true);
+  assert.equal(shelterSunState().enabled, 0);
+  console.log("ok shelter sun: baked behind the outline and the front, half on each, live elsewhere and without a sun bake");
+}
+
+// EVERY FILE A BAKE WRITES IS SERVED (src/server/formations.ts STORE_FILES):
+// a name the dev server does not know is answered with the editor's page,
+// which failed the whole bake in the editor alone while the game, served
+// statically, drew it (2026-12-02: `sun.bin`).
+{
+  const { STORE_FILES } = await import("../src/server/formations");
+  const { LIGHT_FILE, LIGHT_FIELD_FILE, LIGHT_SUN_FILE, lightmapFileName } = await import("../src/formation/lightBake");
+  for (const file of [LIGHT_FILE, LIGHT_FIELD_FILE, LIGHT_SUN_FILE, lightmapFileName("gitpo081"), lightmapFileName("prefab/abc_1")]) {
+    assert.ok(STORE_FILES.test(file), `the dev server does not serve a bake's ${file}`);
+  }
+  assert.ok(!STORE_FILES.test(`x${LIGHT_SUN_FILE}`) && !STORE_FILES.test("sunXbin"));
+  console.log("ok store files: the dev server serves every file a light bake writes");
+}

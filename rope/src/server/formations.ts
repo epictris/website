@@ -41,7 +41,7 @@ import { canonical, formationHash } from "../formation/recipe";
 import { decorationHash, paintSidecarText, type DecorationRequest } from "../formation/decoration";
 import { MATERIAL_LAYER_FILES, MATERIAL_LIBRARY_DIR, MATERIAL_NAME, MATERIALS_API, materialLayerHash, materialLibraryFile, type MaterialLayerRequest, type MaterialLibraryEntry } from "../formation/materialLayer";
 import { sha256Hex } from "../formation/sha256";
-import { isLightBakeQuality, LIGHT_BAKE_VERSION, LIGHT_FILE, lightBakeHash, type LightBakeManifest, type LightBakeQuality, type LightBakeResult } from "../formation/lightBake";
+import { isLightBakeQuality, LIGHT_BAKE_VERSION, LIGHT_FIELD_FILE, LIGHT_FILE, LIGHT_SUN_FILE, lightBakeHash, type LightBakeManifest, type LightBakeQuality, type LightBakeResult } from "../formation/lightBake";
 import { decodeMeshBin, type StoredMesh } from "../formation/meshBin";
 import { FORMATION_HASH, FORMATION_STORE, GEOMETRY_FILE, MESHES, MESHES_API, META_FILE, PAINT_API, ROCK_FILE, tierFileName, type FormationMeta } from "../formation/store";
 import type { FormationData, FormationTier } from "../level/levelFormat";
@@ -106,8 +106,13 @@ const KEEP_FINISHED = 40;
 
 // A material layer's mask, and its material's maps
 // (scripts/material-layer-build.ts), are the next four; a level's baked light
-// (scripts/light-bake.ts) its record and its rocks' maps.
-const STORE_FILES = /^(geometry\.glb|meta\.json|tier-\d+\.glb|decoration\.glb|layer\.png|mask\.png|color\.png|surface\.png|normal\.png|light\.json|field\.bin|lightmap-[A-Za-z0-9_.-]+\.png)$/;
+// (scripts/light-bake.ts) every file it writes, named by the constants it
+// writes them under: a name missing here is answered with the editor's page,
+// which once failed a whole bake on the editor alone (2026-12-02, `sun.bin`).
+const escaped = (name: string): string => name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+export const STORE_FILES = new RegExp(
+  `^(geometry\\.glb|meta\\.json|tier-\\d+\\.glb|decoration\\.glb|layer\\.png|mask\\.png|color\\.png|surface\\.png|normal\\.png|${[LIGHT_FILE, LIGHT_FIELD_FILE, LIGHT_SUN_FILE].map(escaped).join("|")}|lightmap-[A-Za-z0-9_.-]+\\.png)$`,
+);
 
 export function formationService(): Plugin {
   return {

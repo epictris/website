@@ -11,7 +11,7 @@
 // editor rebuild, ▶ Test).
 
 import * as THREE from "three";
-import { LIGHT_BAKE_VERSION, lightBakeFile, type LightBakeLightmap, type LightBakeResult } from "../formation/lightBake";
+import { LIGHT_BAKE_VERSION, lightBakeFile, type LightBakeLightmap, type LightBakeResult, type LightBakeSunVolume } from "../formation/lightBake";
 import { FORMATION_STORE } from "../formation/store";
 import type { BakedLightRef } from "../level/levelFormat";
 import { BakedField, validateBakedField, wearLightmap } from "./bakedLighting";
@@ -35,12 +35,41 @@ function loadLightmaps(result: LightBakeResult): Lightmaps {
   return maps;
 }
 
+// The sun in the air behind the shelters (`LightBakeSunVolume`), as the
+// shafts sample it: one byte a sample, filtered between samples.
+export class BakedSunVolume {
+  readonly texture: THREE.Data3DTexture;
+  readonly min: THREE.Vector3;
+  readonly max: THREE.Vector3;
+  constructor(header: LightBakeSunVolume, values: Uint8Array) {
+    const [nx, ny, nz] = header.size;
+    if (values.length !== nx * ny * nz) throw new Error(`its sun volume holds ${values.length} samples, not ${nx}x${ny}x${nz}`);
+    this.texture = new THREE.Data3DTexture(values, nx, ny, nz);
+    this.texture.format = THREE.RedFormat;
+    this.texture.type = THREE.UnsignedByteType;
+    this.texture.minFilter = this.texture.magFilter = THREE.LinearFilter;
+    this.texture.unpackAlignment = 1;
+    this.texture.generateMipmaps = false;
+    this.texture.needsUpdate = true;
+    this.min = new THREE.Vector3(...header.min);
+    this.max = new THREE.Vector3(...header.max);
+  }
+  dispose(): void {
+    this.texture.dispose();
+  }
+}
+
 export class LevelLight {
   readonly field: BakedField | null;
 
   // `coefficients`: the field's, read from its file; `maps`: the lightmaps,
-  // already on their way (`loadLevelLight`).
-  constructor(readonly result: LightBakeResult, coefficients: Float32Array | null, private readonly maps: Lightmaps) {
+  // already on their way (`loadLevelLight`); `sun`: the sun in the air.
+  constructor(
+    readonly result: LightBakeResult,
+    coefficients: Float32Array | null,
+    private readonly maps: Lightmaps,
+    readonly sun: BakedSunVolume | null = null,
+  ) {
     const f = result.field;
     this.field = f && coefficients ? new BakedField(validateBakedField({ version: f.version, min: f.min, max: f.max, size: f.size, coefficients })) : null;
   }
@@ -73,6 +102,7 @@ export class LevelLight {
 
   dispose(): void {
     this.field?.dispose();
+    this.sun?.dispose();
     for (const { texture } of this.maps.values()) texture.dispose();
   }
 }
@@ -92,13 +122,31 @@ export function loadLevelLight(ref: BakedLightRef): Promise<LevelLight | null> {
         // waiting for the field (2.7 MB on `ball`) first put the maps ~2.5 s
         // later on the editor's load (trace 2026-11-30).
         const maps = loadLightmaps(result);
-        if (!result.field) return new LevelLight(result, null, maps);
+        // The sun in the air is the shafts' alone: one that does not load
+        // costs the shafts, said once, and not the maps and the field, which
+        // carry the sun behind the shelters whether it loads or not.
+        const sunHeader = result.sun;
+        const sun: Promise<BakedSunVolume | null> = sunHeader
+          ? fetch(`${FORMATION_STORE}/${result.hash}/${sunHeader.file}`)
+              .then(async (r) => {
+                if (!r.ok) throw new Error(`${r.status}`);
+                return new BakedSunVolume(sunHeader, new Uint8Array(await r.arrayBuffer()));
+              })
+              .catch((e: unknown) => {
+                console.warn(`[render3d] the level's baked light ${ref.hash.slice(0, 12)} draws no shafts: its sun volume ${(e as Error).message}`);
+                return null;
+              })
+          : Promise.resolve(null);
         try {
-          const r = await fetch(`${FORMATION_STORE}/${result.hash}/${result.field.file}`);
-          if (!r.ok) throw new Error(`its probe field: ${r.status}`);
-          // Little-endian float32 (light_bake.py), which every platform the
-          // game runs on reads natively.
-          return new LevelLight(result, new Float32Array(await r.arrayBuffer()), maps);
+          let coefficients: Float32Array | null = null;
+          if (result.field) {
+            const r = await fetch(`${FORMATION_STORE}/${result.hash}/${result.field.file}`);
+            if (!r.ok) throw new Error(`its probe field: ${r.status}`);
+            // Little-endian float32 (light_bake.py), which every platform the
+            // game runs on reads natively.
+            coefficients = new Float32Array(await r.arrayBuffer());
+          }
+          return new LevelLight(result, coefficients, maps, await sun);
         } catch (e) {
           for (const { texture } of maps.values()) texture.dispose();
           throw e;

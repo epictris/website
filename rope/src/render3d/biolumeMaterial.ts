@@ -16,7 +16,7 @@
 //
 // Named as the export named it (`Cave Foliage · <object>`, decoration_prepare.py
 // calling the plant `formation.mushrooms` or `formation.pendant-orbs`). Nothing
-// the loading adds on top (shadows, depth prepass, background lift) is done
+// the loading adds on top (shadows, depth prepass) is done
 // here: the grown mesh goes through the same preparation (exportFiles.ts).
 //
 // The images are biolume.py's packed images as the generator made them

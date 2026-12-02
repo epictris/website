@@ -177,7 +177,12 @@ def _round(ob, voxel, radius):
 def flat_base(ob, floor):
     """Cut `ob` at height `floor`, dropping what is below, and cap the cut:
     the rock stands on the guide's floor, as a background rock stands in the
-    water or the ground (the references), and as recipe F keeps its bases."""
+    water or the ground (the references), and as recipe F keeps its bases.
+
+    The cap is filled as one region of the floor plane, a loop inside another
+    a hole in it: a guide with holes through it (a cave roof) keeps them open.
+    `holes_fill` capped every loop on its own and closed each hole at the
+    floor (2026-12-02, Tris's roof, a guide of genus 6 built genus 0)."""
     import bmesh
     bm = bmesh.new()
     bm.from_mesh(ob.data)
@@ -185,7 +190,9 @@ def flat_base(ob, floor):
     cut = bmesh.ops.bisect_plane(bm, geom=geom, plane_co=(0, 0, floor), plane_no=(0, 0, 1), clear_inner=True)
     edges = [e for e in cut["geom_cut"] if isinstance(e, bmesh.types.BMEdge)]
     if edges:
-        bmesh.ops.holes_fill(bm, edges=edges, sides=0)
+        # Dissolved back into n-gons: one cap face where the floor has no
+        # hole, a few round each hole (a face cannot hold one).
+        bmesh.ops.triangle_fill(bm, use_beauty=True, use_dissolve=True, edges=edges, normal=(0, 0, -1))
     bmesh.ops.recalc_face_normals(bm, faces=bm.faces[:])
     bm.to_mesh(ob.data)
     bm.free()

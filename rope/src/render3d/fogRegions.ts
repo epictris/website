@@ -2,7 +2,9 @@
 // drawn on the gameplay plane with air of its own: an amount (its `FogExp2`
 // density, `environment.ts`) and a colour. Regions mask the view at the
 // gameplay plane, so near rock and distant backdrop fade at the same authored
-// boundary. They do not change sunlight, ambient light or exposure.
+// boundary. They do not change the live sunlight, ambient light or exposure;
+// the light bake reads them as the air the baked sun crosses
+// (tools/blender/sun_bake.py, docs/lighting-and-surfaces.md "The baked sun").
 //
 // THE OVERLAP RULE. Each region gives a ray its own fog factor,
 // f_i = w_i * (1 - exp(-(density_i * depth)^2)), w_i its smoothstep edge

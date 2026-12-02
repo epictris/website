@@ -3767,8 +3767,12 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
   //   the editor's 15° while snap is on, as the rings do.
   // - Scale sizes by the pointer's distance from the target's centre on
   //   screen against where it started, on every axis the target sizes along;
-  //   an axis sizes along that one of the target's own (the gizmo's boxes are
-  //   local too).
+  //   an axis sizes along that WORLD axis, as grab and rotate do (the gizmo's
+  //   boxes stay local). A target turned off the world's axes is sized as
+  //   Blender sizes an object in object mode: each of its own axes by how
+  //   far the world scale stretches it (`ownScale`), exact while it stands on
+  //   the world's axes and the nearest size with no shear otherwise, since no
+  //   target has anywhere to record one.
   //
   // CONSTRAINTS. X, Y or Z holds it to that axis; Shift+X, Y or Z to the
   // plane of the other two (a turn: about the axis left out, as Blender's).
@@ -3790,7 +3794,12 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
   interface Xform {
     kind: XformKind;
     h: GizmoHandlers;
+    // The world axes it may be held to. For a size, those that stretch one of
+    // the target's own sized axes (`own`); for a grab or a turn, the
+    // handlers' own answer.
     axes: NonNullable<GizmoAxes>;
+    // A size: the target's own axes it sizes along, as the handlers say.
+    own: NonNullable<GizmoAxes>;
     pos0: THREE.Vector3;
     quat: THREE.Quaternion;
     plane: THREE.Plane;
@@ -3824,6 +3833,24 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
   let grab: Xform | null = null;
   const XFORM_NAMES: Record<XformKind, string> = { translate: "Grab", rotate: "Rotate", scale: "Scale" };
   const unitAxis = (a: XformAxis): THREE.Vector3 => new THREE.Vector3(a === "x" ? 1 : 0, a === "y" ? 1 : 0, a === "z" ? 1 : 0);
+  // The world axes a size may be held to: each one that has a part along any
+  // of the target's own sized axes, turned as the target is (`quat`). On the
+  // world's axes that is exactly `own`.
+  function worldScaleAxes(own: NonNullable<GizmoAxes>, quat: THREE.Quaternion): NonNullable<GizmoAxes> {
+    const dirs = XFORM_AXES.filter((i) => own[i]).map((i) => unitAxis(i).applyQuaternion(quat));
+    const reach = (a: XformAxis): boolean => dirs.some((d) => Math.abs(d[a]) > 1e-6);
+    return { x: reach("x"), y: reach("y"), z: reach("z") };
+  }
+  // A size along the WORLD axes (`world`, a factor per axis) as the factors
+  // along the target's own (Blender's object-mode resize, `TransMat3ToSize`):
+  // each own axis, turned as the target is, scaled in the world, measured.
+  // The world scale is the target's own while it stands on the world's axes;
+  // off them this is the nearest size with no shear, which nothing records.
+  // An axis the target does not size along stays at 1.
+  function ownScale(world: THREE.Vector3, quat: THREE.Quaternion, own: NonNullable<GizmoAxes>): THREE.Vector3 {
+    const f = (i: XformAxis): number => (own[i] ? unitAxis(i).applyQuaternion(quat).multiply(world).length() : 1);
+    return new THREE.Vector3(f("x"), f("y"), f("z"));
+  }
   const grabRay = new THREE.Raycaster();
   // Where the pointer's ray meets a plane.
   function rayOnPlane(plane: THREE.Plane, scr: Vec2): THREE.Vector3 | null {
@@ -3930,7 +3957,13 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
     let tree0: SolidNode | null = null;
     let centre: [number, number, number] = [0, 0, 0];
     const h: GizmoHandlers = {
-      pose: () => base.pose(),
+      // Turned as the guide's frame is, which is what its shapes are sized
+      // in, so a world axis is carried into that frame (`ownScale`).
+      pose: () => {
+        const quat = new THREE.Quaternion();
+        itemMatrix(f).decompose(new THREE.Vector3(), quat, new THREE.Vector3());
+        return { pos: base.pose().pos, quat };
+      },
       axes: (m) => (m === "scale" ? { x: true, y: true, z: true } : base.axes(m)),
       begin() {
         beginAction();
@@ -3963,9 +3996,10 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
     if (!spec) return false;
     const guideScale = kind === "scale" ? guideScaleHandlers(spec) : null;
     const h = guideScale?.h ?? handlersFor(spec);
-    const axes = h.axes(kind);
-    if (!axes || !(axes.x || axes.y || axes.z)) return false;
+    const own = h.axes(kind);
+    if (!own || !(own.x || own.y || own.z)) return false;
     const { pos, quat } = h.pose();
+    const axes = kind === "scale" ? worldScaleAxes(own, quat) : own;
     const before = history[history.length - 1];
     h.begin(kind);
     const top = history[history.length - 1];
@@ -3977,6 +4011,7 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
       kind,
       h,
       axes,
+      own,
       pos0: pos.clone(),
       quat: quat.clone(),
       plane: new THREE.Plane().setFromNormalAndCoplanarPoint(normal, pos),
@@ -4096,7 +4131,8 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
         if (!typing) return f;
         return Math.max(MIN_SCALE_FACTOR, typedValue(g, g.tabbed ? i : 0));
       };
-      run(() => g.h.apply("scale", g.pos0, g.quat, new THREE.Vector3(factor("x"), factor("y"), factor("z"))));
+      const world = new THREE.Vector3(factor("x"), factor("y"), factor("z"));
+      run(() => g.h.apply("scale", g.pos0, g.quat, ownScale(world, g.quat, g.own)));
       xformNotice(g, free.map(factor));
     }
     syncGizmo();
