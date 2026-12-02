@@ -808,11 +808,21 @@ def normal_maps(target, straight, matrix, seed, uv_name, sides, map_of_slot, sma
     slot = get(me.polygons, "material_index", len(me.polygons), 1, np.int32)
     smooth = get(me.polygons, "use_smooth", len(me.polygons), 1, bool)
     face_normal = get(me.polygons, "normal", len(me.polygons), 3)
+    corner_normal = get(me.corner_normals, "vector", nl, 3)
+    # A face the export held smooth over its own normal (scene_export.py
+    # `hold_flat_normals`) is baked as the flat face it is: its rays and its
+    # frame along that normal, not along vertex normals that tilt at its edges.
+    held_attr = me.attributes.get("bake.held_flat")
+    if held_attr is not None:
+        held = get(held_attr.data, "value", len(me.polygons), 1, bool)
+        starts = get(me.polygons, "loop_start", len(me.polygons), 1, np.int32)
+        face_normal = np.where(held[:, None], corner_normal[starts], face_normal)
+        smooth = smooth & ~held
     low_data = dict(
         tri_loops=tri_loops, loop_vert=get(me.loops, "vertex_index", nl, 1, np.int32),
         co=get(me.vertices, "co", len(me.vertices), 3), vert_normal=get(me.vertex_normals, "vector", len(me.vertices), 3),
         tri_smooth=smooth[tri_face], tri_normal=face_normal[tri_face],
-        loop_normal=get(me.corner_normals, "vector", nl, 3), loop_tangent=get(me.loops, "tangent", nl, 3),
+        loop_normal=corner_normal, loop_tangent=get(me.loops, "tangent", nl, 3),
         loop_sign=get(me.loops, "bitangent_sign", nl, 1), loop_uv=get(me.uv_layers[uv_name].data, "uv", nl, 2),
         tri_map=np.array([map_of_slot(s) for s in range(max(len(me.materials), 1))], dtype=np.int32)[slot[tri_face]],
         matrix=m)

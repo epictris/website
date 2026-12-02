@@ -55,7 +55,6 @@ Every one of these was paid for with a debugging day; the receipts are in [debug
 - **Your own evidence beats your own theory.** When a trace contradicts the hypothesis, the trace wins. When the corpus passes without a guard, the guard goes.
 - **Red then green.** A fix for a reported bundle needs a detector that is red on that bundle before the fix and green after; prove it by temporarily reverting.
 - **A second report of the same symptom means audit the class**, not the instance: grep for the pattern and fix or rule out every site.
-- **Two failed attempts means revert and report.** A precise diagnosis with no fix beats a half-fix in the tree.
 - **Prefer the textbook.** Rigid bodies: "what does Box2D do". Rendering: "what does three.js ship". Both cut both ways - a rejected technique with the reasons written down is worth as much as an adopted one.
 - **A one-frame spike is almost never the solver being wrong about this frame**; it is the solver being right about a discontinuity that was allowed to build up. Look for the drift first.
 - **Name what green cannot see.** Before claiming a fix verified, say which blind spots apply and what covered them (a probe, a render, or "needs a manual playtest for X"). The current list is in [debugging-physics](docs/debugging-physics.md#what-the-verification-suite-cannot-see).

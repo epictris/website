@@ -367,9 +367,6 @@ Each one exists because its absence cost a real debugging day.
 - **A second report of the same symptom means audit the class.**
   Stop fixing instances: enumerate every site that could carry the same blindness (grep for the pattern) and fix or rule out each.
   The compound-body corner class took four separate user reports (`234f`, `410f`, `306f`, `358f`) because each instance was fixed alone.
-- **Two failed attempts means revert and report.**
-  After two attempts that each trade one measured problem for another, revert to green, write down the diagnosis and what was tried, and stop.
-  A precise diagnosis with no fix is a better deliverable than a half-fix left in the tree (`session-326f`).
 - **Prefer the textbook.**
   The rigid bodies here are a solved problem; when a patch fights the structure, ask "what does Box2D do" before inventing (see [**The contact solver**](contact-solver.md#the-contact-solver)).
 - **Name what green cannot see.**

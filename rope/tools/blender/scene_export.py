@@ -1477,6 +1477,69 @@ def release_worker_data():
     gc.collect()
 
 
+# The faces `hold_flat_normals` turned smooth (a face attribute, carried to the
+# pieces the cuts make; not exported: only "_" attributes are).
+HELD_FLAT = "bake.held_flat"
+
+
+def hold_flat_normals(mesh):
+    """Shade every flat face smooth over its own corner normals, and mark it
+    (`HELD_FLAT`). Returns how many faces were flat.
+
+    A flat face's triangles are each baked against their own plane: the
+    tangent-space NORMAL pass takes a flat triangle's plane as its N, and so
+    does the native chip bake (`formations/detail.py`). The glTF exporter
+    writes the face's corner normals instead - its own normal, or the face's
+    normal carried onto the pieces the depth and texture-chunk cuts make of it
+    (`depth_lod.partition`, `split_large_faces`). On a planar face the two
+    agree. On a bent one (a Faceted rock's facets are bent up to the dissolve
+    angle: `ball`'s back wall, 178 n-gons, up to 287 mm out of plane) every
+    triangle and every piece leans its own way, the baked normal map records
+    each lean against the corner normals the game shades with, and the facet
+    drew as dark and light wedges (2026-12-02, Tris's back wall; Cycles'
+    bake of folded triangles, left open on 2026-11-23). Smooth over the same
+    corner normals, the bake's frame is the exporter's normal everywhere.
+
+    The corner normals themselves are not changed - a flat face's are its own
+    normal, or ones authored on it - so what the exporter writes does not
+    change either. Every edge of a flat face is made sharp first, so no
+    corner's normal is shared with the next face's; a smooth face keeps the
+    corner normals it had. `HELD_FLAT` tells the native chip bake which faces
+    these are: it casts a smooth face's rays along the vertex normals, which
+    tilt at a facet's edges, and a held face's along its own normal as a flat
+    face's were."""
+    import numpy as np
+    count = len(mesh.polygons)
+    if not count:
+        return 0
+    smooth = np.empty(count, bool)
+    mesh.polygons.foreach_get("use_smooth", smooth)
+    flat = ~smooth
+    if not flat.any():
+        return 0
+    corners = np.empty(len(mesh.loops) * 3, np.float32)
+    mesh.corner_normals.foreach_get("vector", corners)
+    corners = corners.reshape(-1, 3)
+    start = np.empty(count, np.int32)
+    total = np.empty(count, np.int32)
+    mesh.polygons.foreach_get("loop_start", start)
+    mesh.polygons.foreach_get("loop_total", total)
+    owner = np.repeat(np.arange(count), total)
+    flat_loops = flat[owner]
+    edge_of_loop = np.empty(len(mesh.loops), np.int32)
+    mesh.loops.foreach_get("edge_index", edge_of_loop)
+    sharp_attr = mesh.attributes.get("sharp_edge") or mesh.attributes.new("sharp_edge", "BOOLEAN", "EDGE")
+    sharp = np.zeros(len(mesh.edges), bool)
+    sharp_attr.data.foreach_get("value", sharp)
+    sharp[edge_of_loop[flat_loops]] = True
+    sharp_attr.data.foreach_set("value", sharp)
+    held = mesh.attributes.get(HELD_FLAT) or mesh.attributes.new(HELD_FLAT, "BOOLEAN", "FACE")
+    held.data.foreach_set("value", flat)
+    mesh.polygons.foreach_set("use_smooth", np.ones(count, bool))
+    mesh.normals_split_custom_set(corners.tolist())
+    return int(flat.sum())
+
+
 def bake_procedural_textures(kept, cache_dir=None, paints=(), warnings=None, stale_occlusion=False):
     """Bake every procedural Base Color (and Normal) the kept meshes use into
     an image of the object's own, and wire it in, so glTF carries the stone as
@@ -1634,6 +1697,11 @@ def bake_procedural_textures(kept, cache_dir=None, paints=(), warnings=None, sta
                 "painted as edge line")
         if slate_rock and render_setting(ob, "export_creases"):
             bows[ob] = straight_creases(ob, mesh)
+        # After the creases (`curve.rebuild_mesh` shades the mesh anew), before
+        # the cuts, so every piece is held as its face was.
+        held = hold_flat_normals(mesh)
+        if held:
+            log(f"normals {ob.name}: {held} flat faces hold their own normal at every corner")
         if slate_rock:
             from formations import depth_lod
             added = depth_lod.partition(mesh, ob)
