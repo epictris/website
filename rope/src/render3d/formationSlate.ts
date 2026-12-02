@@ -31,6 +31,7 @@
 // level plays; the bake has all of them.
 
 import * as THREE from "three";
+import { keepsVertexPosition } from "./depthPrepass";
 
 // slate.py's numbers, by the same names.
 const COOL = "#2f3546";
@@ -190,6 +191,11 @@ ${NOISE}`,
       );
   };
   m.customProgramCacheKey = () => "formation-slate-v1";
+  // The patch only hands the rock's attributes on as varyings, so the rock
+  // lays its depth first as a baked one does (depthPrepass.ts): its fragment
+  // is the expensive kind, and without the stand-in a rock drawn before the
+  // one in front of it was shaded in full and then painted over.
+  keepsVertexPosition(m);
   // Three's dielectric reflectance at Specular 0.5 is 0.04; Principled's
   // level scales it, so 0.1 is 0.008.
   m.specularIntensity = SPECULAR / 0.5;

@@ -13,6 +13,7 @@
 // Everything is in the formation's frame, the frame the strokes are kept in.
 
 import * as THREE from "three";
+import { isDepthStandIn } from "../render3d/depthPrepass";
 import type { PaintStamp } from "../level/levelFormat";
 import { compositeStamp, StampPoints } from "../formation/stampField";
 
@@ -63,7 +64,8 @@ function sampleRock(rock: THREE.Object3D): { points: Float32Array; normals: Floa
   const c = new THREE.Vector3();
   rock.traverse((o) => {
     const mesh = o as THREE.Mesh;
-    if (!mesh.isMesh) return;
+    // A depth stand-in shares its mesh's triangles (depthPrepass.ts).
+    if (!mesh.isMesh || isDepthStandIn(o)) return;
     const pos = mesh.geometry.getAttribute("position");
     if (!pos) return;
     const index = mesh.geometry.getIndex();

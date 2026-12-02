@@ -44,9 +44,13 @@
 // opaque, writes and tests depth the default way, cuts nothing out of itself
 // (no alpha test, map or hash), moves no vertex (no displacement, morph or
 // skin) and has no shader patch of its own (whose vertex half could be
-// anything). Back-side-only materials are out too: the stand-in draws front
-// faces, which must be a subset of what its mesh draws. A double-sided mesh's
-// back faces get no stand-in and are depth-tested as before.
+// anything) unless the patch is declared to keep every vertex where three
+// puts it (`keepsVertexPosition`): one that only adds varyings beside three's
+// own position code leaves `gl_Position` the same expression, which the
+// `invariant` makes the same value. Back-side-only materials are out too: the
+// stand-in draws front faces, which must be a subset of what its mesh draws. A
+// double-sided mesh's back faces get no stand-in and are depth-tested as
+// before.
 
 import * as THREE from "three";
 
@@ -65,6 +69,20 @@ const DEPTH_ONLY = new THREE.MeshBasicMaterial({
   toneMapped: false,
 });
 DEPTH_ONLY.name = STAND_IN;
+
+// Materials whose own shader patch is declared to move no vertex and cut no
+// fragment (see the header): the patch only adds to the vertex shader, never
+// naming `transformed`, `mvPosition` or `gl_Position`, and its fragment half
+// neither discards nor writes `gl_FragDepth`. Every patch later chained onto
+// a declared material is bound by the same, since the declaration stays with
+// the material. A declaration, checked for each material that makes one by a
+// `cli render3d` case, not a promise taken on trust.
+const positionKept = new WeakSet<THREE.Material>();
+
+export function keepsVertexPosition<M extends THREE.Material>(material: M): M {
+  positionKept.add(material);
+  return material;
+}
 
 // Why `mesh` cannot take a stand-in, or null when it can. A reason rather than
 // a boolean so `cli render3d` and a probe can say what kept a mesh out.
@@ -87,7 +105,7 @@ export function prepassRefusal(mesh: THREE.Mesh): string | null {
   if (maps.alphaMap) return "alpha map";
   if (maps.displacementMap) return "displacement map";
   if (maps.wireframe) return "wireframe";
-  if (Object.prototype.hasOwnProperty.call(material, "onBeforeCompile")) return "shader patch";
+  if (Object.prototype.hasOwnProperty.call(material, "onBeforeCompile") && !positionKept.has(material)) return "shader patch";
   return null;
 }
 

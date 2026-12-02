@@ -215,6 +215,7 @@ A rock that is not baked is drawn in `src/render3d/formationSlate.ts`, the paint
 It cannot draw the 0.5 m occlusion, the shading Bevel's rounding, the chamfer strips or the detail map's chips.
 Its `geometry.glb` is downloaded through the byte store as a baked tier is (`withDownload`, `render3d/formations.ts`), so the request goes out while the scene is still being built; asked from the GLTF loader directly (until 2026-11-30) it waited for the loader's module, a task after the build, which on `ball` put 48 rocks' ~95 MB behind the editor's 3 s first build.
 It has not yet been judged against the bake by Tris.
+It lays its depth first as a baked tier does ([render3d](render3d.md#fill-cost), since 2026-12-02): before, an unbaked rock was shaded wherever another stood in front of it, which made the grotto at `ball`'s spawn cost 3.2 ms more than it needed at 4K.
 
 ## Decorations
 

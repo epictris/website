@@ -115,6 +115,24 @@ The picture is the same: with the clock pinned, every combination of the two dif
 At 1080p the saving is a smaller share because the fixed-size passes (the ball's probe, the shadow maps, the shafts) are a larger part of the frame there; they are the next thing a weaker GPU pays for.
 `cli render3d` holds the patches' shape (the `fill:` cases); the exactness and the timings are live-only, by the method in [debugging-rendering](debugging-rendering.md#costing-a-pass).
 
+**The unbaked rocks lay their depth first too** (since 2026-12-02).
+A rock with no bake is drawn in the iteration look ([formations](formations.md#the-iteration-look)), whose `geometry.glb` was loaded outside the export path and never joined the prepass, and whose slate material would have been refused anyway for its shader patch.
+On `ball` that was 1.14 M of the scenery's 2.1 M triangles, and the grotto at the spawn is nearly all of them (86% of a 4K frame), shaded with the slate's object-space noise about twice per pixel.
+The slate's patch only hands the rock's attributes on as varyings, so it is declared position-keeping (`keepsVertexPosition`), and `loadGeometryFile` joins its meshes as `loadExportFile` does.
+A declaration, not a trust: the `fill:` case runs the patch on three's physical shaders and checks that every stock vertex line is kept in order, that nothing it adds to the vertex shader names the position three computes (`transformed`, `mvPosition`, `gl_Position`) or pulls in a chunk or a define, and that its fragment half neither discards nor writes `gl_FragDepth`.
+The declaration stays with the material, so a patch chained onto it later (the baked light's, the paint layers') is bound by the same rule; each of today's only adds varyings.
+A walk over a rock's meshes skips the stand-ins (`isDepthStandIn`), as the growth, the shards and the paint coverage do, since a stand-in shares its mesh's triangles.
+Measured headless on the RTX 4070 SUPER (`cli shot --gl angle`, NVIDIA offload, the spawn of an idle bundle, pass ablation in interleaved blocks), GPU time per frame with the depth of field off:
+
+| | 3840x2160 | 1920x1080 |
+|---|---|---|
+| before | 10.7 ms | 4.6 ms |
+| slate rocks lay depth first | 7.5 ms | 3.5 ms |
+
+The grab at 1920x1080 differs from the one before by 38 pixels, and two grabs of the same build by 37.
+
+What is left at the spawn, 4K, after it: the rocks' shading ~4.3 ms (about 0.6 ms per million pixels covered, the baked rocks and the slate alike), the rocks' geometry ~2 ms, the ball's probe ~1.8 ms (fixed size: ~1.5 ms at 1080p too), the depth of field at `high` ~2 ms, and the mirror, shafts, shadow pass, pools and fog each 0.3 ms or less.
+
 ## Main-thread cost
 
 By 2026-11-27 the frame was bound by the main thread rather than the GPU: Tris's trace on BALL ran under 100 fps at any resolution, and the frame callback took 9.8 ms against a GPU time of about 4 ms.

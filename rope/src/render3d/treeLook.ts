@@ -18,6 +18,7 @@
 // Every drawn thing answers a pick with its node's id (`pickTagOf`).
 
 import * as THREE from "three";
+import { isDepthStandIn } from "./depthPrepass";
 import type { ContactPulses } from "../engine/contactPulses";
 import type { CollisionObject2D } from "../engine/body";
 import { decorationMushroom, mushroomParameters } from "../level/mushroom";
@@ -613,7 +614,9 @@ export class TreeLook {
     const copies = new Map<THREE.Material, THREE.Material>();
     node.traverse((o) => {
       const mesh = o as THREE.Mesh;
-      if (!mesh.isMesh || Array.isArray(mesh.material) || !exposePaintUv(mesh.geometry, baked)) return;
+      // A depth stand-in keeps the one shared depth-only program: layers on
+      // it would sample their maps in the prepass for nothing.
+      if (!mesh.isMesh || isDepthStandIn(o) || Array.isArray(mesh.material) || !exposePaintUv(mesh.geometry, baked)) return;
       let copy = copies.get(mesh.material);
       if (!copy) {
         copy = layered(mesh.material, layers);

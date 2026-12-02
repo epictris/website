@@ -219,6 +219,7 @@ import {
   PREPASS_ORDER,
   prepassRefusal,
 } from "../render3d/depthPrepass";
+import { formationSlateMaterial } from "../render3d/formationSlate";
 import { stopAtLoop } from "../render3d/chainVisual";
 import { CHAIN_LINK_LEN, walkChain } from "../render/chainMetrics";
 import { BallPlayer } from "../classes/ballPlayer";
@@ -6103,9 +6104,37 @@ function fillCost(): CaseResult[] {
     .filter(([want, got, joinedAnyway]) => got !== want || joinedAnyway)
     .map(([want, got]) => `${want}: ${got ?? "accepted"}`);
 
+  // A patch declared to keep every vertex where three puts it
+  // (`keepsVertexPosition`) is let in: the slate's, which only hands the
+  // rock's attributes on. Checked rather than trusted: run on three's own
+  // physical shaders, the patch keeps every vertex line in order, what it adds
+  // to the vertex shader never names the position three computes (nor pulls in
+  // a chunk or a define that could), and its fragment half cuts nothing.
+  const slateMaterial = formationSlateMaterial();
+  const slateRefusal = prepassRefusal(new THREE.Mesh(geometry, slateMaterial));
+  const stock = THREE.ShaderLib.physical;
+  const slateShader = { vertexShader: stock.vertexShader, fragmentShader: stock.fragmentShader, uniforms: {} } as unknown as THREE.WebGLProgramParametersWithUniforms;
+  slateMaterial.onBeforeCompile(slateShader, undefined as unknown as THREE.WebGLRenderer);
+  const stockLines = stock.vertexShader.split("\n");
+  const added: string[] = [];
+  let kept = 0;
+  for (const line of slateShader.vertexShader.split("\n")) {
+    if (kept < stockLines.length && line === stockLines[kept]) kept++;
+    else added.push(line);
+  }
+  const moves = added.filter((l) => /\b(transformed|mvPosition|gl_Position)\b|^\s*#\s*(include|define)\b/.test(l));
+  const stockFragment = new Set(stock.fragmentShader.split("\n"));
+  const cuts = slateShader.fragmentShader.split("\n").filter((l) => !stockFragment.has(l) && /\bdiscard\b|\bgl_FragDepth\b/.test(l));
+  const slateKeeps = kept === stockLines.length && added.length > 0 && moves.length === 0 && cuts.length === 0;
+
   geometry.dispose();
 
   return [
+    {
+      name: "fill: the unbaked rock's slate takes a depth stand-in: its vertex patch only adds, moving no vertex, and it cuts no fragment",
+      pass: slateRefusal === null && slateKeeps,
+      detail: `refusal ${slateRefusal ?? "none"}, stock lines kept ${kept}/${stockLines.length}, added ${added.length}, naming the position: ${moves.join(" | ") || "none"}, cutting: ${cuts.join(" | ") || "none"}`,
+    },
     {
       name: "fill: every direct light's surface model is skipped where the light does not reach, and the patch is idempotent",
       pass: guarded === 3 && bare === 0 && idempotent,

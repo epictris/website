@@ -18,6 +18,7 @@ import { formationServedFile } from "../formation/bundle";
 import { gltfLoader, trackPending } from "./assets";
 import { withDownload } from "./download";
 import { prepareSlateGeometry } from "./formationSlate";
+import { joinDepthPrepass } from "./depthPrepass";
 import { loadExportFile, decodedFile, forgetFiles } from "./exportFiles";
 
 export { autoTier, chosenTierOf as chosenTier } from "../formation/tiers";
@@ -72,6 +73,9 @@ function loadGeometryFile(file: string): Promise<THREE.Object3D | null> {
           mesh.receiveShadow = true;
           root.add(mesh);
         }
+        // What is opaque lays its depth first, as a baked tier's meshes do
+        // (`loadExportFile`, depthPrepass.ts).
+        for (const mesh of meshes) joinDepthPrepass(mesh);
         return root as THREE.Object3D;
       })
       .catch((err: unknown) => {

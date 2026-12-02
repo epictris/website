@@ -19,6 +19,7 @@
 // ready.
 
 import * as THREE from "three";
+import { isDepthStandIn } from "../render3d/depthPrepass";
 import { decorationMaskFile, isMaterialLayer, materialOf } from "../formation/decoration";
 import { MaterialMask, MASK_SIDE, rasterizePaintUv, type MaskTexels, type PaintUvMesh } from "../formation/materialMask";
 import { materialLayerHash, MATERIALS_API, type MaterialLibraryEntry } from "../formation/materialLayer";
@@ -267,7 +268,8 @@ export function paintUvMeshes(rock: THREE.Object3D): PaintUvMesh[] {
   const v = new THREE.Vector3();
   rock.traverse((o) => {
     const mesh = o as THREE.Mesh;
-    if (!mesh.isMesh) return;
+    // A depth stand-in shares its mesh's triangles (depthPrepass.ts).
+    if (!mesh.isMesh || isDepthStandIn(o)) return;
     const g = mesh.geometry;
     const pos = g.getAttribute("position");
     const uv = g.getAttribute("uv");
