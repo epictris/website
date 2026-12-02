@@ -33,7 +33,7 @@ export const WORKSPACE_TITLES: Record<Workspace, string> = {
   "2d":
     "The gameplay plane, at any angle (Align camera to plane faces it): collision outlines, chains, vines, roots, mushrooms, lights, camera regions and notes (1)",
   formations: "Free 3D view: solid and collision guides, and generating rock from them (2)",
-  decorations: "Free 3D view: placing, painting and growing moss, ivy, ferns, vines and mushrooms on the rocks, and the point and spot lights that light them (3)",
+  decorations: "Free 3D view: placing, painting and growing moss, ivy, ferns, vines and mushrooms on the rocks, the point and spot lights that light them, and the fog regions' air (3)",
   texturing: "Free 3D view: painting the rocks with materials from the library, Blender materials baked onto each rock (4)",
 };
 
@@ -53,19 +53,23 @@ export function workspaceLayers(ws: Workspace): readonly EdLayer[] | null {
 //   still draws them.
 // - Formations: the bodies a rock is made from - the formations themselves and
 //   the collision a guide is taken from.
-// - Decorations: the rocks, what grows on them, and the lights that light
-//   them (point and spot lights are placed there as well as in 2D).
+// - Decorations: the rocks, what grows on them, the lights that light them
+//   (point and spot lights are placed there as well as in 2D), and the fog
+//   regions, the air they stand in (drawn as the box of air they hold; since
+//   2026-12-02 theirs alone, Tris: "fog should really be part of the
+//   decorations workspace").
 // - Texturing: the rocks and the materials painted on them (material layers,
 //   decorations of kind `material`, which Decorations leaves out).
 export function inWorkspace(ws: Workspace, item: EdItem, is3d: boolean): boolean {
   const material = item.decoration?.kind === "material";
   switch (ws) {
     case "2d":
-      return !is3d && item.object !== "decoration";
+      return !is3d && item.object !== "decoration" && item.object !== "fog";
     case "formations":
       return item.layer === "scene" && (item.object === "formation" || item.object === "collision");
     case "decorations":
-      return item.layer === "scene" && (item.object === "formation" || item.object === "light" || (item.object === "decoration" && !material));
+      return item.layer === "scene" && (item.object === "formation" || item.object === "light" || item.object === "fog" ||
+        (item.object === "decoration" && !material));
     case "texturing":
       return item.layer === "scene" && (item.object === "formation" || (item.object === "decoration" && material));
   }
@@ -79,7 +83,7 @@ export function paintsRocks(ws: Workspace): boolean {
 // THE INSPECTOR, per workspace. 2D hides only what belongs to the other two;
 // the 3D workspaces show the few sections their work needs, so a rock's panel
 // is its recipe and not its bounce, friction and mover first.
-const HIDDEN_IN_2D = ["body/Formation", "formation/Formation", "body/Decorations", "formation/Decorations", "body/Materials", "formation/Materials", "decoration/"];
+const HIDDEN_IN_2D = ["fog/", "body/Formation", "formation/Formation", "body/Decorations", "formation/Decorations", "body/Materials", "formation/Materials", "decoration/"];
 const SHOWN: Record<Exclude<Workspace, "2d">, readonly string[]> = {
   formations: [
     "node/",
@@ -100,8 +104,9 @@ const SHOWN: Record<Exclude<Workspace, "2d">, readonly string[]> = {
     // light (the Sun, the Environment) read the same in every workspace.
     "level/Player spawn",
     // ...and the point and spot lights placed here (`light/Transform`,
-    // `light/Light`, `light/Spot`, `light/Wake`).
+    // `light/Light`, `light/Spot`, `light/Wake`), and the fog regions.
     "light/",
+    "fog/",
     "body/Decorations",
     "formation/Decorations",
     "decoration/",

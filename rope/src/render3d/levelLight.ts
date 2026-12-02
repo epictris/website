@@ -15,6 +15,7 @@ import { LIGHT_BAKE_VERSION, lightBakeFile, type LightBakeLightmap, type LightBa
 import { FORMATION_STORE } from "../formation/store";
 import type { BakedLightRef } from "../level/levelFormat";
 import { BakedField, validateBakedField, wearLightmap } from "./bakedLighting";
+import { trackPending } from "./assets";
 
 type Lightmaps = Map<string, { entry: LightBakeLightmap; texture: THREE.Texture }>;
 
@@ -23,7 +24,12 @@ function loadLightmaps(result: LightBakeResult): Lightmaps {
   const maps: Lightmaps = new Map();
   const loader = new THREE.TextureLoader();
   for (const entry of result.lightmaps) {
-    const texture = loader.load(`${FORMATION_STORE}/${result.hash}/${entry.file}`);
+    const url = `${FORMATION_STORE}/${result.hash}/${entry.file}`;
+    let landed: () => void = () => {};
+    // Tracked, as the bake itself is (`loadLevelLight`): a headless grab
+    // waits for every map, or it photographs rock lit by nothing.
+    void trackPending(new Promise<void>((resolve) => (landed = resolve)), `lightmap ${entry.id}`);
+    const texture = loader.load(url, () => landed(), undefined, () => landed());
     // Written by Blender as a glTF image is (row 0 at the top, the UV's v
     // flipped by the importer), and sRGB-encoded (lightmap_encoding.py).
     texture.flipY = false;
@@ -156,7 +162,11 @@ export function loadLevelLight(ref: BakedLightRef): Promise<LevelLight | null> {
         console.warn(`[render3d] the level's baked light ${ref.hash.slice(0, 12)} is not drawn: ${(e as Error).message}`);
         return null;
       });
-    loads.set(ref.hash, p);
+    // Tracked (`trackPending`) because a headless grab must wait for it:
+    // behind a shelter whose daylight it carries the live sun and sky are
+    // off, so a frame taken before it lands shows that rock lit by nothing.
+    loads.set(ref.hash, trackPending(p, `baked light ${ref.hash.slice(0, 12)}`));
+    p = loads.get(ref.hash)!;
   }
   return p;
 }

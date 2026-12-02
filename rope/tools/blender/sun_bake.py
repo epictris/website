@@ -106,7 +106,9 @@ def fog_sigma(points, fog):
     """The air's extinction (1/m) at each point (three's world): each fog
     region's `sigma` times its edge weight where the point stands on the
     plane, the largest of them (fogRegions.ts: overlaps never add). A region
-    is a volume through every depth, as the game's fog is."""
+    is a volume through every depth behind its `begin` (z, from its `start`;
+    absent, from the camera) as far as its `end` (from its `depth`; absent,
+    every depth), as the game's fog is (fogRegions.ts `airShare`)."""
     p = np.asarray(points, float)
     x, y = p[:, 0], -p[:, 1]  # the level's y is down
     out = np.zeros(len(p))
@@ -114,12 +116,21 @@ def fog_sigma(points, fog):
         dx, dy = x - r["x"], y - r["y"]
         c, s = math.cos(r["rot"]), math.sin(r["rot"])
         u, v = dx * c + dy * s, -dx * s + dy * c
+        def ease(inside, f):
+            return smoothstep(0.0, f, inside) if f > 0 else (inside >= 0).astype(float)
         if r["circle"]:
-            inside = r["hw"] - np.hypot(u, v)
+            w = ease(r["hw"] - np.hypot(u, v), float(r["falloff"]))
+        elif r.get("edges") is not None:
+            # Edge by edge (left, right, top, bottom; v runs down), the weakest.
+            fl, fr, ft, fb = (float(e) for e in r["edges"])
+            w = np.minimum(np.minimum(ease(r["hw"] + u, fl), ease(r["hw"] - u, fr)),
+                           np.minimum(ease(r["hh"] + v, ft), ease(r["hh"] - v, fb)))
         else:
-            inside = np.minimum(r["hw"] - np.abs(u), r["hh"] - np.abs(v))
-        f = float(r["falloff"])
-        w = smoothstep(0.0, f, inside) if f > 0 else (inside >= 0).astype(float)
+            w = ease(np.minimum(r["hw"] - np.abs(u), r["hh"] - np.abs(v)), float(r["falloff"]))
+        if r.get("begin") is not None:
+            w = w * (p[:, 2] < float(r["begin"]))
+        if r.get("end") is not None:
+            w = w * (p[:, 2] > float(r["end"]))
         out = np.maximum(out, w * float(r["sigma"]))
     return out
 
@@ -261,11 +272,14 @@ def grid(lo, hi, spacing):
     return dims, np.column_stack((xx.ravel(), yy.ravel(), zz.ravel()))
 
 
-def sun_light(points, tree, toward_sun, shelters, fog):
-    """The share of the sun the air at each point carries in the bake: the
-    baked share (`shelter_mask`), where it sees the sun past the rock and the
-    walls, through the air (`fog_transmittance`)."""
-    v = shelter_mask(points, shelters)
+def sun_light(points, tree, toward_sun, fog):
+    """The share of the sun the air at each point carries: where there is air
+    (a fog region's, `fog_sigma`), what of the sun reaches it past the rock
+    and the shelters' walls, through the air (`fog_transmittance`). Behind a
+    shelter or not: a shaft is sunlit air beside shadowed air wherever the
+    rock makes it, a cave's mouth and a hole in a grotto's roof alike (the
+    shelters bake the sun ON the rock, not in the air)."""
+    v = (fog_sigma(points, fog) > 0).astype(float)
     live = v > 0
     if live.any():
         seen = sees_sun(tree, points[live], toward_sun)
@@ -277,7 +291,28 @@ def sun_light(points, tree, toward_sun, shelters, fog):
     return v
 
 
-def shaft_volume(tree, toward_sun, shelters, fog, lo, hi, spacing, cap, log=print):
+def sheltered_sunlit_box(tree, toward_sun, shelters, lo, hi, spacing=0.5):
+    """The three's-world box round the air behind the shelters that sees the
+    sun past the rock and the walls, fog or none, found on a grid `spacing`
+    apart over `lo`..`hi`; None where none does. Where the sun is baked ON
+    the rock: the rocks round it take the sun's pass, whether or not a fog
+    region's air is there to show a shaft (`sun_light`)."""
+    lo, hi = np.asarray(lo, float), np.asarray(hi, float)
+    if not np.all(lo < hi):
+        return None
+    _, points = grid(lo, hi, spacing)
+    inside = shelter_mask(points, shelters) > 0
+    if not inside.any():
+        return None
+    points = points[inside]
+    seen = sees_sun(tree, points, toward_sun)
+    if not seen.any():
+        return None
+    lit = points[seen]
+    return np.maximum(lit.min(axis=0) - spacing, lo), np.minimum(lit.max(axis=0) + spacing, hi)
+
+
+def shaft_volume(tree, toward_sun, fog, lo, hi, spacing, cap, log=print):
     """The sun the air carries over the box `lo`..`hi` (three's world), for
     the game's shafts (render3d/lightShafts.ts): found on a coarse grid
     first, then sampled `spacing` apart (wider past `cap` samples) over the
@@ -285,11 +320,13 @@ def shaft_volume(tree, toward_sun, shelters, fog, lo, hi, spacing, cap, log=prin
     else {min, max, size, values} (values z-major, then y, then x, as the
     game's 3D texture reads them)."""
     lo, hi = np.asarray(lo, float), np.asarray(hi, float)
+    if not np.all(lo < hi):
+        return None
     # The search: fine enough that a shaft through a hole half a metre across
     # is sampled somewhere along its length.
     coarse = max(spacing * 2, 0.5)
     dims, points = grid(lo, hi, coarse)
-    v = sun_light(points, tree, toward_sun, shelters, fog)
+    v = sun_light(points, tree, toward_sun, fog)
     if not (v > 1 / 255).any():
         return None
     lit = points[v > 1 / 255]
@@ -305,7 +342,7 @@ def shaft_volume(tree, toward_sun, shelters, fog, lo, hi, spacing, cap, log=prin
         spacing *= 1.2
         dims = np.maximum(2, np.ceil((b - a) / spacing).astype(int) + 1)
     dims, points = grid(a, b, spacing)
-    v = sun_light(points, tree, toward_sun, shelters, fog)
+    v = sun_light(points, tree, toward_sun, fog)
     log(f"sun: shaft volume {'x'.join(map(str, dims))} ({spacing:.2f} m apart), "
         f"{int((v > 1 / 255).sum())} lit")
     return {"min": a.tolist(), "max": b.tolist(), "size": dims.tolist(), "values": v}

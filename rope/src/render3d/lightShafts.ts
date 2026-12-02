@@ -192,10 +192,12 @@ const AIR_GLSL = /* glsl */ `
   // there takes, and (with regions) the colour it is mixed toward in \`tint\`.
   // With regions it is the surfaces' own law, region by region, edge weights
   // and all (\`regionFog\`); otherwise the level-wide fog's, or SHAFT_AIR.
-  float fogAt(float depth, inout vec3 tint) {
+  // \`pointZ\` is the world z of the point at that depth, which places it
+  // against the regions' start planes (\`fogRegionAirShare\`).
+  float fogAt(float depth, float pointZ, inout vec3 tint) {
     // The working-space colours (texel 2): the hue is taken in linear light,
     // as \`select\` takes the level-wide fog's from \`fog.color\`.
-    if (regionAir) return regionFog(rayPoint, depth, 2, tint);
+    if (regionAir) return regionFog(rayPoint, depth, fogGameCamera.x > 0.5 ? fogGameCamera.y : worldZ.w, pointZ, 2, tint);
     if (fogMode == 2) return 1.0 - exp(-fogDensity * fogDensity * depth * depth);
     if (fogMode == 1) return smoothstep(fogNear, fogFar, depth);
     return ${f(SHAFT_AIR)} * depth;
@@ -209,14 +211,18 @@ const AIR_GLSL = /* glsl */ `
   // of the air at the deeper end, which is the colour a surface there takes.
   float airBetween(vec3 a, vec3 b, inout vec3 tint) {
     vec3 nearTint = tint;
+    float za = dot(worldZ.xyz, a) + worldZ.w;
+    float zb = dot(worldZ.xyz, b) + worldZ.w;
     if (fogGameCamera.x > 0.5) {
-      float g = fogGameCamera.y - (dot(worldZ.xyz, 0.5 * (a + b)) + worldZ.w);
+      float g = fogGameCamera.y - 0.5 * (za + zb);
       float h = 0.5 * abs(a.z - b.z);
-      float deep = fogAt(max(g + h, 0.0), tint);
-      return deep - fogAt(max(g - h, 0.0), nearTint);
+      // The deeper end, from the game's camera, is the one further back in
+      // the world, whichever way the editor's camera looks.
+      float deep = fogAt(max(g + h, 0.0), min(za, zb), tint);
+      return deep - fogAt(max(g - h, 0.0), max(za, zb), nearTint);
     }
-    float deep = fogAt(-b.z, tint);
-    return deep - fogAt(-a.z, nearTint);
+    float deep = fogAt(-b.z, zb, tint);
+    return deep - fogAt(-a.z, za, nearTint);
   }
 
   // This small texel's view ray (view space, from the near plane), the
@@ -472,10 +478,25 @@ const MARCH_FRAGMENT = /* glsl */ `
 // step of the view ray collects the fog's F(b) - F(a) of the light its air
 // carries, here the sun's in-scatter, its irradiance E spread evenly over
 // every direction (an isotropic haze, E / 4 pi of radiance a unit of air),
-// times the share of it that is there. No gain and no fog tint: the haze
-// scatters the sun's own colour, and how much of it is the bake's to say.
+// times the share of it that is there. No gain and no fog tint, and white at
+// the sun's luminance (`render`, where the light is set); how much of it is
+// there is the bake's to say.
 const SUN_MARCH_FRAGMENT = /* glsl */ `
   ${AIR_GLSL}
+  // The colour the haze gives the sun it scatters: its region's air's hue,
+  // at the sun's own luminance (the hue scaled so its luminance is 1), by
+  // SHAFT_FOG_TINT. The spots' beams take the hue at full value instead
+  // (\`stepTint\`), which in a deep blue air takes most of their light; the
+  // sun's keeps its strength and only turns the air's colour, as a cave's
+  // shafts read in the haze they light (Tris, 2026-12-02: "too subtle and
+  // warm toned"). White where no region's air is.
+  vec3 sunTint(vec3 tint) {
+    float top = max(tint.r, max(tint.g, tint.b));
+    if (top <= 0.0) return vec3(1.0);
+    vec3 hue = tint / top;
+    hue /= max(dot(hue, vec3(0.2126, 0.7152, 0.0722)), 1e-3);
+    return mix(vec3(1.0), hue, ${f(SHAFT_FOG_TINT)});
+  }
   uniform highp sampler3D tSun;
   // The volume's box (three's world) and its samples on each axis.
   uniform vec3 sunMin;
@@ -511,13 +532,21 @@ const SUN_MARCH_FRAGMENT = /* glsl */ `
     if (t1 > t0) {
       float dt = (t1 - t0) / float(${SUN_STEPS});
       float jitter = stepJitter(vec2(0.06711056, 0.00583715));
-      float collected = 0.0;
+      vec3 collected = vec3(0.0);
       for (int i = 0; i < ${SUN_STEPS}; i++) {
         float ta = t0 + float(i) * dt;
         float v = sunAt(wo + (ta + jitter * dt) * wd);
         if (v > 0.0) {
           vec3 tint = vec3(1.0);
-          collected += v * airBetween(rayOrigin + ta * rayDir, rayOrigin + (ta + dt) * rayDir, tint);
+          float air = airBetween(rayOrigin + ta * rayDir, rayOrigin + (ta + dt) * rayDir, tint);
+          if (!regionAir && fogRegions.enabled == 1) {
+            // The fog hidden (the editor's default): the shaft still takes
+            // its region's colour, as it does in the game, from the region
+            // the ray crosses (its colour alone: any depth of its air).
+            tint = vec3(1.0);
+            regionFog(rayPoint, 1e4, 1e9, -1e9, 2, tint);
+          }
+          collected += v * air * sunTint(tint);
         }
       }
       sum = light * collected;
@@ -740,7 +769,8 @@ export class LightShafts {
     const x = Math.abs(dz) > 1e-5 ? eye.x + (p.x - eye.x) * s : p.x;
     const y = Math.abs(dz) > 1e-5 ? eye.y + (p.y - eye.y) * s : p.y;
     // three's y is up, the level's down.
-    const { tint } = fogRegionFog(regionAir.regions, regionAir.air, x, -y, depth);
+    const eyeZ = GAME_FOG_CAMERA.x > 0.5 ? GAME_FOG_CAMERA.y : eye.z;
+    const { tint } = fogRegionFog(regionAir.regions, regionAir.air, x, -y, depth, eyeZ, p.z);
     if (!tint) return this.glowTint.setRGB(1, 1, 1);
     return hueOf(tint, fogRegionWeight(regionAir.regions, x, -y), this.glowTint);
   }
@@ -897,9 +927,13 @@ export class LightShafts {
         (u.sunMax!.value as THREE.Vector3).copy(sun.volume.max);
         const img = sun.volume.texture.image;
         (u.sunSize!.value as THREE.Vector3).set(img.width, img.height, img.depth);
-        // An isotropic haze scatters E / 4 pi of radiance a unit of air.
-        const k = sun.intensity / (4 * Math.PI);
-        (u.light!.value as THREE.Vector3).set(sun.color.r * k, sun.color.g * k, sun.color.b * k);
+        // An isotropic haze scatters E / 4 pi of radiance a unit of air. In
+        // white, at the sun's own luminance, not in its colour: Tris wants the
+        // shafts white and the sun on the rock warm (2026-12-02), and a warm
+        // sun's shaft read orange against the cave's blue air. A look, not a
+        // law: the rock the shafts land on keeps the sun's colour.
+        const k = (sun.intensity / (4 * Math.PI)) * (0.2126 * sun.color.r + 0.7152 * sun.color.g + 0.0722 * sun.color.b);
+        (u.light!.value as THREE.Vector3).set(k, k, k);
         airUniforms(u, fog, camera);
         this.marchQuad.material = this.sunMaterial;
         this.marchQuad.render(r);

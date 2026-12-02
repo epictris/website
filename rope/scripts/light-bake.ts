@@ -235,6 +235,7 @@ const made = JSON.parse(readFileSync(join(out, "result.json"), "utf8")) as {
   lightmaps: { id: string; file: string; range: number; side: number }[];
   field: LightBakeField | null;
   sun: LightBakeSunVolume | null;
+  sunOnRock?: boolean;
   emitters: number;
   warnings: string[];
 };
@@ -255,6 +256,7 @@ const result: LightBakeResult = {
   }),
   field: made.field ? { ...made.field, file: LIGHT_FIELD_FILE } : null,
   ...(made.sun ? { sun: { ...made.sun, file: LIGHT_SUN_FILE } } : {}),
+  sunOnRock: made.sunOnRock === true,
   emitters: made.emitters,
   warnings: made.warnings,
   seconds: Math.round((performance.now() - t0) / 100) / 10,

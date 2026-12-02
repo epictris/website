@@ -19,6 +19,7 @@ map.
 """
 
 import json
+import math
 import sys
 import time
 from pathlib import Path
@@ -529,7 +530,11 @@ def main():
     objects.extend(walls)
     # A wall is closed: a probe inside one is filled from its neighbours.
     solids.extend(walls)
-    if spec.get("sun") and spec.get("shelters"):
+    # The sun in the AIR is every fog region's (`shaft_volume`); ON the rock
+    # it is baked behind the shelters alone, where the game's live sun is off,
+    # fog or none (`sheltered_sunlit_box`).
+    shelters = spec.get("shelters") or []
+    if spec.get("sun") and (fog or shelters):
         sun_lamp = sun_bake.add_sun(spec["sun"])
         toward = -np.asarray(spec["sun"]["direction"], float)
         toward /= np.linalg.norm(toward)
@@ -539,19 +544,24 @@ def main():
                      # through the BVH cannot see: they shade the lightmaps, not the air.
                      and ob.get("light_kind") != "grown"]
         tree = sun_bake.occluder_tree(occluders)
-        lo, hi = shelter_box(spec["shelters"], scene_lo, scene_hi)
-        shafts = sun_bake.shaft_volume(tree, toward, spec["shelters"], fog, lo, hi, field_spacing / 2, SUN_CAP, log)
+        shafts = None
+        if fog:
+            shafts = sun_bake.shaft_volume(tree, toward, fog, *fog_box(fog, scene_lo, scene_hi),
+                                           field_spacing / 2, SUN_CAP, log)
+        covered = shelter_box(shelters, scene_lo, scene_hi) if shelters else None
+        sheltered = sun_bake.sheltered_sunlit_box(tree, toward, shelters, *covered) if covered else None
         log(f"sun timing: shaft volume {time.monotonic() - started:.1f}s")
-        if shafts is None:
-            log("sun: no air behind a shelter sees the sun")
+        if shafts is None and sheltered is None:
+            log("sun: no air sees the sun, in a fog region or behind a shelter")
             sun_lamp.hide_render = True
         else:
-            air = sun_bake.AirVolume(shafts, fog)
-            sun = {"shelters": spec["shelters"], "box": (np.asarray(shafts["min"]), np.asarray(shafts["max"])),
+            box = (np.asarray(shafts["min"]), np.asarray(shafts["max"])) if shafts is not None else None
+            sun = {"shelters": shelters, "box": box, "sheltered": sheltered, "covered": covered,
                    "toward": toward, "fog": fog,
                    # The sun's irradiance, colour by colour (three's linear).
                    "light": (np.asarray(spec["sun"]["color"], float) * float(spec["sun"]["intensity"])).tolist(),
-                   "air": sun_bake.AirLight(tree, air, toward, fog, max(2 * field_spacing, AIR_SPACING), log)}
+                   "air": (sun_bake.AirLight(tree, sun_bake.AirVolume(shafts, fog), toward, fog,
+                                             max(2 * field_spacing, AIR_SPACING), log) if shafts is not None else None)}
 
     if not emitters and not lamps and sun is None:
         (out / "result.json").write_text(json.dumps({"lightmaps": [], "field": None, "emitters": 0, "warnings": warnings}))
@@ -560,12 +570,18 @@ def main():
 
     # Only rocks the light can reach are worth a map: within LIGHTMAP_REACH of
     # an emitter's bounds, or within a baked lamp's reach of it, or within
-    # SUN_REACH of the air the sun lights.
+    # SUN_REACH of the air the sun lights, in a fog region or behind a shelter.
     boxes = ([emitter_box(emitters, LIGHTMAP_REACH)] if emitters else []) + lamp_boxes(lamps)
-    sun_boxes = [blender_box(*sun["box"], SUN_REACH)] if sun else []
+    sun_boxes = (([blender_box(*sun["box"], SUN_REACH)] if sun and sun["box"] is not None else [])
+                 + ([blender_box(*sun["sheltered"], SUN_REACH)] if sun and sun["sheltered"] is not None else []))
     reached = [ob for ob in rocks if any(overlaps(ob, lo, hi) for lo, hi in boxes + sun_boxes)]
     if sun:
         sun["receivers"] = [ob for ob in reached if any(overlaps(ob, lo, hi) for lo, hi in sun_boxes)]
+        # Only these take the sun itself (a Cycles pass); the rest of the
+        # receivers take the lit air's light alone.
+        edge = sun_bake.SHELTER_EDGE
+        sun["sunlit"] = ({ob for ob in sun["receivers"] if overlaps(ob, *blender_box(*sun["covered"], edge))}
+                         if sun["covered"] is not None else set())
     log(f"{len(reached)} of {len(rocks)} rocks in reach of the light"
         + (f", {len(sun['receivers'])} of them in the sun's" if sun else ""))
 
@@ -574,8 +590,15 @@ def main():
     # FIELD_CAP allows. Two metres apart over a fixed slab (the scene
     # export's) missed a mushroom's light at the ball entirely (2026-11-29:
     # E 0.011 under a glowing ledge whose rock read 40).
+    # The field covers the sun's air behind the shelters, not every fog
+    # region's: spread over the level, its spacing would grow past what the
+    # glow round the emitters needs (FIELD_CAP).
     field_boxes = (([emitter_box(emitters, FIELD_REACH)] if emitters else []) + lamp_boxes(lamps, FIELD_REACH)
-                   + ([blender_box(*sun["box"], 0)] if sun else []))
+                   + ([blender_box(*sun["sheltered"], 0)] if sun and sun["sheltered"] is not None else []))
+    if not field_boxes and sun and sun["box"] is not None:
+        # Nothing glows and no shelter: the field lights what stands in the
+        # lit air.
+        field_boxes = [blender_box(*sun["box"], 0)]
     a = np.min([lo for lo, _ in field_boxes], axis=0)
     b = np.max([hi for _, hi in field_boxes], axis=0)
     scene["game_probe_min"] = [float(a[0]), float(a[2]), float(-b[1])]
@@ -585,7 +608,8 @@ def main():
 
     # A rock whose surroundings are as they were at an earlier bake takes
     # that bake's map (`RockCache`); it still stands in this one.
-    cache = RockCache(settings["cache"], spec["pieces"] + spec.get("lamps", []), objects + lamps, settings) if settings.get("cache") else None
+    cache = RockCache(settings["cache"], spec["pieces"] + spec.get("lamps", []), objects + lamps, settings,
+                      daylit=sun["receivers"] if sun else ()) if settings.get("cache") else None
     cached = {}
     if cache is not None:
         for ob in reached:
@@ -647,6 +671,9 @@ def main():
         np.round(np.clip(shafts["values"], 0, 1) * 255).astype(np.uint8).tofile(out / SUN_FILE)
         sun_header = {"version": 1, "min": shafts["min"], "max": shafts["max"], "size": shafts["size"], "file": SUN_FILE}
     (out / "result.json").write_text(json.dumps({"lightmaps": lightmaps, "field": header, "sun": sun_header,
+                                                 # The sun baked on the rock behind the shelters, so the
+                                                 # game takes its live sun off there, shafts or none.
+                                                 "sunOnRock": bool(sun is not None and sun["sheltered"] is not None),
                                                  "emitters": len(emitters), "warnings": warnings}))
     log(f"{len(lightmaps)} lightmaps, {'a' if field else 'no'} probe field; {time.monotonic() - t0:.1f}s")
 
@@ -662,6 +689,9 @@ class RockCache:
     LIGHTMAP_REACH of the rock's: what lights it from within the reach that
     gives it a map at all, and what stands between. A change farther away does not re-bake it;
     light from past the reach is the bake's own approximation already.
+    The sun behind the shelters (the sun, the shelters and the fog) is in
+    the key of the rocks it lights (`daylit`) alone: a fog
+    edited in a cave does not re-bake every rock of the level.
 
     An entry is a folder named by its key, written whole or not at all: a map
     and its range and side, or a rock the light did not reach (no map).
@@ -671,7 +701,7 @@ class RockCache:
     CODE = ("light_bake.py", "emission_bake.py", "sun_bake.py", "lightmap_encoding.py", "lightmap_denoise.py", "emission_strength.py",
             "emission_gain.json", "native/src/fill.cpp")
 
-    def __init__(self, root, pieces, objects, settings):
+    def __init__(self, root, pieces, objects, settings, daylit=()):
         import hashlib
         self.root = Path(root)
         here = Path(__file__).resolve().parent
@@ -681,9 +711,14 @@ class RockCache:
             digest.update((here / name).read_bytes())
         self.code = digest.hexdigest()
         self.settings = {"samples": settings.get("samples"), "map_scale": settings.get("map_scale", 1),
-                         "emitter_triangles": int(settings.get("emitter_triangles", EMITTER_TRIANGLES)),
-                         # The sun, the shelters and the air reach every rock.
-                         "air": settings.get("air")}
+                         "emitter_triangles": int(settings.get("emitter_triangles", EMITTER_TRIANGLES))}
+        self.air = settings.get("air") or {}
+        self.daylit = {ob.name for ob in daylit}
+        # The shelters' walls stand in every pass, in the way of the lamps
+        # and the glow too: in the key of every rock near one.
+        self.walls = [np.array([tuple(ob.matrix_world @ Vector(c)) for c in ob.bound_box]) for ob in objects
+                      if ob.get("game_shelter_wall")]
+        self.walls = [(w.min(axis=0), w.max(axis=0)) for w in self.walls]
         # What a piece is, without where its files were unpacked to.
         self.pieces = {p["id"]: {k: v for k, v in p.items() if k not in ("glb", "rock")} for p in pieces}
         by_piece = {}
@@ -709,6 +744,10 @@ class RockCache:
         near = sorted(pid for pid, (a, b) in self.bounds.items() if np.all(b >= lo) and np.all(a <= hi))
         payload = {"code": self.code, "settings": self.settings, "side": int(ob["light_side"]), "rock": ob["light_rock"],
                    "near": [self.pieces[pid] for pid in near if pid in self.pieces]}
+        if ob.name in self.daylit:
+            payload["air"] = self.air
+        elif any(np.all(b >= lo) and np.all(a <= hi) for a, b in self.walls):
+            payload["shelters"] = self.air.get("shelters")
         return hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
 
     def get(self, ob):
@@ -754,6 +793,26 @@ def scene_bounds(objects):
     lo, hi = pts.min(axis=0), pts.max(axis=0)
     # Blender (x, y, z) is three's (x, z, -y).
     return np.array((lo[0], lo[2], -hi[1])), np.array((hi[0], hi[2], -lo[1]))
+
+
+def fog_box(fog, scene_lo, scene_hi):
+    """Three's-world box round every fog region's air, within the scene: its
+    outline's extent on the plane (a turned rectangle's corners), from its
+    `begin` to its `end`."""
+    def extent(r):
+        if r["circle"]:
+            return r["hw"], r["hw"]
+        c, s = abs(math.cos(r["rot"])), abs(math.sin(r["rot"]))
+        return r["hw"] * c + r["hh"] * s, r["hw"] * s + r["hh"] * c
+    reach = [extent(r) for r in fog]
+    # As deep as the deepest region's air goes: no further where every region
+    # ends (`depth`), which is what keeps the sun's air from being worked out
+    # past it.
+    deepest = scene_lo[2] if any(r.get("end") is None for r in fog) else min(float(r["end"]) for r in fog)
+    lo = np.array((min(r["x"] - e[0] for r, e in zip(fog, reach)), min(-r["y"] - e[1] for r, e in zip(fog, reach)), deepest))
+    hi = np.array((max(r["x"] + e[0] for r, e in zip(fog, reach)), max(-r["y"] + e[1] for r, e in zip(fog, reach)),
+                   max(r["begin"] if r.get("begin") is not None else scene_hi[2] for r in fog)))
+    return np.maximum(lo, scene_lo), np.minimum(hi, scene_hi)
 
 
 def shelter_box(shelters, scene_lo, scene_hi):

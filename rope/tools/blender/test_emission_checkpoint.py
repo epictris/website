@@ -32,6 +32,8 @@ def scene(count=9):
 
 
 original = eb.diffuse_bake
+# Batches of eight 128 maps, so the second is the one interrupted.
+eb.EMISSION_TEXELS = 8 * 128 * 128
 with tempfile.TemporaryDirectory() as folder:
     checkpoint = LightmapCheckpoint(folder, 'same-scene')
     calls = []

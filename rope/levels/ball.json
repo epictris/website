@@ -10,7 +10,7 @@
     "zOffset": 0
   },
   "bakedLight": {
-    "hash": "4f5b3f02917a2f46e72dd210ee641312a887007b4a169cdf26c4804319662e34",
+    "hash": "c0ac2cfb82285bd2559f2afc3972bfa5d6a3137c52b73fb991e0222c2748404e",
     "quality": "draft"
   },
   "mushroomGlow": 0.25,
@@ -22,7 +22,7 @@
       "sunX": 0.5,
       "sunY": 1,
       "sunZ": -0.6,
-      "sunColor": "#fffaf2",
+      "sunColor": "#ffefd7",
       "sunIntensity": 6.5
     },
     {
@@ -57,40 +57,6 @@
             "kind": "rect",
             "w": 3780.0000000000005,
             "h": 20
-          }
-        },
-        {
-          "type": "Formation3D",
-          "id": "rvwkw8de",
-          "name": "Formation",
-          "generator": "boulders",
-          "params": {
-            "depth": 4.68,
-            "seed": 34,
-            "slabsPerArea": 3.5,
-            "slabWidth": 1.5
-          },
-          "guide": {
-            "kind": "collision",
-            "pieces": [
-              {
-                "x": -304.9999999999983,
-                "y": -19.99999999999993,
-                "shape": {
-                  "kind": "rect",
-                  "w": 3780.0000000000005,
-                  "h": 20
-                },
-                "piece": {}
-              }
-            ]
-          },
-          "built": {
-            "hash": "70ffe51c0044f961bfbce4435b42cf7a43e5b716970c3798ca5d2d3d55b4601b",
-            "front": 1.5133,
-            "generatorHash": "be88aab67d6fcd090ffd25eb2a1dd0c58570438263fbe94fee989e1a19886db5",
-            "recipeVersion": 2,
-            "tiers": []
           }
         }
       ],
@@ -8023,7 +7989,7 @@
           "generator": "boulders",
           "params": {
             "depth": 4,
-            "slabsPerArea": 10
+            "slabsPerArea": 3
           },
           "guide": {
             "kind": "collision",
@@ -8066,9 +8032,9 @@
             ]
           },
           "built": {
-            "hash": "d8ba5ad01418eb6cb63aae0d1e6cb7fdac9fee38962ef752f3cb775f582d8c70",
-            "front": 1.8338,
-            "generatorHash": "be1555045d189f4ebdbd628abb8470fa9bdd159b4289544553eb676eab5c122c",
+            "hash": "97fea098f8620c99b34a9e4602abb7d0a6866fbe3e05ceb9010eda6a04626295",
+            "front": 1.7593,
+            "generatorHash": "a8ef7db5094da9164ef4fe8b11738fdebc7900248891ad9c59e145de87a40aec",
             "recipeVersion": 2,
             "tiers": []
           }
@@ -12668,15 +12634,15 @@
           "of": [
             {
               "prim": "mesh",
-              "file": "20f0655b61d0cfd7ad22a64218716b53ed64502628bd3b93eff542b7b5ea3eb7.bin"
+              "file": "9a1fbf24399ab06311752916a7a106a9f6bfc59867d5ea0f091e245df13b1135.bin"
             }
           ]
         }
       },
       "built": {
-        "hash": "e6c07a0bbfa028ad5bff4c4134fd16402aa72ce62bb54d5a287e24b1d36c4dc2",
-        "front": 17.1676,
-        "generatorHash": "8ce38427cc732c579447af125408eadcc59a851e8e96a6ca08ae3735083e0d2a",
+        "hash": "ad645b7c780eb8ab0e7aedda6d4f908a01681f4a78bb966e39a501894f4bd6e3",
+        "front": 17.1622,
+        "generatorHash": "a8ef7db5094da9164ef4fe8b11738fdebc7900248891ad9c59e145de87a40aec",
         "recipeVersion": 2,
         "tiers": []
       },
@@ -13012,18 +12978,24 @@
       "type": "FogRegion2D",
       "id": "uw7q33a0",
       "name": "FogRegion",
-      "locked": true,
-      "x": 1677.5000000000005,
-      "y": 565.0000000000003,
+      "x": 2087.2293919573704,
+      "y": 572.3069791099392,
       "rot": 0,
       "shape": {
         "kind": "rect",
-        "w": 5165.000000000001,
-        "h": 2120.0000000000005
+        "w": 4441.040626067852,
+        "h": 940.411920027834
       },
       "falloff": 400,
-      "amount": 0.52,
-      "color": "#2a5075"
+      "amount": 0.7,
+      "color": "#2a5075",
+      "z": -1881.0399127027736,
+      "thickness": 3162.079825405547,
+      "falloffEdges": {
+        "left": 0,
+        "top": 0,
+        "bottom": 0
+      }
     },
     {
       "type": "Note2D",
@@ -18461,15 +18433,15 @@
           "of": [
             {
               "prim": "mesh",
-              "file": "db4f57833d3c7905b7907a84ee565f2a2e7bc394e070fd9637e6228d33eafeac.bin"
+              "file": "a16ac36b5168e41a8e1b5d3bca51ac67414a2996d4e2bab7a4fdf0522675e10f.bin"
             }
           ]
         }
       },
       "built": {
-        "hash": "02ccffedc04a5312220629a5f4bad636d757df8ec9b63b7684fd50d9a17fbd39",
+        "hash": "763900dc9648f2b6294622726b1874d56e40b6fada042cabbe9c7d3ff6cce9e0",
         "front": 14.4218,
-        "generatorHash": "8ce38427cc732c579447af125408eadcc59a851e8e96a6ca08ae3735083e0d2a",
+        "generatorHash": "a8ef7db5094da9164ef4fe8b11738fdebc7900248891ad9c59e145de87a40aec",
         "recipeVersion": 2,
         "tiers": []
       },
@@ -20336,16 +20308,23 @@
       "type": "FogRegion2D",
       "id": "uddg87n3",
       "name": "Fog",
-      "x": 6241.486446690082,
-      "y": -303.1906592810195,
+      "x": 6067.108083330594,
+      "y": -561.1294977447731,
       "rot": 0,
       "shape": {
         "kind": "rect",
-        "w": 4438.340418450748,
-        "h": 3009.4727181763787
+        "w": 4236.258178159791,
+        "h": 2549.506720753277
       },
       "amount": 0.5,
-      "color": "#303a45"
+      "color": "#303a45",
+      "z": -648.2779325699622,
+      "thickness": 1305.3940906805085,
+      "falloffEdges": {
+        "right": 0,
+        "top": 0,
+        "bottom": 0
+      }
     },
     {
       "type": "Formation3D",

@@ -200,7 +200,7 @@ sampling_before = (scene.cycles.use_adaptive_sampling, scene.cycles.adaptive_thr
                    scene.cycles.adaptive_min_samples, scene.cycles.time_limit,
                    scene.view_layers[0].samples)
 original_field_bake = emission_bake.bake_field
-def interrupted_field(objects, scene, solids=None, log=print):
+def interrupted_field(objects, scene, solids=None, log=print, sun=None):
     assert scene.render.use_simplify
     assert scene.cycles.texture_limit_render == '2048'
     assert scene.cycles.use_adaptive_sampling
@@ -224,7 +224,7 @@ finally:
     emission_bake.bake_field = original_field_bake
 print('EMISSION_INPUT_LIMIT_OK restored after interrupted bake')
 
-def fixed_field(objects, scene, solids=None, log=print):
+def fixed_field(objects, scene, solids=None, log=print, sun=None):
     assert not scene.cycles.use_adaptive_sampling
     return None
 emission_bake.bake_field = fixed_field

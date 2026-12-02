@@ -136,7 +136,9 @@ const FOG_PARS_FRAGMENT = /* glsl */ `
 	float fogOfFragment( out vec3 tint ) {
 		float d = fogDepth();
 		tint = fogColor;
-		if ( fogRegions.enabled == 1 ) return regionFog( regionFogPoint( cameraPosition, vFogWorldPosition ), d, fogRegionColours(), tint );
+		// The eye the depth is measured from, for the regions' start planes.
+		float eyeZ = fogGameCamera.x > 0.5 ? fogGameCamera.y : cameraPosition.z;
+		if ( fogRegions.enabled == 1 ) return regionFog( regionFogPoint( cameraPosition, vFogWorldPosition ), d, eyeZ, vFogWorldPosition.z, fogRegionColours(), tint );
 		return fogAmountAt( d );
 	}
 #endif

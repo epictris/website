@@ -2404,8 +2404,68 @@ export interface FogRegionData {
   // on inside the region, a fraction as `EnvironmentData.fogAmount` is.
   amount?: number;
   color?: string;
+  // A BOX OF AIR (since 2026-12-02, Tris: "make fog a 3D decoration that I
+  // can translate/scale"): the outline above on the plane, `thickness` metres
+  // through along z (pixels on disk), centred at depth `z` (metres toward the
+  // camera, pixels on disk). In front of its front face and behind its back
+  // there is no air, so the play space can stand clear of a haze lit up
+  // behind it, and past its back there is neither haze nor shafts,
+  // nor the light bake's sun in the air. No thickness: air through every
+  // depth, from the camera on, as every region was before.
+  z?: number;
+  thickness?: number;
+  // A rectangle's falloff edge by edge (metres, pixels on disk), in its own
+  // frame before its turn (`top` is the edge at its least y, the level's y
+  // running down); an edge left out takes `falloff`. A circle has one edge.
+  falloffEdges?: FogFalloffEdges;
 }
+export interface FogFalloffEdges {
+  left?: number;
+  right?: number;
+  top?: number;
+  bottom?: number;
+}
+export const FOG_EDGES = ["left", "right", "top", "bottom"] as const;
 export const DEFAULT_FOG_FALLOFF = 3; // metres; explicit values are pixels on disk
+
+// A region's box (`z`, `thickness`) through a change of units, with the
+// retired `start` and `depth` of 2026-12-02 (how far behind the plane its air
+// began, and reached) folded in as the box between them: an air that began at
+// `start` and ran on is a box from there to FOG_FOLD_BACK metres behind the
+// plane, past any level's deepest rock.
+export const FOG_FOLD_BACK = 40;
+function foldedBox(r: FogRegionData, factor: number): Pick<FogRegionData, "z" | "thickness"> {
+  const old = r as FogRegionData & { start?: number; depth?: number };
+  if (r.thickness === undefined && (old.start !== undefined || old.depth !== undefined)) {
+    // In the units given: `factor` takes them to the ones returned.
+    const front = old.start !== undefined ? -old.start : 0;
+    const back = old.depth !== undefined ? -old.depth : -FOG_FOLD_BACK / factor;
+    const near = Math.max(front, back), far = Math.min(front, back);
+    return { z: ((near + far) / 2) * factor, thickness: (near - far) * factor };
+  }
+  return {
+    ...(r.z !== undefined ? { z: r.z * factor } : {}),
+    ...(r.thickness !== undefined ? { thickness: Math.max(0, r.thickness * factor) } : {}),
+  };
+}
+
+// The z (three's world, +z toward the camera) a region's air begins and ends
+// at: its box's front and back faces, or (no thickness) null and null, the
+// air from the camera through every depth.
+export function fogAirSpan(r: Pick<FogRegionData, "z" | "thickness">): { startZ: number | null; endZ: number | null } {
+  if (r.thickness === undefined) return { startZ: null, endZ: null };
+  const z = r.z ?? 0, half = Math.max(0, r.thickness) / 2;
+  return { startZ: z + half, endZ: z - half };
+}
+
+// Each of a region's four falloffs, metres: its own edge's where authored,
+// else its `falloff`, else the default; never negative.
+export function fogFalloffs(r: Pick<FogRegionData, "falloff" | "falloffEdges">): Record<(typeof FOG_EDGES)[number], number> {
+  const base = Math.max(0, r.falloff ?? DEFAULT_FOG_FALLOFF);
+  const e = r.falloffEdges ?? {};
+  const at = (v: number | undefined): number => (v === undefined ? base : Math.max(0, v));
+  return { left: at(e.left), right: at(e.right), top: at(e.top), bottom: at(e.bottom) };
+}
 
 // Default glyph height of a text note, in scene pixels.
 export const DEFAULT_NOTE_TEXT_SIZE = 12;
@@ -4074,6 +4134,11 @@ export function scaleNormalized(data: LevelData, factor: number): LevelData {
     // A fraction and a colour: neither is a length.
     ...(r.amount !== undefined ? { amount: r.amount } : {}),
     ...(r.color !== undefined ? { color: r.color } : {}),
+    ...foldedBox(r, factor),
+    ...(r.falloffEdges ? {
+      falloffEdges: Object.fromEntries(Object.entries(r.falloffEdges)
+        .filter(([, v]) => v !== undefined).map(([k, v]) => [k, Math.max(0, v! * factor)])) as FogFalloffEdges,
+    } : {}),
   }));
   return {
     // A title and two flags: nothing in the block is a length, so it crosses

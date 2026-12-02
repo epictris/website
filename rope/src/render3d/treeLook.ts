@@ -195,7 +195,8 @@ export class TreeLook {
   // and its field), so the live sun is taken off there (shelterSun.ts):
   // whether or not its volume for the shafts loaded.
   bakedSunCarried(): boolean {
-    return this.bakedLightShown && !!this.light?.result.sun;
+    const result = this.light?.result;
+    return this.bakedLightShown && !!result && (result.sunOnRock ?? !!result.sun);
   }
 
   // Show or hide the baked light (the editor's "baked light" toggle), to judge

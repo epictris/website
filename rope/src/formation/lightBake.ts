@@ -45,7 +45,7 @@
 // or glow plant lights the bake and a fern's leaves shade it.
 
 import * as THREE from "three";
-import { DEFAULT_FOG_FALLOFF, DEFAULT_SHELTER_FRONT, isMover, type EnvironmentData, type FogRegionData, type LevelBodyData, type LevelSource, type ShelterData } from "../level/levelFormat";
+import { DEFAULT_FOG_FALLOFF, DEFAULT_SHELTER_FRONT, fogAirSpan, fogFalloffs, isMover, type EnvironmentData, type FogRegionData, type LevelBodyData, type LevelSource, type ShelterData } from "../level/levelFormat";
 import { DEFAULT_SUN_COLOR, DEFAULT_SUN_INTENSITY, FOG_REFERENCE_DISTANCE, regionAirOf, skyInputs } from "../render3d/environment";
 import { placedOutline } from "../render3d/shelterCover";
 import { normalizeLevelData, scaleNormalized } from "../level/levelFormat";
@@ -233,6 +233,14 @@ export interface LightBakeFog {
   circle: boolean;
   falloff: number;
   sigma: number;
+  // The z (three's world) the region's box of air begins and ends at (its
+  // front and back faces, `fogAirSpan`): air between, none outside. Absent:
+  // every depth.
+  begin?: number;
+  end?: number;
+  // A rectangle's falloffs edge by edge (left, right, top, bottom, the level's
+  // y down), where it authors any (`fogFalloffs`); absent: `falloff` all round.
+  edges?: [number, number, number, number];
 }
 
 export interface LightBakeManifest {
@@ -241,9 +249,9 @@ export interface LightBakeManifest {
   // The baked lights, in tree order; absent when there are none, so a level
   // with none names the bake it always did.
   lamps?: LightBakeLamp[];
-  // The shelters' walls, the fog's air and the sun baked behind the
-  // shelters; each absent when the level has none (the sun: no shelter, or
-  // no sun).
+  // The shelters' walls, the fog's air and the sun baked in the air and
+  // behind the shelters; each absent when the level has none (the sun: no
+  // shelter and no fog region, or no sun).
   shelters?: LightBakeShelter[];
   fog?: LightBakeFog[];
   sun?: LightBakeSun;
@@ -317,6 +325,10 @@ export interface LightBakeResult {
   // The sun in the air behind the shelters, where the bake baked one and any
   // air there sees it; absent otherwise.
   sun?: LightBakeSunVolume;
+  // Whether the sun is baked on the rock behind the shelters (so the game
+  // takes its live sun off there), shafts or none; absent in a bake from
+  // before the air's sun was every fog region's, where `sun` said both.
+  sunOnRock?: boolean;
   // How many emitting meshes the bake found, and how long it took.
   emitters: number;
   seconds: number;
@@ -464,7 +476,9 @@ export function lightBakeManifest(raw: LevelSource): LightBakeManifest {
   }
   const shelters = (data.shelters ?? []).map(bakedShelter).filter((x): x is LightBakeShelter => x !== null);
   const fog = (data.fogRegions ?? []).map((r) => bakedFog(r, data.environment)).filter((f) => f.sigma > 0);
-  const sun = shelters.length ? bakedSun(data.environment) : null;
+  // The sun in the air of every fog region (the shafts), and on the rock
+  // behind the shelters.
+  const sun = shelters.length || fog.length ? bakedSun(data.environment) : null;
   return {
     version: LIGHT_BAKE_VERSION,
     pieces,
@@ -497,6 +511,8 @@ function bakedFog(r: FogRegionData, env: EnvironmentData | undefined): LightBake
     circle,
     falloff: round6(Math.max(0, r.falloff ?? DEFAULT_FOG_FALLOFF)),
     sigma: round6(density * density * FOG_REFERENCE_DISTANCE),
+    ...(fogAirSpan(r).startZ !== null ? { begin: round6(fogAirSpan(r).startZ!), end: round6(fogAirSpan(r).endZ!) } : {}),
+    ...(r.falloffEdges && !circle ? { edges: Object.values(fogFalloffs(r)).map(round6) as [number, number, number, number] } : {}),
   };
 }
 

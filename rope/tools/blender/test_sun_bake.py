@@ -44,6 +44,23 @@ assert abs(sun_bake.fog_sigma(np.array([[0, 0, 0]]), [region, other])[0] - .3) <
 t = sun_bake.fog_transmittance(np.array([[0.0, 0.0, 0.0]]), [0, 1, 0], [region], step=0.01)[0]
 want = math.exp(-.1 * (8 + 1))
 assert abs(t - want) < 1e-4, (t, want)
+# ...and ends at its `end` (from its `depth` behind the play plane).
+slab_r = dict(region, begin=-2.0, end=-6.0)
+s_slab = sun_bake.fog_sigma(np.array([[0, 0, -4], [0, 0, -7], [0, 0, -1]]), [slab_r])
+assert abs(s_slab[0] - .1) < 1e-12 and s_slab[1] == 0 and s_slab[2] == 0, s_slab
+# A rectangle's falloff edge by edge (left, right, top, bottom; the level's
+# y down): the weakest edge's ease, and with every edge alike the old weight.
+edged = dict(region, edges=[6.0, 2.0, 0.0, 2.0])
+alike = dict(region, edges=[2.0, 2.0, 2.0, 2.0])
+probe = np.array([[-8.5, 0, 0], [9.0, 0, 0], [0, 9.99, 0], [3, -9.5, 0], [-9.7, 3, 0]])
+assert np.array_equal(sun_bake.fog_sigma(probe, [alike]), sun_bake.fog_sigma(probe, [region])), "edges alike"
+s_edged = sun_bake.fog_sigma(probe, [edged])
+assert abs(s_edged[0] - .1 * sun_bake.smoothstep(0, 6, 1.5)) < 1e-12 and abs(s_edged[1] - .1 * sun_bake.smoothstep(0, 2, 1)) < 1e-12, s_edged
+# A region's air begins at its `begin` (z, from its `start`): behind it the
+# region's sigma, in front of it none.
+begun = dict(region, begin=-2.0)
+s_begun = sun_bake.fog_sigma(np.array([[0, 0, -3], [0, 0, -1], [0, 0, 5]]), [begun])
+assert abs(s_begun[0] - .1) < 1e-12 and s_begun[1] == 0 and s_begun[2] == 0, s_begun
 print(f"SUN_FOG_OK sigma eased over the falloff, overlaps take the larger, straight up keeps {t:.4f} (exp {want:.4f})")
 
 
@@ -169,12 +186,24 @@ shelter = [{"outline": [[-5, -1], [3, -1], [3, 8], [-5, 8]], "front": 2.0}]
 # The room's air: three's y -0.25 .. 6.25 (the level's y is down), so the
 # sun is in air only once it is through the roof.
 fog = [{"x": 0, "y": -3, "rot": 0, "hw": 50, "hh": 3.25, "circle": False, "falloff": 0, "sigma": 0.2}]
-pts = np.array([[0, 5, -2], [0, 1, -2], [2, 3, -2], [0, 3, -4], [4, 3, -2]])
-v = sun_bake.sun_light(pts, tree, [0, 1, 0], shelter, fog)
+# The last two: in open air past the roof, outside the shelter, and outside
+# every fog region (the room's air reaches y 6.25 only).
+pts = np.array([[0, 5, -2], [0, 1, -2], [2, 3, -2], [0, 3, -4], [4, 3, -2], [7, 3, -2], [0, 8, -2]])
+v = sun_bake.sun_light(pts, tree, [0, 1, 0], fog)
 assert v[0] > v[1] > 0, v
 assert abs(v[1] / v[0] - math.exp(-0.2 * 4)) < 0.02, (v[1] / v[0], math.exp(-0.8))
 assert v[2] == 0 and v[3] == 0 and v[4] == 0, v
-vol = sun_bake.shaft_volume(tree, [0, 1, 0], shelter, fog, np.array([-4.5, 0, -4.5]), np.array([2.5, 5.5, 0.5]), 0.25, 200_000, print)
+# Sunlit air carries the sun whether a shelter covers it or not (a grotto's
+# roof holes), but only in a fog region's air.
+assert abs(v[5] - math.exp(-0.2 * 3.25)) < 0.02 and v[6] == 0, v
+# Where the sun is baked on the rock: the air behind the shelter that sees
+# the sun, fog or none - under the hole, and nowhere with the outline moved
+# off the room.
+sb = sun_bake.sheltered_sunlit_box(tree, [0, 1, 0], shelter, np.array([-4.5, 0, -4.5]), np.array([2.5, 5.5, 0.5]))
+assert sb is not None and sb[0][0] <= 0 <= sb[1][0] and sb[0][2] <= -2 <= sb[1][2] and sb[1][0] - sb[0][0] < 3, sb
+assert sun_bake.sheltered_sunlit_box(tree, [0, 1, 0], [{"outline": [[20, -1], [30, -1], [30, 8], [20, 8]], "front": 2.0}],
+                                     np.array([-4.5, 0, -4.5]), np.array([2.5, 5.5, 0.5])) is None
+vol = sun_bake.shaft_volume(tree, [0, 1, 0], fog, np.array([-4.5, 0, -4.5]), np.array([2.5, 5.5, 0.5]), 0.25, 200_000, print)
 assert vol is not None
 lo, hi = np.array(vol["min"]), np.array(vol["max"])
 assert lo[0] < -0.5 and hi[0] > 0.5 and lo[2] < -2.5 and hi[2] > -1.5 and hi[0] - lo[0] < 4, (lo, hi)
@@ -208,7 +237,8 @@ print(f"SUN_ROOM_AIR_OK 3 m beside the shaft the far samples give {got:.6f} (the
       f"through the lattice the floor 1.5 m beside the shaft takes {glow[0]:.4f} of the sun from the air, "
       f"3 m beside {glow[1]:.4f}, in the far corner {glow[2]:.4f}; the air above lets {through[0]:.3f} of the sun through")
 print(f"SUN_SHAFT_OK under the hole the air keeps {v[0]:.3f} at 1 m and {v[1]:.3f} at 5 m down "
-      f"({v[1] / v[0]:.3f}, exp {math.exp(-0.8):.3f}); beside it and outside the shelter, none")
+      f"({v[1] / v[0]:.3f}, exp {math.exp(-0.8):.3f}); beside it, none; in open air outside the shelter {v[5]:.3f} "
+      f"(exp {math.exp(-0.65):.3f}); outside every fog region, none")
 
 
 # THE TEXELS' PLACES (emission_bake.py `bake_positions`): a plane at (3, 4, 5)
@@ -256,7 +286,7 @@ image.generated_color = (0, 0, 0, 0)
 emission_bake.target(mat, image)
 emission_bake.bake_normals([plane], scene)
 px = np.array(image.pixels[:]).reshape(-1, 4)
-n = emission_bake.world_normals(plane, px[px[:, 3] > .5][:, :3])
+n = emission_bake.world_normals(px[px[:, 3] > .5][:, :3])
 want = np.array([0, math.cos(math.radians(30)), math.sin(math.radians(30))])
 assert len(n) and np.abs(n - want).max() < 0.01, (n[:3], want)
 print(f"SUN_NORMALS_OK at 32 samples the texels face {n.mean(axis=0).round(3).tolist()} (want {want.round(3).tolist()})")

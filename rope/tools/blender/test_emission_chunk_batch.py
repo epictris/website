@@ -1,4 +1,4 @@
-"""Temporary sibling joins preserve geometry, targets and baked illumination."""
+"""Temporary joins (`Joined`) preserve geometry, targets and baked illumination."""
 import sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
@@ -77,7 +77,10 @@ finally:
 assert len(observed) == 1
 for original, combined in zip(before, observed[0]):
     assert original[:2] == combined[:2]
-    assert np.allclose(original[2], combined[2], atol=1e-5)
+    # The join carries every copy into the world (`Joined`, `to_world`) and
+    # sets its normals as custom normals, which Blender stores at about 16
+    # bits a component: 1e-4, not the 1e-5 of a mesh that never moved.
+    assert np.allclose(original[2], combined[2], atol=1e-4)
     assert np.allclose(original[3], combined[3], atol=1e-6)
 assert geometry(parts) == before
 assert all(not ob.hide_render for ob in parts)

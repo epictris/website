@@ -96,6 +96,8 @@ import {
 import {
   DEFAULT_BODY_COLOR,
   type FogRegionData,
+  type FogFalloffEdges,
+  fogFalloffs,
   DEFAULT_FOG_FALLOFF,
   DEFAULT_BODY_OPACITY,
   DEFAULT_NOTE_TEXT_SIZE,
@@ -225,11 +227,17 @@ export interface EdFog {
   falloff: number | null; // metres inward from the edge to full fog
   amount: number | null; // the fraction a surface 20 m away takes on
   color: string | null;
+  z: number | null; // the box's centre depth, metres toward the camera; null: 0
+  thickness: number | null; // the box's size along z, metres; null: air through every depth
+  // A rectangle's falloff edge by edge, metres; an edge not authored takes `falloff`.
+  edges: FogFalloffEdges | null;
 }
-export const defaultFog = (): EdFog => ({ falloff: null, amount: null, color: null });
+export const defaultFog = (): EdFog => ({ falloff: null, amount: null, color: null, z: null, thickness: null, edges: null });
 // What a fog region drawn in the editor starts as: a haze worth seeing, in
 // the air's own blue-grey, so a fresh region is not an empty box.
-export const NEW_FOG: EdFog = { falloff: null, amount: 0.3, color: "#2a5075" };
+// A box 10 m through, its front face at the plane: the play space clear, the
+// haze behind it.
+export const NEW_FOG: EdFog = { falloff: null, amount: 0.3, color: "#2a5075", z: -5, thickness: 10, edges: null };
 
 // What KIND of scene object an item is - the SAME set the format has, and one
 // editor item per authored object.
@@ -1773,7 +1781,8 @@ export function modelFromTree(source: LevelTree): EdModel {
   }
   for (const f of data.fogRegions ?? []) {
     const node = nodeOf.get(f);
-    if (node) add({ ...region("scene", node, f.shape, "fog"), fog: { falloff: f.falloff ?? null, amount: f.amount ?? null, color: f.color ?? null } });
+    if (node) add({ ...region("scene", node, f.shape, "fog"), fog: { falloff: f.falloff ?? null, amount: f.amount ?? null, color: f.color ?? null, z: f.z ?? null, thickness: f.thickness ?? null,
+      edges: f.falloffEdges ? { ...f.falloffEdges } : null } });
   }
   const noteItem = (node: string, shape: EdShape, note: EdNote): EdItem => ({
     ...blankItem("notes", "collision", node),
@@ -2034,19 +2043,30 @@ export function fogRegionDataOf(i: EdItem): FogRegionData | null {
   return { x: i.pos.x, y: i.pos.y, rot: i.rot, shape: { ...i.shape },
     ...(i.fog.falloff !== null ? { falloff: i.fog.falloff } : {}),
     ...(i.fog.amount !== null ? { amount: i.fog.amount } : {}),
-    ...(i.fog.color !== null ? { color: i.fog.color } : {}) };
+    ...(i.fog.color !== null ? { color: i.fog.color } : {}),
+    ...(i.fog.z !== null ? { z: i.fog.z } : {}),
+    ...(i.fog.thickness !== null ? { thickness: i.fog.thickness } : {}),
+    ...(i.fog.edges && i.shape.kind === "rect" && Object.values(i.fog.edges).some((v) => v !== undefined)
+      ? { falloffEdges: { ...i.fog.edges } } : {}) };
 }
 
 // The line where the edge fade reaches full strength, for both editors.
 export function fogRegionInner(i: EdItem): EdItem | null {
-  const f = Math.max(0, i.fog.falloff ?? DEFAULT_FOG_FALLOFF);
-  if (f === 0) return null;
   const s = i.shape;
-  if (s.kind === "rect" && s.w > 2 * f && s.h > 2 * f) {
-    return { ...i, shape: { kind: "rect", w: s.w - 2 * f, h: s.h - 2 * f } };
+  if (s.kind === "circle") {
+    const f = Math.max(0, i.fog.falloff ?? DEFAULT_FOG_FALLOFF);
+    return f > 0 && s.r > f ? { ...i, shape: { kind: "circle", r: s.r - f } } : null;
   }
-  if (s.kind === "circle" && s.r > f) return { ...i, shape: { kind: "circle", r: s.r - f } };
-  return null;
+  if (s.kind !== "rect") return null;
+  // Edge by edge: the inner outline is where each edge's fade ends, so it
+  // sits off centre when the edges differ (in the region's own frame).
+  const f = fogFalloffs({ falloff: i.fog.falloff ?? undefined, falloffEdges: i.fog.edges ?? undefined });
+  if (f.left + f.right + f.top + f.bottom === 0) return null;
+  const w = s.w - f.left - f.right, h = s.h - f.top - f.bottom;
+  if (!(w > 0 && h > 0)) return null;
+  const ox = (f.left - f.right) / 2, oy = (f.top - f.bottom) / 2;
+  const c = Math.cos(i.rot), sn = Math.sin(i.rot);
+  return { ...i, pos: i.pos.add(new Vec2(ox * c - oy * sn, ox * sn + oy * c)), shape: { kind: "rect", w, h } };
 }
 
 // What a drawn thing in the 3D scene is tagged with, which `toLevelData`'s

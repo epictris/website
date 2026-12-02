@@ -116,7 +116,9 @@ with tempfile.TemporaryDirectory() as folder:
     finally:
         emission_bake.bake = original_bake
     assert list(cold_maps.values()) == list(warm_maps.values())
-    assert cold_field == warm_field and max(warm_field['coefficients']) > 0
+    assert cold_field.keys() == warm_field.keys()
+    assert all(np.array_equal(cold_field[k], warm_field[k]) for k in cold_field)
+    assert max(warm_field['coefficients']) > 0
     key = cache.fingerprint(list(bpy.context.scene.objects), set())
     bpy.context.scene['game_probe_min'][0] = -.3
     assert cache.fingerprint(list(bpy.context.scene.objects), set()) != key

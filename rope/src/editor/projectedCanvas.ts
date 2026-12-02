@@ -105,7 +105,10 @@ type Affine = [number, number, number, number, number, number];
 type Sub =
   | { kind: "line"; pts: number[]; z: number; closed: boolean }
   | { kind: "circle"; x: number; y: number; z: number; r: number; a0: number; a1: number; ccw: boolean }
-  | { kind: "square"; x: number; y: number; z: number; hw: number; hh: number };
+  | { kind: "square"; x: number; y: number; z: number; hw: number; hh: number }
+  // One straight line whose ends stand at depths of their own (a box's edge
+  // running from its front face to its back).
+  | { kind: "seg"; ax: number; ay: number; az: number; bx: number; by: number; bz: number };
 
 // A path recorded in world units, for a `ProjectedContext` to draw. It is
 // what `makePath` hands out in place of a `Path2D` while the overlay is
@@ -383,6 +386,18 @@ export class ProjectedContext {
 
   // --- recording (world units, the current transform applied) ---------------
 
+  // A line from (x1, y1) at depth z1 to (x2, y2) at depth z2.
+  segmentThroughDepth(x1: number, y1: number, z1: number, x2: number, y2: number, z2: number): void {
+    if (!this.state.world) {
+      this.real.moveTo(x1, y1);
+      this.real.lineTo(x2, y2);
+      return;
+    }
+    const [ax, ay] = this.apply(x1, y1);
+    const [bx, by] = this.apply(x2, y2);
+    this.path.push({ kind: "seg", ax, ay, az: z1, bx, by, bz: z2 });
+  }
+
   recordMove(subs: Sub[], x: number, y: number): void {
     const [wx, wy] = this.apply(x, y);
     subs.push({ kind: "line", pts: [wx, wy], z: this.state.z, closed: false });
@@ -471,6 +486,16 @@ export class ProjectedContext {
         const p = this.projector.project(new Vec2(s.x, s.y), s.z);
         if (!p) continue;
         r.rect(p.x - s.hw, p.y - s.hh, 2 * s.hw, 2 * s.hh);
+      } else if (s.kind === "seg") {
+        if (filled) continue;
+        this.projector.clip(s.ax, s.ay, s.az, this.c0);
+        this.projector.clip(s.bx, s.by, s.bz, this.c1);
+        const seg = clipSegment(this.c0, this.c1);
+        if (!seg) continue;
+        const pa = this.projector.screenOf(seg.a);
+        const pb = this.projector.screenOf(seg.b);
+        r.moveTo(pa.x, pa.y);
+        r.lineTo(pb.x, pb.y);
       } else if (filled || s.closed) this.emitPolygon(s, filled);
       else this.emitPolyline(s.pts, s.z, false);
     }
@@ -605,6 +630,17 @@ export function beginWorld(ctx: CanvasRenderingContext2D | ProjectedContext, cam
 export function makePath(ctx: CanvasRenderingContext2D): Path2D {
   const p = ctx as unknown as CanvasRenderingContext2D | ProjectedContext;
   return (p instanceof ProjectedContext ? p.recordedPath() : new Path2D()) as unknown as Path2D;
+}
+
+// A line between two depths on a projected overlay; head on (a plain canvas,
+// which has no depth) the line between the two points.
+export function segmentThroughDepth(ctx: CanvasRenderingContext2D, a: Vec2, za: number, b: Vec2, zb: number): void {
+  const p = ctx as unknown as CanvasRenderingContext2D | ProjectedContext;
+  if (p instanceof ProjectedContext) p.segmentThroughDepth(a.x, a.y, za, b.x, b.y, zb);
+  else {
+    ctx.moveTo(a.x, a.y);
+    ctx.lineTo(b.x, b.y);
+  }
 }
 
 // Draw what follows at depth `z` (projected contexts only; the head-on

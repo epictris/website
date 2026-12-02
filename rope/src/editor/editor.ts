@@ -59,6 +59,8 @@ import {
   DEFAULT_TRACK_WHEEL_BASE,
   DEFAULT_TRACK_WHEEL_RADIUS,
   DEFAULT_FOG_FALLOFF,
+  FOG_EDGES,
+  fogAirSpan,
   DEFAULT_PATH_REACTION,
   DEFAULT_PATH_SOFTNESS,
   DEFAULT_PATH_RANGE_Y,
@@ -325,6 +327,8 @@ import {
   computeBerryHandles,
   computeGroupHandles,
   computeHandles,
+  fogBoxFaces,
+  type FogFace,
   drawEditor,
   BODY_MEMBER,
   COMBINE_PICK,
@@ -584,6 +588,29 @@ const SMALL_MARK_PICK_PX = 12;
 // The gameplay plane in three's frame (z = 0): where a 3D pick meets the
 // outlines drawn on it (`raycastItems`).
 const GAMEPLAY_PLANE = new THREE.Plane(new THREE.Vector3(0, 0, 1), 0);
+// How a fog box face's drag reads the pointer (`faceFollow`, chosen at the
+// press and kept for the drag, so a drag never changes its rule part way):
+// - "ray": the point of the face's axis nearest the pointer's ray, which
+//   holds the grip under the pointer at any distance, where the axis stands
+//   well across the ray;
+// - "screen": the pointer's travel along the axis as it is drawn on screen
+//   at the press, `px` pixels to the metre along `dir`, where the axis runs
+//   too near the ray for the nearest point to be steady (a front face seen
+//   almost head on): the face goes the way the box's edges are drawn going;
+// - "up": dragging up moves the face toward the camera, `px` pixels to the
+//   metre (a metre across the view at the grip), where the axis is drawn as
+//   good as a point (the face seen dead on), so has no way of its own.
+type FaceFollow =
+  | { how: "ray"; at: number }
+  | { how: "screen"; dir: Vec2; px: number }
+  | { how: "up"; px: number; sign: number };
+// The squared sine between a face's axis and the pointer's ray under which
+// the nearest point is no longer followed (30 degrees: at 6 a pixel of the
+// pointer was ten pixels of the face).
+const FACE_RAY_MIN = 0.25;
+// Fewer screen pixels to the metre along a face's axis than this, and the
+// axis is drawn as good as a point.
+const FACE_SCREEN_MIN_PX = 8;
 // How far off the face clicked a spot light placed in the Decorations
 // workspace stands, metres, aimed back at the point: at the default 30 degree
 // half-angle a pool about 2.3 m across, well inside the default reach.
@@ -646,6 +673,22 @@ type Drag =
   // toward the camera. Measured from where the press was rather than per move,
   // so the grid's rounding cannot accumulate across the drag.
   | { mode: "depth"; body: EdItem; base: number; press: Vec2 }
+  // One face of a fog region's box (`fogBoxFaces`), moved along its own axis
+  // while the face opposite stays put: the box's size along that axis and its
+  // middle change together. `origin` and `out` are the face's grip and its way
+  // out of the box in three's frame; `base` the box as it was; `follow` how
+  // the pointer is read, chosen at the press for the whole drag
+  // (`faceFollow`).
+  | {
+      mode: "fogFace";
+      body: EdItem;
+      side: FogFace;
+      origin: THREE.Vector3;
+      out: THREE.Vector3;
+      press: Vec2;
+      follow: FaceFollow;
+      base: { pos: Vec2; w: number; h: number; z: number; thickness: number };
+    }
   | { mode: "rotate"; body: EdItem }
   // One vertex of a polygon follows the pointer. `accepted` is the last position
   // the loop was still a shape at, so a drag that would fold the outline over
@@ -3044,7 +3087,7 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
   function itemHandlers(id: number): GizmoHandlers {
     const find = (): EdItem | null => model.items.find((b) => b.id === id) ?? null;
     // The sizes a scale drag is measured against (see `GizmoHandlers.apply`).
-    let base: { shape: EdShape; pos: Vec2; snapAt: Vec2; scale: number } | null = null;
+    let base: { shape: EdShape; pos: Vec2; snapAt: Vec2; scale: number; thickness: number | null } | null = null;
     // Where a turn leaves the placement: carried round the handles when they
     // stand off it (`pivoted`), so the thing turns in place under them, and
     // nowhere otherwise. Under a nanometre is the round trip through a 3D
@@ -3074,13 +3117,14 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
         // radius handle, so neither has a size this could write; a collision
         // shape has no depth - `thickness` is what its mass is computed from.
         if (it.object === "anchor" || it.object === "light") return null;
-        return { x: true, y: true, z: false };
+        // A fog region's box sizes through z as well, by its thickness.
+        return { x: true, y: true, z: it.object === "fog" && it.fog.thickness !== null };
       },
       begin() {
         const it = find();
         gizmoBegin();
         if (!it) return;
-        base = { shape: cloneShape(it.shape), pos: it.pos, snapAt: moveSnapPoint([it]), scale: it.modelRef.scale };
+        base = { shape: cloneShape(it.shape), pos: it.pos, snapAt: moveSnapPoint([it]), scale: it.modelRef.scale, thickness: it.fog.thickness };
       },
       apply(mode, pos, quat, scale) {
         const it = find();
@@ -3110,6 +3154,10 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
           it.modelRef.scale = Math.max(MODEL_MIN_SCALE, Math.round(base.scale * f * 100) / 100);
         } else if (base) {
           scaleShape(it, base.shape, scale.x, scale.y, snapOn ? snapLen : undefined);
+          if (it.object === "fog" && base.thickness !== null) {
+            const t = Math.max(0, base.thickness * scale.z);
+            it.fog = { ...it.fog, thickness: snapOn ? snapLen(t) : t };
+          }
         }
         gizmoTouched();
       },
@@ -6432,9 +6480,7 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
   // all while it is locked. An armed tool the new state cannot draw falls back to
   // Select rather than lingering as a lit dead button.
   function refreshToolButtons(): void {
-    const tools: Tool[] = lockedLayers.has(activeLayer) || workspace !== "2d"
-      ? ["select"]
-      : LAYER_TOOLS[activeLayer];
+    const tools: Tool[] = lockedLayers.has(activeLayer) ? ["select"] : workspaceTools(workspace, LAYER_TOOLS[activeLayer]);
     for (const [k, b] of Object.entries(toolBtns)) {
       b.style.display = tools.includes(k as Tool) ? "" : "none";
     }
@@ -7438,11 +7484,21 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
     // ...and a decoration armed from the palette, or the brush, aims too.
     canvas.style.cursor = tool === "select" && !decorations.busy && !lightPlacing ? "default" : "crosshair";
   }
+  // The tools a workspace offers on the active layer: 2D all of the layer's
+  // but the fog region (Decorations' since 2026-12-02), Decorations select
+  // and the fog region (the scene layer's), the others select alone.
+  function workspaceTools(ws: Workspace, layerTools: readonly Tool[]): Tool[] {
+    if (ws === "2d") return layerTools.filter((t) => t !== "fog");
+    if (ws === "decorations") return layerTools.filter((t) => t === "select" || t === "fog");
+    return ["select"];
+  }
+
   function setTool(t: Tool): void {
     if (!LAYER_TOOLS[activeLayer].includes(t)) return;
-    // The draw tools are the 2D workspace's; the 3D ones select, and their
-    // own docks make what they make.
-    if (t !== "select" && workspace !== "2d") return;
+    // The draw tools are the workspaces' own (`workspaceTools`): 2D's draw
+    // on the plane, the 3D ones select and their docks make what they make
+    // (Decorations drawing its fog regions too).
+    if (!workspaceTools(workspace, LAYER_TOOLS[activeLayer]).includes(t)) return;
     // A locked layer accepts no new geometry either, so its draw tools cannot be
     // armed by the keyboard shortcuts any more than by the (hidden) buttons.
     if (t !== "select" && lockedLayers.has(activeLayer)) return;
@@ -11036,6 +11092,46 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
       10,
     );
     describe(falloff, "Distance in pixels from the outline in to full fog. Zero gives a hard edge.");
+    // A rectangle's falloff edge by edge: blank follows the falloff above.
+    if (regions.every((r) => r.shape.kind === "rect")) {
+      for (const edge of FOG_EDGES) {
+        const field = num(
+          `${edge} falloff`,
+          (b) => (b.fog.edges?.[edge] ?? NaN) * M2PX,
+          (b, v) => (b.fog = { ...b.fog, edges: { ...b.fog.edges, [edge]: Math.max(0, v * PX) } }),
+          10,
+          {
+            placeholder: String(Math.round(Math.max(0, regions[0]!.fog.falloff ?? DEFAULT_FOG_FALLOFF) * M2PX)),
+            onEmpty: () => {
+              for (const b of regions) {
+                const edges = { ...b.fog.edges };
+                delete edges[edge];
+                b.fog = { ...b.fog, edges: Object.keys(edges).length ? edges : null };
+              }
+            },
+          },
+        );
+        if (edge === "bottom") describe(field, "Each edge's own falloff, in pixels, in the region's frame before its turn: blank follows the falloff above. The dashed inner outline shows where each edge's fade ends.");
+      }
+    }
+    // The box's depth and thickness along z, pixels like the falloff (the
+    // gizmo's blue arrow and box move and size them too). No thickness: the
+    // air through every depth, from the camera.
+    const z = num(
+      "z",
+      (b) => (b.fog.z ?? 0) * M2PX,
+      (b, v) => (b.fog = { ...b.fog, z: v * PX }),
+      10,
+    );
+    describe(z, "Where the box of air stands in depth, in pixels toward the camera from the gameplay plane (negative: behind it); its middle.");
+    const thickness = num(
+      "thickness",
+      (b) => (b.fog.thickness ?? NaN) * M2PX,
+      (b, v) => (b.fog = { ...b.fog, thickness: Math.max(0, v * PX) }),
+      10,
+      { placeholder: "all", onEmpty: () => { for (const b of regions) b.fog = { ...b.fog, thickness: null }; } },
+    );
+    describe(thickness, "How thick the box of air is along z, in pixels: in front of its front face and behind its back there is no air, so no haze and no light shafts, and the light bake does not work out the sun's air there. Blank: air through every depth, from the camera.");
 
     // Rect or circle: the two outlines a fog region may have. The switch keeps
     // the region's extent - a rect becomes the circle that fits its width,
@@ -14547,6 +14643,43 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
     const s = selected();
     if (!s) return null;
     const h = computeHandles(camera, s);
+    // A fog box's face grips, and nothing else: its other controls are the
+    // gizmo's. The nearest grip in reach, so the back's is reached where it
+    // is drawn beside the front's; of two on one point the first listed (the
+    // front before the back: dead on, the face nearer the eye).
+    if (h.faces) {
+      let hit: FogFace | null = null;
+      let best = HANDLE_HIT_PX + 1e-9;
+      for (const f of h.faces) {
+        const d = scr.distanceTo(f.pos);
+        if (d < best) [hit, best] = [f.side, d];
+      }
+      const face = hit && fogBoxFaces(s)!.find((g) => g.side === hit);
+      if (face) {
+        const origin = new THREE.Vector3(face.at.x, threeY(face.at.y), face.z);
+        const out = new THREE.Vector3(face.out.x, threeY(face.out.y), face.out.z);
+        const follow = faceFollow(scr, origin, out);
+        if (!follow) return null;
+        const shape = s.shape;
+        return {
+          mode: "fogFace",
+          body: s,
+          side: face.side,
+          origin,
+          out,
+          press: scr,
+          follow,
+          base: {
+            pos: s.pos,
+            w: shape.kind === "rect" ? shape.w : shape.kind === "circle" ? shape.r * 2 : 0,
+            h: shape.kind === "rect" ? shape.h : shape.kind === "circle" ? shape.r * 2 : 0,
+            z: s.fog.z ?? 0,
+            thickness: s.fog.thickness ?? 0,
+          },
+        };
+      }
+      return null;
+    }
     if (h.ends) {
       // Head first, so a zero-length arrow (a click that never dragged) still
       // has an end that grows it rather than two coincident ones.
@@ -14748,6 +14881,19 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
       placeLight(scr, lightPlacing);
       e.preventDefault();
       return;
+    }
+    // A selected fog box's face grip, before the rock under it: the grip is
+    // drawn over the rock, so a press on it means the grip, as a press on the
+    // gizmo means the gizmo.
+    const s0 = selected();
+    if (s0 && fogBoxFaces(s0) && tool !== "root" && tool !== "cut") {
+      const h = pickHandle(scr, e.altKey, e.shiftKey);
+      if (h && h !== "consumed" && h.mode === "fogFace") {
+        dragPushed = false;
+        drag = h;
+        e.preventDefault();
+        return;
+      }
     }
     // A decoration being placed or painted on a rock (the
     // Visuals workspace's: docs/formations.md, "Decorations").
@@ -15196,8 +15342,107 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
       const centre = px(c);
       if (centre.distanceTo(scr) <= Math.max(HANDLE_HIT_PX, centre.distanceTo(px(edge)))) meet(b.id, cam.position.distanceTo(at) * LIGHT_PICK_DEPTH);
     }
+    // ...and the fog regions' boxes, by their edges where the overlay draws
+    // them (`drawLevel`'s fog boxes): a box holds rock, so a click inside one
+    // is the rock's, and only one near an edge is the box's, in front of
+    // every surface as the overlay is.
+    const px = (v: THREE.Vector3): Vec2 => new Vec2(((v.x + 1) / 2) * r.width, ((1 - v.y) / 2) * r.height);
+    for (const b of pickableItems()) {
+      if (b.object !== "fog") continue;
+      for (const [a, z] of fogBoxEdges(b)) {
+        const pa = a.clone().project(cam), pz = z.clone().project(cam);
+        if (pa.z > 1 || pz.z > 1) continue;
+        const A = px(pa), Z = px(pz);
+        const d = Z.sub(A);
+        const t = Math.min(1, Math.max(0, scr.sub(A).dot(d) / Math.max(d.dot(d), 1e-9)));
+        if (A.add(d.mul(t)).distanceTo(scr) > HANDLE_HIT_PX) continue;
+        meet(b.id, cam.position.distanceTo(a.clone().lerp(z, t)) * LIGHT_PICK_DEPTH);
+      }
+    }
     planeRay.setFromCamera(new THREE.Vector2(ndc.x, ndc.y), cam);
     return { near, toPlane: planeRay.ray.distanceToPlane(GAMEPLAY_PLANE) };
+  }
+
+  // The pointer's ray at a screen point, set on `planeRay`; false where the
+  // scene is not on screen.
+  function rayAt(scr: Vec2): boolean {
+    if (!scene3d) return false;
+    const r = canvas.getBoundingClientRect();
+    if (!r.width || !r.height) return false;
+    planeRay.setFromCamera(new THREE.Vector2((scr.x / r.width) * 2 - 1, 1 - (scr.y / r.height) * 2), scene3d.camera);
+    return true;
+  }
+
+  // A point of three's world on the canvas, or null behind the eye.
+  function canvasPointOf(p: THREE.Vector3): Vec2 | null {
+    if (!scene3d) return null;
+    const r = canvas.getBoundingClientRect();
+    const c = p.clone().project(scene3d.camera);
+    if (c.z > 1) return null;
+    return new Vec2(((c.x + 1) / 2) * r.width, ((1 - c.y) / 2) * r.height);
+  }
+
+  // How far along the line `origin` + t `dir` (three's frame, `dir` a unit
+  // vector) is nearest the pointer's ray: the point of a face's axis the
+  // pointer is over. Null where the scene is not on screen or the two run
+  // together.
+  function alongAxis(scr: Vec2, origin: THREE.Vector3, dir: THREE.Vector3): number | null {
+    if (!rayAt(scr)) return null;
+    const u = planeRay.ray.direction;
+    const b = u.dot(dir);
+    if (1 - b * b < 1e-6) return null;
+    const w0 = planeRay.ray.origin.clone().sub(origin);
+    return (dir.dot(w0) - b * u.dot(w0)) / (1 - b * b);
+  }
+
+  // How a face's drag will read the pointer pressed at `scr` (`FaceFollow`).
+  function faceFollow(scr: Vec2, origin: THREE.Vector3, dir: THREE.Vector3): FaceFollow | null {
+    if (!rayAt(scr) || !scene3d) return null;
+    const b = planeRay.ray.direction.dot(dir);
+    if (1 - b * b >= FACE_RAY_MIN) {
+      const at = alongAxis(scr, origin, dir);
+      if (at !== null) return { how: "ray", at };
+    }
+    const a = canvasPointOf(origin);
+    const m = canvasPointOf(origin.clone().add(dir));
+    if (!a) return null;
+    const along = m ? m.sub(a) : null;
+    if (along && along.length() >= FACE_SCREEN_MIN_PX) {
+      return { how: "screen", dir: along.normalized(), px: along.length() };
+    }
+    // A metre across the view at the grip, on screen.
+    const right = new THREE.Vector3().setFromMatrixColumn(scene3d.camera.matrixWorld, 0);
+    const across = canvasPointOf(origin.clone().add(right));
+    const px = across ? across.distanceTo(a) : 0;
+    if (px < 1e-3) return null;
+    // Toward the camera is the way out for a front face, in for a back one.
+    const toEye = scene3d.camera.position.clone().sub(origin);
+    return { how: "up", px, sign: Math.sign(toEye.dot(dir)) || 1 };
+  }
+
+  // A fog region's box as the overlay draws it, edge by edge, in three's
+  // world: its outline on its front face and its back (a circle as 24
+  // chords) and the four edges between. None for a region with no box.
+  function fogBoxEdges(b: EdItem): [THREE.Vector3, THREE.Vector3][] {
+    const span = fogAirSpan({ z: b.fog.z ?? undefined, thickness: b.fog.thickness ?? undefined });
+    if (span.startZ === null || span.endZ === null) return [];
+    const s = b.shape;
+    const ring = s.kind === "rect"
+      ? [[-s.w / 2, -s.h / 2], [s.w / 2, -s.h / 2], [s.w / 2, s.h / 2], [-s.w / 2, s.h / 2]]
+      : s.kind === "circle" ? Array.from({ length: 24 }, (_, k) => [s.r * Math.cos((k * Math.PI) / 12), s.r * Math.sin((k * Math.PI) / 12)]) : [];
+    const c = Math.cos(b.rot), sn = Math.sin(b.rot);
+    const at = (l: number[], z: number): THREE.Vector3 => {
+      const p = b.pos.add(new Vec2(l[0]! * c - l[1]! * sn, l[0]! * sn + l[1]! * c));
+      return new THREE.Vector3(p.x, threeY(p.y), z);
+    };
+    const out: [THREE.Vector3, THREE.Vector3][] = [];
+    ring.forEach((l, k) => {
+      const m = ring[(k + 1) % ring.length]!;
+      out.push([at(l, span.startZ!), at(m, span.startZ!)], [at(l, span.endZ!), at(m, span.endZ!)]);
+    });
+    const corners = s.kind === "rect" ? ring : [0, 6, 12, 18].map((k) => ring[k]!);
+    for (const l of corners) out.push([at(l, span.startZ!), at(l, span.endZ!)]);
+    return out;
   }
   const planeRay = new THREE.Raycaster();
   // How far along the ray a light's burst is taken to be met, as a fraction
@@ -15774,6 +16019,38 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
           markDirty();
           refreshFields();
         }
+        break;
+      }
+      case "fogFace": {
+        const b = drag.body;
+        const f = drag.follow;
+        let moved: number;
+        if (f.how === "ray") {
+          const t = alongAxis(scr, drag.origin, drag.out);
+          if (t === null) break;
+          moved = t - f.at;
+        } else if (f.how === "screen") moved = scr.sub(drag.press).dot(f.dir) / f.px;
+        else moved = ((drag.press.y - scr.y) / f.px) * f.sign;
+        const base = drag.base;
+        if (drag.side === "front" || drag.side === "back") {
+          // The opposite face holds: the middle moves half what the face does.
+          const thickness = snapLen(base.thickness + moved);
+          const grew = thickness - base.thickness;
+          b.fog = { ...b.fog, thickness, z: base.z + (drag.side === "front" ? grew : -grew) / 2 };
+        } else {
+          const across = drag.side === "left" || drag.side === "right";
+          const size = snapLen((across ? base.w : base.h) + moved);
+          const grew = size - (across ? base.w : base.h);
+          // The way out of the box in the plane, y down (three's y up).
+          const out = new Vec2(drag.out.x, threeY(drag.out.y));
+          b.pos = base.pos.add(out.mul(grew / 2));
+          if (b.shape.kind === "rect") {
+            if (across) b.shape.w = size;
+            else b.shape.h = size;
+          } else if (b.shape.kind === "circle") b.shape.r = size / 2;
+        }
+        markDirty();
+        refreshFields();
         break;
       }
       case "depth": {

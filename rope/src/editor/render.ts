@@ -60,6 +60,7 @@ import {
   DEFAULT_ROOT_COLOR,
   moveModeCloses,
   DEFAULT_SHELTER_FRONT,
+  fogAirSpan,
 } from "../level/levelFormat";
 import { DEFAULT_SUN_DIR, DEFAULT_SUN_INTENSITY } from "../render3d/environment";
 import { shelterShadowOffset } from "../render3d/shelterCover";
@@ -88,7 +89,7 @@ import { decomposeSeams, isSimpleLoop } from "../lib/polygon";
 // For the one number: the multiple of the authored spawn radius the ball is
 // actually played at (see the spawn marker).
 import { BallLevel } from "../level/ballLevel";
-import { atDepth, beginWorld, makePath } from "./projectedCanvas";
+import { atDepth, beginWorld, makePath, segmentThroughDepth } from "./projectedCanvas";
 import { itemMatrix } from "./space3d";
 import * as THREE from "three";
 
@@ -192,16 +193,18 @@ export const HANDLE_HIT_PX = 9; // pointer pick radius
 const ROT_OFFSET_PX = 26; // rotate handle distance beyond the top edge
 const DEPTH_OFFSET_PX = 26; // depth handle distance beyond the right edge
 
-// Which objects have a z at all: lights and models. A collision shape has none
-// - it is the gameplay plane, which is what makes it collision - so it gets no
-// depth handle rather than one that writes nothing.
+// Which objects have a z at all: lights, models, and fog regions (the middle
+// of their box of air). A collision shape has none - it is the gameplay
+// plane, which is what makes it collision - so it gets no depth handle rather
+// than one that writes nothing.
 export function hasDepth(item: EdItem): boolean {
-  return item.object === "light" || item.object === "model";
+  return item.object === "light" || item.object === "model" || item.object === "fog";
 }
 
 // What that handle is dragging, in metres off the plane.
 export function depthOf(item: EdItem): number {
-  return item.object === "light" ? item.light.z : item.object === "model" ? item.modelRef.z : 0;
+  return item.object === "light" ? item.light.z : item.object === "model" ? item.modelRef.z
+    : item.object === "fog" ? item.fog.z ?? 0 : 0;
 }
 
 // ...and the one writer of it: a drag of the depth handle, the gizmo's blue
@@ -209,6 +212,7 @@ export function depthOf(item: EdItem): number {
 export function setDepth(item: EdItem, z: number): void {
   if (item.object === "light") item.light.z = z;
   else if (item.object === "model") item.modelRef.z = z;
+  else if (item.object === "fog") item.fog = { ...item.fog, z };
 }
 
 export interface Handles {
@@ -252,6 +256,11 @@ export interface Handles {
   beltRadii: Vec2[] | null;
   beltMids: Vec2[] | null;
   beltRunFrom: number[] | null;
+  // A fog region's BOX (one with a thickness): a grip on each of its six faces
+  // (`fogBoxFaces`), dragged along that face's own axis to move that face alone,
+  // in place of the corner boxes and the rotate and depth knobs, which stand on
+  // the gameplay plane in front of a box that is behind it.
+  faces: { side: FogFace; pos: Vec2 }[] | null;
 }
 
 export interface PathHandlePoint {
@@ -264,6 +273,40 @@ export interface PathHandlePoint {
 // Clear of `HANDLE_HIT_PX` around the vertex, so reaching for one is never
 // ambiguous with reaching for the other.
 const HANDLE_STUB_PX = 26;
+
+// The six faces of a fog region's box, by the side of it each is: the four
+// round its outline in the region's own frame (left and right along its x, top
+// and bottom along its y, y down) and its front and back in depth.
+export type FogFace = "left" | "right" | "top" | "bottom" | "front" | "back";
+
+// Each face of a fog region's box: where its grip stands (the middle of the
+// face, in world metres and z) and the way out of the box through it (world
+// x, y down, z toward the camera). Null for a region with no box (no
+// thickness: air through every depth) or a shape with no box to size.
+export function fogBoxFaces(
+  item: EdItem,
+): { side: FogFace; at: Vec2; z: number; out: { x: number; y: number; z: number } }[] | null {
+  if (item.object !== "fog") return null;
+  const span = fogAirSpan({ z: item.fog.z ?? undefined, thickness: item.fog.thickness ?? undefined });
+  if (span.startZ === null || span.endZ === null) return null;
+  const s = item.shape;
+  if (s.kind !== "rect" && s.kind !== "circle") return null;
+  const hw = s.kind === "rect" ? s.w / 2 : s.r;
+  const hh = s.kind === "rect" ? s.h / 2 : s.r;
+  const mid = (span.startZ + span.endZ) / 2;
+  const side = (name: FogFace, local: Vec2, half: number) => {
+    const n = local.rotated(item.rot);
+    return { side: name, at: toWorld(item, local.mul(half)), z: mid, out: { x: n.x, y: n.y, z: 0 } };
+  };
+  return [
+    side("left", new Vec2(-1, 0), hw),
+    side("right", new Vec2(1, 0), hw),
+    side("top", new Vec2(0, -1), hh),
+    side("bottom", new Vec2(0, 1), hh),
+    { side: "front", at: item.pos, z: span.startZ, out: { x: 0, y: 0, z: 1 } },
+    { side: "back", at: item.pos, z: span.endZ, out: { x: 0, y: 0, z: -1 } },
+  ];
+}
 
 // Screen-space handle points for a body, used for both drawing and hit-testing.
 export function computeHandles(cam: Camera, body: EdItem): Handles {
@@ -285,6 +328,7 @@ export function computeHandles(cam: Camera, body: EdItem): Handles {
     beltRadii: null,
     beltMids: null,
     beltRunFrom: null,
+    faces: null,
   };
   // Beside the shape's right edge, on the body's own +x, so it sits clear of the
   // corner boxes and turns with the shape exactly as the rotate knob does.
@@ -315,6 +359,16 @@ export function computeHandles(cam: Camera, body: EdItem): Handles {
   // Transform fields: its rect is the mark a click lands on, so corner boxes
   // sized nothing the rock has, and the knob stood on the gizmo's y arrow.
   if (body.object === "formation") return { ...none, body };
+  // A fog box: its six faces' grips, each where its face is drawn.
+  const faces = fogBoxFaces(body);
+  if (faces) {
+    // Only where the overlay is drawn through the 3D view: with it off, grips
+    // placed head on would be hit where nothing is drawn.
+    if (!cam.project) return { ...none, body };
+    // Behind the eye: far off screen, so nothing is hit there (`worldToScreen`).
+    const at = (p: Vec2, z: number): Vec2 => (cam.project ? (cam.project(p, z) ?? new Vec2(-1e9, -1e9)) : worldToScreen(cam, p));
+    return { ...none, body, faces: faces.map((f) => ({ side: f.side, pos: at(f.at, f.z) })) };
+  }
   // Knob sits above the shape's top edge, along the body's own up axis.
   const up = new Vec2(0, -1).rotated(body.rot).normalized();
   if (body.shape.kind === "circle") {
@@ -2663,19 +2717,66 @@ export function drawEditor(
     ctx.setLineDash([]);
   }
 
+  // Fog regions: a region with a thickness is the BOX of air it holds (the
+  // Decorations workspace's, moved and sized with the gizmo): its outline on
+  // its front face and its back, the edges between them, and the falloff's
+  // inner outline on the front face; one with none, air through every depth,
+  // is its outline on the plane as before.
   if (visibleLayers.has("scene")) for (const region of model.items.filter((i) => i.object === "fog")) {
-    pathBody(ctx, region);
-    ctx.strokeStyle = selectedIds.has(region.id) ? SELECT : FOG_REGION_COLOR;
-    ctx.lineWidth = worldLine * (selectedIds.has(region.id) ? 2.5 : 1.5);
-    ctx.setLineDash([]);
-    ctx.stroke();
+    const selected = selectedIds.has(region.id);
+    const span = fogAirSpan({ z: region.fog.z ?? undefined, thickness: region.fog.thickness ?? undefined });
+    const front = span.startZ ?? 0;
+    ctx.strokeStyle = selected ? SELECT : FOG_REGION_COLOR;
+    const outlineAt = (z: number, width: number, dash: number[]): void => {
+      ctx.save();
+      atDepth(ctx, z);
+      pathBody(ctx, region);
+      ctx.lineWidth = worldLine * width;
+      ctx.setLineDash(dash);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      atDepth(ctx, 0);
+      ctx.restore();
+    };
+    outlineAt(front, selected ? 2.5 : 1.5, []);
+    if (span.endZ !== null) {
+      outlineAt(span.endZ, selected ? 2 : 1.2, []);
+      // The four edges from the front face to the back: a rectangle's
+      // corners, a circle's quarter points.
+      const s = region.shape;
+      const local = s.kind === "rect"
+        ? [[-s.w / 2, -s.h / 2], [s.w / 2, -s.h / 2], [s.w / 2, s.h / 2], [-s.w / 2, s.h / 2]]
+        : s.kind === "circle" ? [[s.r, 0], [0, s.r], [-s.r, 0], [0, -s.r]] : [];
+      const c = Math.cos(region.rot), sn = Math.sin(region.rot);
+      ctx.beginPath();
+      for (const [lx, ly] of local) {
+        const p = region.pos.add(new Vec2(lx! * c - ly! * sn, lx! * sn + ly! * c));
+        segmentThroughDepth(ctx, p, front, p, span.endZ);
+      }
+      ctx.lineWidth = worldLine * (selected ? 2 : 1.2);
+      ctx.stroke();
+      if (selected) {
+        // The front face, faintly filled, so the box reads as a volume.
+        ctx.save();
+        atDepth(ctx, front);
+        pathBody(ctx, region);
+        ctx.fillStyle = paint(hexToRgba(FOG_REGION_COLOR, 0.12));
+        ctx.fill();
+        atDepth(ctx, 0);
+        ctx.restore();
+      }
+    }
     const inner = fogRegionInner(region);
     if (inner) {
+      ctx.save();
+      atDepth(ctx, front);
       pathBody(ctx, inner);
       ctx.lineWidth = worldLine;
       ctx.setLineDash([4 * PX, 4 * PX]);
       ctx.stroke();
       ctx.setLineDash([]);
+      atDepth(ctx, 0);
+      ctx.restore();
     }
   }
 
@@ -3174,6 +3275,7 @@ export function drawEditor(
       circleHandle(ctx, hs.rotate);
     }
     for (const c of hs.corners) square(ctx, c);
+    for (const f of hs.faces ?? []) square(ctx, f.pos);
     if (hs.radius) square(ctx, hs.radius);
     // Round, like every grip dragged to a length from a point (a belt wheel's
     // radius, a curve's tangent), so it does not read as a second reach.
