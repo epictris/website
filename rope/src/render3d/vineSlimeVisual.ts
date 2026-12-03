@@ -38,6 +38,7 @@ export class VineSlimeLayer {
     this.mesh.receiveShadow = true;
     this.mesh.frustumCulled = false;
     this.mesh.count = 0;
+    this.mesh.visible = false;
     // The slime's frame is the vines' (`VineLayer`), set back as they are.
     this.mesh.position.z = ANCHOR_Z;
     scene.add(this.mesh);
@@ -48,11 +49,14 @@ export class VineSlimeLayer {
       this.m.identity();
       this.mesh.setMatrixAt(0, this.m);
       this.mesh.count = 1;
+      this.mesh.visible = true;
       this.mesh.instanceMatrix.needsUpdate = true;
       return;
     }
     const n = slime ? Math.min(slime.live, SLIME_CAPACITY) : 0;
     this.mesh.count = n;
+    // An empty instanced mesh is still a draw in every pass.
+    this.mesh.visible = n > 0;
     if (!slime || n === 0) return;
     for (let i = 0; i < n; i++) {
       const r = slime.radius[i]! * slime.fade(i);
@@ -66,6 +70,7 @@ export class VineSlimeLayer {
 
   clear(): void {
     this.mesh.count = 0;
+    this.mesh.visible = false;
   }
 
   dispose(): void {

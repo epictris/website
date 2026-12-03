@@ -994,18 +994,18 @@ export class Scene3D {
     }
     await ready;
     // With the pass's target bound again: three keeps a material's program
-    // per kind of target (patches/README.md), and reads the one of the target
+    // per kind of target (patches/README.md), and reads the ones of the target
     // bound.
     const bound = renderer.getRenderTarget();
     renderer.setRenderTarget(target);
     try {
+      // Every kind of draw's program: an instanced or skinned object's is a
+      // record of its own (patches/README.md).
+      const properties = renderer.properties as unknown as {
+        eachKindOf(material: THREE.Material, each: (props: { currentProgram?: { getUniforms(): unknown } }) => void): void;
+      };
       for (const material of materials) {
-        // `WebGLProperties.get` is typed as an opaque bag; what is in it for a
-        // material is the program three last built for it - this pass's.
-        const props = renderer.properties.get(material) as {
-          currentProgram?: { getUniforms(): unknown };
-        };
-        props.currentProgram?.getUniforms();
+        properties.eachKindOf(material, (props) => props.currentProgram?.getUniforms());
       }
     } finally {
       renderer.setRenderTarget(bound);

@@ -150,9 +150,9 @@ export class VineLayer {
     mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     mesh.castShadow = true;
     mesh.receiveShadow = true;
-    // The count is set per frame, and a vine swings across the level, so the
-    // mesh's own bounds are never a useful cull test.
-    mesh.frustumCulled = false;
+    // The capsules are culled by their instances' bounds, taken again every
+    // frame (`sync`); the leaves are not (see there).
+    mesh.frustumCulled = geometry !== this.leafGeometry;
     mesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(capacity * 3), 3);
     if (geometry === this.leafGeometry) {
       // Release the previous GPU attribute before replacing a grown instance
@@ -230,9 +230,17 @@ export class VineLayer {
     if (resized) { this.sync(vines, alpha, time, ring); return; }
     this.mesh.count = Math.min(this.count, this.capacity);
     this.mesh.instanceMatrix.needsUpdate = true;
+    // Bounded again from this frame's capsules (three's own walk over the
+    // instances, on the first cull that asks), and not drawn at all with
+    // none: an empty instanced mesh is still a draw in every pass.
+    this.mesh.boundingSphere = null;
+    this.mesh.visible = this.mesh.count > 0;
     if (this.mesh.instanceColor) this.mesh.instanceColor.needsUpdate = true;
     this.leafMesh.count = Math.min(this.leafCount, this.leafCapacity);
     this.leafMesh.instanceMatrix.needsUpdate = true;
+    // The leaves' shader bends and sways a blade off its instance's frame, by
+    // more than its bounds say, so they are not culled; but none is no draw.
+    this.leafMesh.visible = this.leafMesh.count > 0;
     if (this.leafMesh.instanceColor) this.leafMesh.instanceColor.needsUpdate = true;
     this.leafGeometry.getAttribute("leafShape").needsUpdate = true;
     this.leafGeometry.getAttribute("leafFaceTurn").needsUpdate = true;
@@ -438,8 +446,10 @@ export class VineLayer {
     this.starberries.hide();
     this.count = 0;
     this.mesh.count = 0;
+    this.mesh.visible = false;
     for (const tube of this.braids.values()) { tube.mesh.visible = false; tube.leafMotions.length = 0; tube.leafFolds.length = 0; tube.twist.reset(); }
     this.leafMesh.count = 0;
+    this.leafMesh.visible = false;
   }
 
   dispose(): void {

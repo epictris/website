@@ -58,6 +58,7 @@ import type { FoamSurface, StillSurface } from "./stillWater";
 import { BeltRing, BeltTread } from "./beltTread";
 import { rootBarkMaterial } from "./rootMesh";
 import { RootSkeleton, skinRootGeometry, skinToBone } from "./rootSkin";
+import { BoneBoundedSkinnedMesh } from "./skinnedBounds";
 import { acquireRootMeshes, releaseRootMeshes, type RootMeshSet } from "./rootBake";
 import { rootMeshKey } from "./rootKey";
 import { beltLoopOf } from "../render/beltTread";
@@ -282,6 +283,10 @@ export class BodyVisual {
   // this visual's own rather than the cache's (`rootSkin.ts`).
   private rootSkeleton: RootSkeleton | null = null;
   private readonly skinned: THREE.BufferGeometry[] = [];
+  // The meshes those bones bend, a branch's and a debug stretch's, bounded
+  // again whenever the bones are written (`sync`).
+  private readonly bentBranches: BoneBoundedSkinnedMesh[] = [];
+  private readonly bentDebug: BoneBoundedSkinnedMesh[] = [];
   // THE BODY'S AUTHORED FRAME, as a child of `root` (which the engine body
   // moves, its origin at the centre of mass). Everything under the body node in
   // the level's tree is drawn under this (`TreeLook`), placed in the frame it
@@ -457,10 +462,10 @@ export class BodyVisual {
           let mesh: THREE.Mesh;
           if (stretch.body < 0) mesh = new THREE.Mesh(geometry, material);
           else {
-            const skinned = new THREE.SkinnedMesh(skinToBone(geometry, stretch.body + 1), material);
+            const skinned = new BoneBoundedSkinnedMesh(skinToBone(geometry, stretch.body + 1), material);
             skinned.bindMode = THREE.DetachedBindMode;
             skinned.bind(this.skeleton(this.built.segments.length).skeleton, new THREE.Matrix4());
-            skinned.frustumCulled = false;
+            this.bentDebug.push(skinned);
             mesh = skinned;
           }
           mesh.castShadow = look.opacity >= 1;
@@ -571,12 +576,12 @@ export class BodyVisual {
         const parent = parentIndex !== undefined ? meshes.get(parentIndex) : undefined;
         const geo = skinRootGeometry(geometry, matrix ?? null, branch, parent ? { geometry: parent.geometry, matrix: parent.matrix ?? null } : null);
         this.skinned.push(geo);
-        const mesh = new THREE.SkinnedMesh(geo, material);
+        // Bounded by its bones, not by the authored pose the cache grew it in,
+        // which a bent root swings out of (skinnedBounds.ts).
+        const mesh = new BoneBoundedSkinnedMesh(geo, material);
         mesh.bindMode = THREE.DetachedBindMode;
         mesh.bind(this.rootSkeleton.skeleton, new THREE.Matrix4());
-        // The bounds the cache grew are the authored pose's; a bent root
-        // swings out of them.
-        mesh.frustumCulled = false;
+        this.bentBranches.push(mesh);
         mesh.castShadow = true;
         mesh.receiveShadow = true;
         mesh.position.z += z;
@@ -599,6 +604,7 @@ export class BodyVisual {
     this.rootPieces.length = 0;
     for (const g of this.skinned) g.dispose();
     this.skinned.length = 0;
+    this.bentBranches.length = 0;
     if (this.rootKey) releaseRootMeshes(this.rootKey);
     this.rootKey = "";
     this.rootMount++;
@@ -610,6 +616,7 @@ export class BodyVisual {
       p.geometry.dispose();
     }
     this.debugPieces.length = 0;
+    this.bentDebug.length = 0;
   }
 
   // Draw every piece's debug geometry whether it is switched on or not, or only
@@ -685,6 +692,8 @@ export class BodyVisual {
         built.bending,
         built.segments.map((s) => ({ pos: s.renderPosition(alpha), rot: s.renderRotation(alpha) })),
       );
+      for (const mesh of this.bentBranches) mesh.bonesMoved();
+      for (const mesh of this.bentDebug) mesh.bonesMoved();
     }
   }
 

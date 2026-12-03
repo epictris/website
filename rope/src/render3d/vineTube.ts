@@ -110,6 +110,7 @@ function makePoseTexture(width: number): THREE.DataTexture {
   return texture;
 }
 
+
 export class VineTube {
   growthLength = 0;
   readonly leafMotions: VineLeafLag[] = [];
@@ -133,6 +134,12 @@ export class VineTube {
   // (the position attribute's own array), for `leafSurface`.
   private ringU = new Float64Array(0);
   private local = new Float32Array(0);
+  // The furthest any vertex stands off the centreline (the longest local
+  // offset), for the bounds (`bound`).
+  private reach = 0;
+  // The box the bounds are taken from, in the mesh's frame: every posed vertex
+  // is inside it (`bound`; `test-vine-braid.ts` holds it to that).
+  readonly poseBox = new THREE.Box3();
   // The CPU mirror of the shader's frame, filled by `frameAt`.
   private readonly centre = new THREE.Vector3();
   private readonly along = new THREE.Vector3();
@@ -176,9 +183,10 @@ export class VineTube {
     this.mesh.castShadow = this.mesh.receiveShadow = true;
     this.mesh.customDepthMaterial = this.depthMaterial;
     this.mesh.customDistanceMaterial = this.distanceMaterial;
-    // The geometry is the rest pose; its bounds say nothing about where the
-    // shader puts it.
-    this.mesh.frustumCulled = false;
+    // The geometry is the rest pose, so its bounds are not where the shader
+    // puts it: `bound` sets them from the pose each frame, and the tube is
+    // culled by those (it was drawn in every pass, in view or not: 17 of the
+    // ~56 draws of a probe face on `session-385f`, 2026-12-03).
   }
 
   // Pose the braid on this frame's link points (anchor, links, second anchor),
@@ -378,6 +386,11 @@ export class VineTube {
     this.geometry.setIndex(new THREE.BufferAttribute(indices, 1));
     this.mesh.geometry = this.geometry;
     this.local = position;
+    let reach = 0;
+    for (let v = 0; v < position.length; v += 3) {
+      reach = Math.max(reach, Math.hypot(position[v]!, position[v + 1]!, position[v + 2]!));
+    }
+    this.reach = reach;
 
     if (this.uniforms.vinePose.value.image.width < points) {
       this.uniforms.vinePose.value.dispose();
@@ -405,6 +418,31 @@ export class VineTube {
       write(e + 1, before < 0 ? after : after < 0 ? before : (before + after) / 2);
     }
     if (changed) texture.needsUpdate = true;
+    if (changed || !this.geometry.boundingSphere) this.bound(path);
+  }
+
+  // The tube's bounds in its mesh's frame, from the pose it is drawn at. The
+  // shader's centreline between two link points a and b is a cubic Hermite
+  // with unit tangents scaled by the gap |ab| (`frameAt`): h0 + h2 = 1 puts it
+  // on the chord, and the tangent terms carry it off by at most
+  // (|h1| + |h3|) <= 8/27 |ab|. Every vertex is that centre plus its rest
+  // offset turned and shrunk (`vineOrient`, `vineSqueeze` <= 1), so within
+  // `reach` of it. Conservative, never short: the tube is culled only where
+  // none of it can be in view.
+  private bound(path: readonly Vec2[]): void {
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity, gap = 0;
+    for (let i = 0; i < this.points; i++) {
+      const p = path[i]!;
+      minX = Math.min(minX, p.x); maxX = Math.max(maxX, p.x);
+      minY = Math.min(minY, p.y); maxY = Math.max(maxY, p.y);
+      if (i > 0) gap = Math.max(gap, p.distanceTo(path[i - 1]!));
+    }
+    // A millimetre over, for the float32 pose the shader reads.
+    const margin = (8 / 27) * gap + this.reach + 0.001;
+    const box = this.poseBox;
+    box.min.set(minX - margin, -maxY - margin, -this.reach);
+    box.max.set(maxX + margin, -minY + margin, this.reach);
+    this.geometry.boundingSphere = box.getBoundingSphere(this.geometry.boundingSphere ?? new THREE.Sphere());
   }
 
   // The shader's `vineFrame`, on the CPU and on the same float32 pose.

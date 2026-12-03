@@ -425,6 +425,40 @@ assert.ok(ropeScene.getObjectByName("vine-braid-tube")?.visible, "and is drawn a
 assert.ok((ropeScene.getObjectByName("vine-leaves") as THREE.InstancedMesh).count > 0, "with its leaves back");
 ropeLayer.dispose();
 
+// A tube is culled by bounds taken from its pose (vineTube.ts `bound`), since
+// its geometry is the rest pose the shader bends: every posed vertex must lie
+// inside them, or a vine in view would vanish. Kinked, swinging, stretched,
+// braid and rope.
+const boundScene = new THREE.Scene(), boundLayer = new VineLayer(boundScene);
+let worstOutside = -Infinity, posesBounded = 0;
+for (const rope of [false, true]) {
+  for (let pose = 0; pose < 24; pose++) {
+    const points: Vec2[] = [];
+    for (let i = 0; i < 9; i++) {
+      const swing = Math.sin(pose * 0.7 + i * 1.3) * (0.2 + 0.15 * (pose % 4));
+      points.push(new Vec2(1 + swing * i * 0.4 + (i % 3 === 1 ? 0.35 * Math.cos(pose) : 0), 2 + i * (0.45 + 0.05 * (pose % 5))));
+    }
+    const shaped = { color: null, braidSeed: 1701 + pose, rope, restLength: 3.6, path: (_alpha: number, out: Vec2[]) => {
+      out.length = 0; out.push(...points);
+    } };
+    boundLayer.sync([shaped], 1, pose / 10);
+    const mesh = boundScene.getObjectByName(rope ? "vine-rope-tube" : "vine-braid-tube") as THREE.Mesh;
+    const shapedTube = mesh.userData.tube as VineTube, box = shapedTube.poseBox;
+    const cull = mesh.geometry.boundingSphere!;
+    assert.ok(cull.distanceToPoint(box.min) <= 1e-9 && cull.distanceToPoint(box.max) <= 1e-9, "the cull sphere holds the pose box");
+    const at = shapedTube.deformedGeometry().getAttribute("position");
+    const v = new THREE.Vector3();
+    for (let i = 0; i < at.count; i++) {
+      v.fromBufferAttribute(at, i);
+      worstOutside = Math.max(worstOutside, box.min.x - v.x, v.x - box.max.x, box.min.y - v.y, v.y - box.max.y, box.min.z - v.z, v.z - box.max.z);
+    }
+    posesBounded++;
+    assert.ok(mesh.frustumCulled, "a tube is culled by its pose's bounds");
+  }
+}
+assert.ok(worstOutside <= 0, `every posed tube vertex lies inside the tube's pose box (worst ${worstOutside.toFixed(4)} m outside, ${posesBounded} poses)`);
+boundLayer.dispose();
+
 const plainRope = new BallLevel(raw), roped = new BallLevel({ ...raw, vines: [{ ...raw.vines![0]!, braidSeed: 1701, rope: true }] });
 assert.equal(roped.vines[0]!.rope, true, "a built vine carries its rope look to the renderers");
 for (let frame = 0; frame < 120; frame++) {
@@ -433,4 +467,4 @@ for (let frame = 0; frame < 120; frame++) {
     "the rope look never changes the moving vine's simulation");
 }
 
-console.log(`PASS vine braid: material nodes under uneven strain, pinned-end damped torsion, irregular touching stems, zero buried blade vertices in straight/bent/swinging/pulled/released spans, botanical shadows, bounded lag, cleanup, save/load, the rope look and identical physics (anchor motion ${anchorMotion.toFixed(3)} m, tip deformation ${tipLag.toFixed(3)}, loaded-span twist ${spanTwist.toFixed(5)} rad)`);
+console.log(`PASS vine braid: material nodes under uneven strain, pinned-end damped torsion, irregular touching stems, zero buried blade vertices in straight/bent/swinging/pulled/released spans, botanical shadows, bounded lag, cleanup, save/load, the rope look, cull bounds that hold every posed vertex and identical physics (anchor motion ${anchorMotion.toFixed(3)} m, tip deformation ${tipLag.toFixed(3)}, loaded-span twist ${spanTwist.toFixed(5)} rad)`);

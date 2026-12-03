@@ -193,6 +193,12 @@ The replay itself runs at ~35 fps in the last row, so most frames there carry a 
 - **A still vine's centreline is not sampled again** (`vineVisual.ts` `curveOf`): the sample is a pure function of the link points and the rest length, reused while neither changes.
 - **The baked field's walk** (`bakedLighting.ts`): the scene was walked every frame to find materials not yet wearing the field; now on a new scene or field and every 120 frames, with the same check made on every material three draws (`Material.onBeforeRender`, before its program is chosen), so a material arriving in between wears it from its first draw.
 - **The Reflections setting** (Off / Low / High, [running](running.md#running)): the probe is the largest optional cost left (~4.5 ms of a throttled frame at the platform); Low draws its face only on frames that step no sim (one in three at least).
+- **What bends is culled by bounds that hold what it draws** (2026-12-04).
+  Every pass drew BALL's 15 bending root branches and 17 vine tubes, in view or not: a skinned mesh's own bounds are three's walk over every vertex in one pose, and a tube's geometry is the rest pose its shader bends, so both had culling off.
+  A bending branch is bounded by its bones (`BoneBoundedSkinnedMesh`, skinnedBounds.ts), again whenever they are written; a tube by its pose (`VineTube.poseBox`: the link points' box grown by 8/27 of the longest link, the Hermite centreline's reach off its chord, and by the tube's largest rest offset), which `test-vine-braid.ts` holds every posed vertex inside.
+  An instanced layer with nothing in it (vine capsules, shed leaves, slime) is hidden, since three draws an empty one in every pass.
+  At a platform frame of 385f the view went from 100 draws to 70 and a probe face from 53 to 37.
+- **A material keeps its program per kind of object too** (the three patch, [patches/README.md](../patches/README.md)): the shadow pass's one depth material changed program six times a frame between plain, instanced and skinned casters; 0.2 ms at the median and 0.5 ms at the 90th percentile at 4x (in-page A/B).
 
 What is left, per frame at 4x on 385f: the view and its depth of field ~8 ms (~150 draws and two walks of ~2,100 objects), the probe ~5 ms, the shadow fit ~2 ms, the matrix update ~1.5 ms, the vines' leaves and twist ~1.4 ms, and the sim's step.
 Neither the view's draws nor a step fit 6.9 ms at 4x on the main thread as they stand: three costs ~25 us a draw there, and a step at the platform is 3-18 ms.

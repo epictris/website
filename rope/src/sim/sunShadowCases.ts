@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { Environment } from "../render3d/environment";
-import { skinnedBoundingBox } from "../render3d/skinnedBounds";
+import { BoneBoundedSkinnedMesh, skinnedBoundingBox } from "../render3d/skinnedBounds";
 import { SunShadowFit } from "../render3d/sunShadow";
 import type { CaseResult } from "./render3dCases";
 
@@ -133,6 +133,36 @@ export function sunShadowCases(): CaseResult[] {
   const exactFallback = unnormalised.mesh.boundingBox!.clone();
   results.push({ name: "sun shadows: skinned weights that do not sum to one fall back to the exact bound",
     pass: skinnedBoundingBox(unnormalised.mesh, new THREE.Box3()).equals(exactFallback), detail: "weights sum to 0.5" });
+  // A bending root is culled by its bone bound (`BoneBoundedSkinnedMesh`):
+  // the sphere three culls it by must hold three's exact skinned bounds in
+  // every pose, and be taken again once its bones move.
+  const culled = new BoneBoundedSkinnedMesh(skinned.mesh.geometry, skinned.mesh.material);
+  culled.bind(skinned.mesh.skeleton, skinned.mesh.bindMatrix);
+  scene.add(culled);
+  let cullHolds = culled.frustumCulled;
+  let followed = true;
+  for (let pose = 0; pose < 12; pose++) {
+    skinned.bones.forEach((b, i) => {
+      b.rotation.set(0.4 * Math.cos(pose + i), 0.6 * Math.sin(pose * 1.3 - i), 1.1 * Math.sin(pose * 0.5 + i));
+    });
+    skinned.root.position.set(-pose * 2, pose, -pose);
+    scene.updateMatrixWorld();
+    const stale = culled.boundingSphere?.clone() ?? null;
+    culled.bonesMoved();
+    culled.computeBoundingSphere();
+    THREE.SkinnedMesh.prototype.computeBoundingBox.call(skinned.mesh);
+    const exact = skinned.mesh.boundingBox!;
+    const sphere = culled.boundingSphere!;
+    for (let c = 0; c < 8; c++) {
+      const corner = new THREE.Vector3(c & 1 ? exact.max.x : exact.min.x, c & 2 ? exact.max.y : exact.min.y, c & 4 ? exact.max.z : exact.min.z);
+      cullHolds &&= sphere.distanceToPoint(corner) <= 1e-6;
+    }
+    if (stale && pose > 0) followed &&= !stale.equals(sphere);
+  }
+  results.push({ name: "sun shadows: a bending mesh is culled by bounds that hold its exact skinned bounds in every pose",
+    pass: cullHolds && followed, detail: `12 poses, culled ${culled.frustumCulled}, rebounded on every move ${followed}` });
+  scene.remove(culled);
+
   scene.remove(skinned.mesh, skinned.root);
   results.push(...staticShadowCases());
   skinned.mesh.geometry.dispose();

@@ -51,6 +51,7 @@ export class LeafShedLayer {
     // The leaves are anywhere in the level; the count is the cull.
     this.mesh.frustumCulled = false;
     this.mesh.count = 0;
+    this.mesh.visible = false;
     scene.add(this.mesh);
   }
 
@@ -62,12 +63,15 @@ export class LeafShedLayer {
       this.mesh.setMatrixAt(0, this.m);
       this.fade.setX(0, 1);
       this.mesh.count = 1;
+      this.mesh.visible = true;
       this.mesh.instanceMatrix.needsUpdate = true;
       this.fade.needsUpdate = true;
       return;
     }
     const n = leaves ? Math.min(leaves.live, CAPACITY) : 0;
     this.mesh.count = n;
+    // An empty instanced mesh is still a draw in every pass.
+    this.mesh.visible = n > 0;
     if (!leaves || n === 0) return;
     for (let i = 0; i < n; i++) {
       const len = leaves.length[i]!;
@@ -93,6 +97,7 @@ export class LeafShedLayer {
 
   clear(): void {
     this.mesh.count = 0;
+    this.mesh.visible = false;
   }
 
   dispose(): void {

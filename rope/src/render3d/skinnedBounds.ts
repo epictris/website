@@ -39,7 +39,9 @@ const WEIGHT_SUM_TOLERANCE = 1e-3;
 export function skinnedBoundingBox(mesh: THREE.SkinnedMesh, target: THREE.Box3): THREE.Box3 {
   const boxes = boneBoxesOf(mesh);
   if (!boxes) {
-    mesh.computeBoundingBox();
+    // three's own walk, whatever the mesh's class makes of `computeBoundingBox`
+    // (`BoneBoundedSkinnedMesh` asks this function).
+    THREE.SkinnedMesh.prototype.computeBoundingBox.call(mesh);
     return target.copy(mesh.boundingBox!);
   }
   target.makeEmpty();
@@ -88,3 +90,33 @@ function boneBoxesOf(mesh: THREE.SkinnedMesh): (THREE.Box3 | null)[] | null {
 
 const versionOf = (a: THREE.BufferAttribute | THREE.InterleavedBufferAttribute | undefined): number =>
   a === undefined ? -1 : "version" in a ? a.version : a.data.version;
+
+// A skinned mesh three can cull. three culls a skinned mesh by bounds it gets
+// by skinning every vertex (`SkinnedMesh.computeBoundingSphere`), once, in the
+// pose it happened to be in, so a mesh that bends must turn culling off - and
+// was then drawn in every pass, in view or not: on `session-385f` BALL's
+// fifteen bending root branches were 15 of the ~56 draws of every probe face,
+// and as many in the view and the sun's shadow (2026-12-03). This one is
+// bounded by its bones (`skinnedBoundingBox`, conservative, never short),
+// again whenever its owner says the bones moved (`bonesMoved`), so it is
+// culled exactly where its every vertex is out of view.
+export class BoneBoundedSkinnedMesh extends THREE.SkinnedMesh {
+  override computeBoundingBox(): void {
+    if (!this.boundingBox) this.boundingBox = new THREE.Box3();
+    skinnedBoundingBox(this, this.boundingBox);
+  }
+
+  override computeBoundingSphere(): void {
+    this.computeBoundingBox();
+    if (!this.boundingSphere) this.boundingSphere = new THREE.Sphere();
+    this.boundingBox!.getBoundingSphere(this.boundingSphere);
+  }
+
+  // The bones were written: bound again at the next cull.
+  bonesMoved(): void {
+    // three types the bounds as always present; null is its own "compute me".
+    const bounds = this as { boundingBox: THREE.Box3 | null; boundingSphere: THREE.Sphere | null };
+    bounds.boundingBox = null;
+    bounds.boundingSphere = null;
+  }
+}
