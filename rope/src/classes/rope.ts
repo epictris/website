@@ -43,7 +43,7 @@ import {
 import { MANACLE_BORE } from "../lib/manacle";
 import { RopeEmbed, creepSpeed } from "../lib/viscous";
 import { RopeVineClamp } from "../lib/vineClamp";
-import { cuffEnd } from "../lib/rod";
+import { cuffEnd, RopeRod } from "../lib/rod";
 import { RopeRide } from "../lib/belt";
 import { PhaseTrace } from "../engine/phaseTrace";
 import { SolverStats } from "../engine/solverStats";
@@ -165,6 +165,45 @@ function surfacesStillValid(bodies: readonly PhysicsBody2D[]): boolean {
 // Single-shape bodies are answered without asking. Their vertices are all the
 // body's own corners by construction, and short-circuiting keeps a collinear
 // vertex of a lone convex polygon reading exactly as it always has.
+// Does `span` run through `shape` OUTSIDE the cuff's disc (`covers`)? A
+// corner of the cuff's own body inside the disc is metal the chain is clear
+// of only while the piece it belongs to is clear of the chain everywhere the
+// ring is not: a piece the span runs through out there is in the chain's way
+// before it reaches the ring, and its corners are what the chain bends round,
+// in the disc or not. The lantern's base on `session-539f` is a sliver that
+// runs 15 cm out of the disc along the span, its every corner but the far one
+// inside it, and with them all refused the chain ran 38.7 mm through the base
+// for 265 frames (f275-539).
+//
+// Measured on the span clipped to outside the disc, which the ring's hang
+// does not move (the disc is the rest point's, `RopeClamp.covers`).
+export function cutOutsideCover(cuff: RopeClamp | RopeRod, shape: CollisionShape2D, span: Segment): boolean {
+  const c = cuff.coverCentre();
+  const r = cuff instanceof RopeClamp ? RopeClamp.COVER_RADIUS : RopeRod.COVER_RADIUS;
+  const d = span.end.sub(span.start);
+  const f = span.start.sub(c);
+  const a = d.dot(d);
+  if (a < 1e-18) return false;
+  const b = f.dot(d);
+  const disc = b * b - a * (f.dot(f) - r * r);
+  // The stretches of the span outside the disc, as parameter ranges.
+  const outside: [number, number][] = [];
+  if (disc <= 0) outside.push([0, 1]);
+  else {
+    const root = Math.sqrt(disc);
+    const t0 = (-b - root) / a;
+    const t1 = (-b + root) / a;
+    if (t0 > 0) outside.push([0, Math.min(1, t0)]);
+    if (t1 < 1) outside.push([Math.max(0, t1), 1]);
+  }
+  for (const [lo, hi] of outside) {
+    if (hi - lo < 1e-9) continue;
+    const piece = new Segment(span.start.add(d.mul(lo)), span.start.add(d.mul(hi)));
+    if (Intersections.intersectsSegment(shape, piece) === IntersectionStatus.Overlap) return true;
+  }
+  return false;
+}
+
 export function isSeamVertex(shape: CollisionShape2D, vertexIndex: number): boolean {
   return shape.owner.getShapes().length > 1 && !shape.isVertexExposed(vertexIndex);
 }
@@ -1208,9 +1247,15 @@ export class Rope {
     // the same rule in `regeneratePath`). Walking the lantern's base from its
     // far corner to the near one, 10 mm from the ring's centre, put a wrap
     // inside the cuff (`session-154f`). A cuff round a rod is the same disc,
-    // centred on the rod's axis (`RopeRod.covers`).
+    // centred on the rod's axis (`RopeRod.covers`). Unless the piece is in
+    // the chain's way outside the disc (`cutOutsideCover`), the rule the
+    // scan and the standing cull share.
     const cuff = cuffEnd(toNode);
-    const inCuff = (point: Vec2): boolean => cuff !== null && obj === cuff.body && cuff.covers(point);
+    const inCuff = (point: Vec2): boolean =>
+      cuff !== null &&
+      obj === cuff.body &&
+      cuff.covers(point) &&
+      !cutOutsideCover(cuff, fromNode.contact.shape, span);
 
     // The piece of the body this node actually sits on, not merely the body's
     // primary shape: on a compound body those differ, and the tangent walk has
@@ -1615,6 +1660,10 @@ export class Rope {
 
       for (const cand of colliders) {
         const { body, shape: bodyShape, shapeIndex } = cand;
+        // A corner in the cuff's disc is refused unless this piece is in the
+        // chain's way outside it (`cutOutsideCover`).
+        const cut = cuff !== null && body === cuff.body && cutOutsideCover(cuff, bodyShape, span.span);
+        const refused = (point: Vec2): boolean => !cut && inCuff(body, point);
         // The side the shape came FROM, where it crossed the span; the side its
         // centre is on, where it did not. The second is the sample's rule and
         // it is wrong for exactly the shapes the first knows about: a body most
@@ -1653,7 +1702,7 @@ export class Rope {
             );
           } else continue;
 
-          if (tangentPoint.distanceTo(span.span.start) > Rope.WRAP_START_GATE && !inCuff(body, tangentPoint)) {
+          if (tangentPoint.distanceTo(span.span.start) > Rope.WRAP_START_GATE && !refused(tangentPoint)) {
             newNodes.push(
               new RopeWrap(
                 new RopeContact(body, tangentPoint.sub(body.globalPosition), shapeIndex),
@@ -1674,7 +1723,7 @@ export class Rope {
               if (
                 this.isPointOutsideBoundingStrip(vertex, span.span) ||
                 span.span.calculateWrapDirection(vertex) === wrapDir ||
-                inCuff(body, vertex)
+                refused(vertex)
               ) {
                 continue;
               }
@@ -1700,7 +1749,7 @@ export class Rope {
           if (
             vertexIndex !== null &&
             corners[vertexIndex]!.distanceTo(span.span.start) > Rope.WRAP_START_GATE &&
-            !inCuff(body, corners[vertexIndex]!) &&
+            !refused(corners[vertexIndex]!) &&
             // Grazing-contact gate: a corner this close to the span line
             // bends the rope sub-visibly and adds no physical constraint,
             // but renders as a phantom snag and flip-flops as the contact
@@ -2098,9 +2147,22 @@ export class Rope {
   private cullNodesInCuff(): void {
     const cuff = cuffEnd(this.end_);
     if (cuff === null) return;
-    this.wraps = this.wraps.filter(
-      (n) => n.contact.obj !== cuff.body || !cuff.covers(n.contact.globalPosition),
-    );
+    // Except a corner of a piece the chain would run through outside the
+    // disc without it (`cutOutsideCover`): the rule the scan bends round it
+    // by, so the two agree on every frame and nothing is born to be culled.
+    const kept: RopeWrap[] = [];
+    let before = this.start.contact.globalPosition;
+    for (let i = 0; i < this.wraps.length; i++) {
+      const n = this.wraps[i]!;
+      const at = n.contact.globalPosition;
+      if (n.contact.obj === cuff.body && cuff.covers(at)) {
+        const after = (this.wraps[i + 1] ?? this.end_).contact.globalPosition;
+        if (!cutOutsideCover(cuff, n.contact.shape, new Segment(before, after))) continue;
+      }
+      kept.push(n);
+      before = at;
+    }
+    if (kept.length !== this.wraps.length) this.wraps = kept;
   }
 
   private cullDuplicateNodes(): void {

@@ -646,7 +646,13 @@ export class RopeClamp extends RopeAttachment {
   // (`session-153f`). A rule whose answer the ring's own hang decides is a
   // race, however it is written.
   covers(world: Vec2): boolean {
-    return world.distanceTo(this.restPoint()) < MANACLE_REACH + BORE_RADIUS;
+    return world.distanceTo(this.restPoint()) < RopeClamp.COVER_RADIUS;
+  }
+
+  // The disc `covers` asks about, as a circle (see `Rope.cutOutsideCover`).
+  static readonly COVER_RADIUS = MANACLE_REACH + BORE_RADIUS;
+  coverCentre(): Vec2 {
+    return this.restPoint();
   }
 
   // The axis the bar runs through the cuff on, in the BODY's frame - the

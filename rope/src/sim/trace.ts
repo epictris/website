@@ -2300,6 +2300,17 @@ export function checkBallInvariants(level: BallLevel): Violation[] {
     const statics = level.world.bodies.filter(
       (body): body is StaticBody2D => body instanceof StaticBody2D && body.hasShape() && body.isSolid,
     );
+    // And every body that MOVES, by the pieces the rope wraps (`wrappable`):
+    // a lantern, a cart, a swinging platform is as solid as a wall, and the
+    // chain is wrapped round it by the same scan. Static-only, this was blind
+    // to the chain cutting 38.7 mm through the base of the lantern its own
+    // cuff was clamped to for 265 frames (`session-539f` f275-539). Not the
+    // ball the chain is wound on, whose coil is the ball's, nor the hook,
+    // which the chain threads into.
+    const movers = level.world.bodies.filter(
+      (body) =>
+        !(body instanceof StaticBody2D) && body !== b && !(body instanceof BallHook) && body.isSolid,
+    );
     let clip: { depth: number; name: string } | null = null;
     // The chain's end as a CUFF round a bar (a rail ring, a rod): its last
     // span runs to the cuff's centre and the chain leaves it at the rim, so
@@ -2325,6 +2336,18 @@ export function checkBallInvariants(level: BallLevel): Violation[] {
             clip = { depth: ov.depth, name: body.name || "static" };
             break;
           }
+        }
+        for (const body of clip ? [] : movers) {
+          if (cuff !== null && body === cuff.body && cuff.covers(p)) continue;
+          for (const shape of body.getShapes()) {
+            if (!shape.wrappable) continue;
+            const ov = circleOverlap(p, 0, shape);
+            if (ov && ov.depth > CHAIN_CLIP_TOLERANCE) {
+              clip = { depth: ov.depth, name: body.name || body.constructor.name };
+              break;
+            }
+          }
+          if (clip) break;
         }
       }
     }
