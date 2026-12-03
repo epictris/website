@@ -406,6 +406,17 @@ console.log("PASS berry catch, stalk bounds, release, collision only at the berr
 // The ball dropped onto a sleeping berry a little off its centre lands on it -
 // it is not let through - wakes its vine and knocks the berry aside, and rolls
 // off it. Dropped onto the cord or a stalk, it falls as if they were not there.
+//
+// Dropped means hands off: the aim held on the ball, the controller's own "not
+// aiming" sentinel, so the spin motor is off and the ball is passive. With
+// `emptyFrameInput` the aim is the world origin, below and to the left of the
+// berry, and the steering spun the falling ball to 16 rad/s to point its loop
+// there; on the berry that spin drove the pair through the contact's friction,
+// so which way and when the ball left was the motor's rating speaking, not the
+// stalk's. At `SPIN_MOTOR_TORQUE` 300 it rolled off by frame 24; at 360
+// (57dd446) it was driven back up over the top and left only at frame 72, past
+// this case's window. Hands off it slides off by frame 21 at either rating.
+const handsOff = (level: BallLevel) => ({ ...emptyFrameInput(), mouseWorldPosition: level.ball.globalPosition });
 {
   const probe = new BallLevel(structuredClone(setup));
   const at = probe.vines[0]!.berries[1]!.fruit.globalPosition;
@@ -424,7 +435,7 @@ console.log("PASS berry catch, stalk bounds, release, collision only at the berr
   let deepest = 0;
   let knocked = 0;
   for (let f = 0; f < 45; f++) {
-    level.physicsProcess(emptyFrameInput(), 1 / 60);
+    level.physicsProcess(handsOff(level), 1 / 60);
     met ||= level.world.frameContacts.some((c) => (c.a === fruit && c.b === level.ball) || (c.b === fruit && c.a === level.ball));
     const gap = level.ball.globalPosition.distanceTo(fruit.globalPosition) - reach.radius - berryShape.radius;
     deepest = Math.min(deepest, gap);
@@ -449,7 +460,7 @@ console.log("PASS berry catch, stalk bounds, release, collision only at the berr
   const level = new BallLevel(data);
   const start = level.ball.globalPosition;
   for (let f = 0; f < 20; f++) {
-    level.physicsProcess(emptyFrameInput(), 1 / 60);
+    level.physicsProcess(handsOff(level), 1 / 60);
     for (const c of level.world.frameContacts) {
       for (const side of [c.a, c.b]) assert(!(side instanceof VineLink) || side.solid, "the ball meets no cord or stalk");
     }
