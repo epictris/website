@@ -28,6 +28,7 @@ import type { RawLevelData, LevelBodyData, ChainData } from "../level/levelForma
 import { BallLevel } from "../level/ballLevel";
 import { button, emptyFrameInput, type FrameInput } from "../input/frameInput";
 import { RopeChainRing } from "../lib/chainRing";
+import { ChainRingHold } from "../level/chainRing";
 import { MANACLE_REACH } from "../lib/manacle";
 import { CHAIN_LINK_LEN, sceneChainLinks } from "../render/chainMetrics";
 import { checkBallInvariants, type Violation } from "./trace";
@@ -390,6 +391,61 @@ function caseSlideStop(): ChainRingResult {
   }
   c.check(`no invariant broken (${rig.violations.length})`, rig.violations.length === 0);
   return { name: "ring-slide-stop - a sliding ring runs to the low end of a taut chain and stops a reach short", passed: c.passed(), details: c.details };
+}
+
+// ---------------------------------------------------------------------------
+// ring-slide-stretched - a sliding ring's split shares the chain's stretch. The
+// tension is one either side of a sliding ring, so a chain stretched under the
+// ball is stretched along both runs by their lengths, and the short run beyond
+// the ring is held to its own share - never to the length it measures less
+// the whole chain's stretch. Charged all of it, the short run read as at the
+// ring's stop while it measured longer, and was held there to a length it
+// could not come to (`session-204f`: 53.5 mm held, 66 mm measured round a
+// corner of the body it is bolted to), and the pull that could not be met
+// dragged the ring on: run A 58 mm over by f64.
+// ---------------------------------------------------------------------------
+function caseSlideStretched(): ChainRingResult {
+  const c = claims();
+  // A 36 kg lantern hung 1.5 m under a ceiling bolt by the chain the ball
+  // threads onto: the ring slides down the chain onto the lantern and stops a
+  // reach short of its bolt, and the chain to a hung body is stretched under
+  // the two weights by its soft rows.
+  const rig = new Rig(
+    scene([ceiling(40, -260, 1), lantern(40, -85, 2, 3, 1)], [{ a: 1, b: 2, ring: "slide", ringFriction: 0 }], 0),
+  );
+  rig.throwAt = new Vec2(0.4, -1.8);
+  const chain = rig.level.sceneChains[0];
+  let frames = 0;
+  let stopped = 0;
+  let worst = 0;
+  let worstStretch = 0;
+  rig.run(900, true, () => {
+    const hold = chain?.heldBy;
+    if (!(hold instanceof ChainRingHold)) return;
+    frames++;
+    if (hold.atStop) stopped++;
+    const lenA = hold.runA.rowTerms().length;
+    const lenB = hold.runB.rowTerms().length;
+    const stretch = lenA + lenB - hold.length;
+    worstStretch = Math.max(worstStretch, stretch);
+    // The short run, against the length it is held to and its share of the
+    // stretch (none of a chain with slack).
+    const [len, max] = lenA < lenB ? [lenA, hold.runA.maxRopeLength] : [lenB, hold.runB.maxRopeLength];
+    worst = Math.max(worst, len - max - Math.max(stretch, 0) * (len / (lenA + lenB)));
+  });
+  c.check(`the cuff threads onto the chain (frame ${rig.attachedAt})`, rig.attachedAt > 0);
+  c.check(`the chain is stretched under the two weights: at worst ${mm(worstStretch)} over (want > 2 mm, or this case tests nothing)`, worstStretch > 0.002);
+  c.check(`the ring runs down to its stop (${stopped} of ${frames} frames held there)`, stopped > 0);
+  c.check(
+    `the run beyond the ring is held to what it measures less its share of the stretch: at worst ${mm(worst)} short (want < 1 mm)`,
+    worst < 0.001,
+  );
+  c.check(`no invariant broken (${rig.violations.length})`, rig.violations.length === 0);
+  return {
+    name: "ring-slide-stretched - a sliding ring's split shares the chain's stretch between its runs",
+    passed: c.passed(),
+    details: c.details,
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -815,6 +871,7 @@ export function runChainRingCases(): ChainRingResult[] {
     caseSlide(),
     caseSlideCone(),
     caseSlideStop(),
+    caseSlideStretched(),
     casePullsEnds("fixed"),
     casePullsEnds("slide"),
     caseHeavy(),

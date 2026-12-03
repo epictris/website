@@ -270,6 +270,11 @@ export class ChainRingHold implements ChainRingBlock {
     return hold;
   }
 
+  // Whether a sliding ring is held at one of its stops this substep.
+  get atStop(): boolean {
+    return this.stopped;
+  }
+
   // Where J stands.
   get at(): Vec2 {
     return this.frame.globalPosition;
@@ -372,8 +377,19 @@ export class ChainRingHold implements ChainRingBlock {
 
   // A SLIDING ring's split follows the chain through it: the sum row holds
   // the two runs' total, and where along it J stands is wherever J has moved
-  // to - the run to A as it measures, plus its share of any slack. At either
+  // to - the run to A as it measures, plus its share of the difference
+  // between the chain and the two runs, slack or stretch alike. At either
   // stop the ring is held there, as a fixed ring, for the substep.
+  //
+  // The tension is one either side of a sliding ring, so a stretched chain
+  // is stretched along both runs by their lengths. Until 2026-12-03 only
+  // slack was shared and run A was given every millimetre it measured, so
+  // the whole chain's stretch was charged to run B: on `session-204f` a
+  // chain 13 mm over put B at the stop's 53.5 mm while it measured 66 mm,
+  // wrapped round a corner of the body it is bolted to 65.5 mm short of its
+  // anchor - a length B could never come to. Held there as a fixed ring, B
+  // dragged J on, J lengthened A, and A's length kept the ring at its stop:
+  // 58 mm over by f64 (`ring-run-over-length`).
   private resplit(): void {
     const a = this.runA;
     const b = this.runB;
@@ -381,8 +397,8 @@ export class ChainRingHold implements ChainRingBlock {
     const lenB = b.rowTerms().length;
     const leaseA = a.constraintLength - a.maxRopeLength;
     const total = lenA + lenB;
-    const slack = Math.max(a.constraintLength + b.constraintLength - total, 0);
-    const along = total > 0 ? lenA + (slack * lenA) / total - leaseA : a.maxRopeLength;
+    const error = a.constraintLength + b.constraintLength - total;
+    const along = total > 0 ? lenA + (error * lenA) / total - leaseA : a.maxRopeLength;
     const split = Math.min(this.length - RING_STOP, Math.max(RING_STOP, along));
     this.stopped = split !== along;
     a.maxRopeLength = split;

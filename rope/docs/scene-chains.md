@@ -198,6 +198,11 @@ The hook strikes a chain through a sweep of its own (`BallHook.sweepChains`, a 5
 Letting go mends the chain: one rope again, its row warm-started at the smaller run's tension.
 
 A sliding ring is solved in the same block: the two runs' sum held at the chain's length and their difference - the friction - bounded by the rail's Coulomb cone, a mixed complementarity problem of three; it stops a cuff's reach short of either anchor.
+Where along the chain the ring stands is read at each substep's opening from the runs as they measure (`resplit`), and the difference between the chain's length and the two runs is shared between them by their lengths, slack or stretch alike: the tension is one either side of a sliding ring, so a stretched chain is stretched along both.
+Until 2026-12-03 only slack was shared, and run A was given every millimetre it measured, so the whole chain's stretch was charged to run B.
+On `session-204f` (a lantern hung by the chain, the ball swinging on it at 4 m/s) the chain stood 13 mm over, so the split put run B at the stop's 53.5 mm while it measured 66 mm, wrapped round a corner of the lantern 65.5 mm short of its anchor - a length it could never come to.
+Held there as a fixed ring, B dragged J on, J lengthened A, and A's length kept the ring at its stop: A was 58 mm over by f64 (`ring-run-over-length`).
+`cli rings` `ring-slide-stretched` holds the short run to what it measures less its share of the stretch (red before: 1.7 mm short against a 1 mm bar; 0.3 mm now).
 
 **The cuff's stop on the ring** is a row of its own in the block (since 2026-12-03).
 Wound up to the ring, the cuff jams on it and the chain to it pushes as well as pulls, so the ring is carried at the cuff's reach (`session-307f`).
