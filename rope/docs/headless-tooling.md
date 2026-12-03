@@ -113,7 +113,8 @@ more than 4 m/s in **any** single frame), `rope-credit-unearned` (the chain phas
 took more along its own pull than the constraint was opening at), `chain-clip`
 (a span's interior more than 3 cm inside any solid body it can wrap, static or
 moving, outside a cuff's disc; static-only until `session-539f`'s chain ran
-through the base of the lantern its cuff was on), `chain-cuts-circle` (a span
+through the base of the lantern its cuff was on), `ring-in-body` (an end of a cuff's
+ring more than 5 mm inside the body its rail is part of), `chain-cuts-circle` (a span
 cutting more than 3 mm into a circle one of its wraps is on, on any body - a
 ladder's rungs, see [**Rods**](rails.md)), `chain-body-embedded` (a
 rigid body the chain runs over - its anchor, or anything it wraps - deep inside

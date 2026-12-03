@@ -26,6 +26,7 @@ import { isSeamVertex, type Rope } from "../classes/rope";
 import type { RopeNode } from "../lib/ropeContact";
 import { RopeRide } from "../lib/belt";
 import { cuffEnd } from "../lib/rod";
+import { RopeClamp } from "../lib/rail";
 import { shapeCrossesSpan, spanMotionBox, type Pose, type SpanMotion } from "../lib/spanSweep";
 import { WrapDirection } from "../lib/types";
 import { CONTACT_SLOP, GRAVITY, type ContactConstraint, type World } from "../engine/world";
@@ -947,6 +948,11 @@ const CHAIN_LEASE_HELD_FRAMES_TOLERANCE = 120;
 // through the scene. Same 3 cm slack as the embed check.
 const CHAIN_CLIP_TOLERANCE = 0.03;
 const CHAIN_CLIP_SAMPLES = 24;
+// How deep an end of a cuff's ring may stand inside its own body
+// (`ring-in-body`), metres: the rule allows `RING_CLEAR_SLOP` (1 mm) and the
+// tilt follows its target at a bounded rate, so a few millimetres for a frame
+// or two is the ring on its way out.
+const RING_IN_BODY_TOLERANCE = 0.005;
 // How deep a span may cut into a circle it is wrapped round
 // (`chain-cuts-circle`), metres. A span leaving a wrap on a circle leaves along
 // the tangent, so the cut is how far the wrap lags the tangent: the rope keeps
@@ -2357,6 +2363,23 @@ export function checkBallInvariants(level: BallLevel): Violation[] {
         kind: "chain-clip",
         detail: `chain span ${clip.depth.toFixed(2)}m inside ${clip.name}`,
       });
+    }
+    // Ring-in-body: a cuff closed round a rail keeps its metal out of the body
+    // the rail is part of. Its rim is where the chain leaves it and where the
+    // slack drape is pinned, so a ring hung into its own body pins the drape
+    // in solid, and the drape thrashes there for as long as the cuff stays:
+    // red on `session-591f`, 18.2 mm into the lantern's glass on all 480
+    // clamped frames, the ring jammed square to the handle where it enters
+    // the lid (`RopeClamp.clearTilt`).
+    if (b.chain.end instanceof RopeClamp) {
+      const depth = b.chain.end.ringDepthAt();
+      if (depth > RING_IN_BODY_TOLERANCE) {
+        out.push({
+          frame,
+          kind: "ring-in-body",
+          detail: `the cuff's ring stands ${(depth * 1000).toFixed(1)} mm inside its own body`,
+        });
+      }
     }
     // Chain-cuts-circle: no span may cut into a circle one of its ends is
     // wrapped on, static or not - a ladder's rungs swing on a rigid body,
