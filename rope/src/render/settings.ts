@@ -11,6 +11,11 @@
 //   plane is drawn (see `render3d/depthOfField.ts`). The plane itself is sharp
 //   at every level. High by default (Tris, 2026-10-18): it costs ~0.5 ms of
 //   GPU a frame at 4K, and Off is one press away in the panel.
+// - The REFLECTIONS - how the ball's mirror of its surroundings is kept up
+//   (see `render3d/reflectionProbe.ts`): High redraws a face of it every
+//   frame; Low only on frames that do not also step the simulation (at least
+//   one in three), which takes its draws off the frames that already carry the
+//   most; Off reflects the sky alone. High by default.
 // - The SOUND - how loud the game is (see `audio/`, docs/sound.md). Medium by
 //   default, which leaves the player's own volume room above it.
 //
@@ -41,6 +46,18 @@ export function depthOfFieldLabel(level: DepthOfFieldLevel): string {
   return level[0]!.toUpperCase() + level.slice(1);
 }
 
+// How the ball's reflection is kept up (see `render3d/reflectionProbe.ts`).
+export type ReflectionLevel = "off" | "low" | "high";
+export const REFLECTION_LEVELS: readonly ReflectionLevel[] = ["off", "low", "high"];
+
+export function isReflectionLevel(value: unknown): value is ReflectionLevel {
+  return REFLECTION_LEVELS.includes(value as ReflectionLevel);
+}
+
+export function reflectionLabel(level: ReflectionLevel): string {
+  return level[0]!.toUpperCase() + level.slice(1);
+}
+
 // How loud the game's sound is (see `audio/`). Kept here for the reason the
 // depth of field is: the settings and their panel name the levels without
 // importing the audio.
@@ -58,6 +75,7 @@ export function soundLabel(level: SoundLevel): string {
 export interface Settings {
   resolution: Resolution;
   depthOfField: DepthOfFieldLevel;
+  reflections: ReflectionLevel;
   sound: SoundLevel;
 }
 
@@ -99,7 +117,7 @@ function isOffered(r: Resolution): boolean {
   return RESOLUTIONS.some((o) => o.width === r.width && o.height === r.height);
 }
 
-export const DEFAULT_SETTINGS: Settings = { resolution: DEFAULT_RESOLUTION, depthOfField: "high", sound: "medium" };
+export const DEFAULT_SETTINGS: Settings = { resolution: DEFAULT_RESOLUTION, depthOfField: "high", reflections: "high", sound: "medium" };
 
 export function readSettings(): Settings {
   let parsed: Partial<Settings> | null = null;
@@ -118,6 +136,8 @@ export function readSettings(): Settings {
   }
   const dof = parsed?.depthOfField;
   if (isDepthOfFieldLevel(dof)) settings.depthOfField = dof;
+  const reflections = parsed?.reflections;
+  if (isReflectionLevel(reflections)) settings.reflections = reflections;
   const sound = parsed?.sound;
   if (isSoundLevel(sound)) settings.sound = sound;
   return settings;

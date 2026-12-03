@@ -1,0 +1,150 @@
+diff --git a/node_modules/three/.bun-tag-c419da34ec99fb37 b/.bun-tag-c419da34ec99fb37
+new file mode 100644
+index 0000000000000000000000000000000000000000..e69de29bb2d1d6434b8b29ae775ad8c2e48c5391
+diff --git a/node_modules/three/.bun-tag-cdd3a7adb4f1ffc9 b/.bun-tag-cdd3a7adb4f1ffc9
+new file mode 100644
+index 0000000000000000000000000000000000000000..e69de29bb2d1d6434b8b29ae775ad8c2e48c5391
+diff --git a/build/three.module.js b/build/three.module.js
+index ad13abf7d128bee607a7672646ca543327e258d3..bc2bbaab18af2440ad0d1d019232e89a483940ce 100644
+--- a/build/three.module.js
++++ b/build/three.module.js
+@@ -16300,6 +16300,8 @@ class WebGLRenderer {
+ 		let _currentActiveCubeFace = 0;
+ 		let _currentActiveMipmapLevel = 0;
+ 		let _currentRenderTarget = null;
++		// PATCHED (rope): whether the bound target is a plain linear one (see `properties.get`).
++		let _linearTarget = false;
+ 		let _currentMaterialId = -1;
+ 
+ 		let _currentCamera = null;
+@@ -16442,6 +16444,63 @@ class WebGLRenderer {
+ 
+ 			info = new WebGLInfo( _gl );
+ 			properties = new WebGLProperties();
++
++			// PATCHED (rope, see patches/README.md): a material keeps its program
++			// state per KIND of target - the canvas and XR-flagged targets (tone
++			// mapped and encoded) apart from plain linear ones (a reflection
++			// probe, a shadow map). Drawn into both in one frame, a material's one
++			// record flipped program twice a frame, each flip re-deriving the
++			// program's parameters and re-uploading every uniform. Every reader of
++			// a material's record goes through `properties.get`, so the kind is
++			// chosen there, from the target bound (`setRenderTarget`).
++			const linearRecords = new WeakMap();
++			const baseGet = properties.get;
++			const baseRemove = properties.remove;
++			properties.get = function ( object ) {
++
++				if ( _linearTarget === true && object.isMaterial === true ) {
++
++					let record = linearRecords.get( object );
++					if ( record === undefined ) {
++
++						record = {};
++						linearRecords.set( object, record );
++
++					}
++
++					return baseGet( record );
++
++				}
++
++				return baseGet( object );
++
++			};
++
++			properties.remove = function ( object ) {
++
++				if ( object.isMaterial === true ) {
++
++					const record = linearRecords.get( object );
++					if ( record !== undefined ) {
++
++						baseRemove( record );
++						linearRecords.delete( object );
++
++					}
++
++				}
++
++				baseRemove( object );
++
++			};
++
++			properties.eachKindOf = function ( material, callback ) {
++
++				callback( baseGet( material ) );
++				const record = linearRecords.get( material );
++				if ( record !== undefined ) callback( baseGet( record ) );
++
++			};
+ 			textures = new WebGLTextures( _gl, extensions, state, properties, capabilities, utils, info );
+ 			environments = new WebGLEnvironments( _this );
+ 			attributes = new WebGLAttributes( _gl );
+@@ -17153,9 +17212,12 @@ class WebGLRenderer {
+ 
+ 		function releaseMaterialProgramReferences( material ) {
+ 
+-			const programs = properties.get( material ).programs;
++			// PATCHED (rope): the programs of both kinds of target.
++			properties.eachKindOf( material, function ( materialProperties ) {
+ 
+-			if ( programs !== undefined ) {
++				const programs = materialProperties.programs;
++
++				if ( programs === undefined ) return;
+ 
+ 				programs.forEach( function ( program ) {
+ 
+@@ -17163,11 +17225,11 @@ class WebGLRenderer {
+ 
+ 				} );
+ 
+-				if ( material.isShaderMaterial ) {
++			} );
+ 
+-					programCache.releaseShaderCache( material );
++			if ( material.isShaderMaterial ) {
+ 
+-				}
++				programCache.releaseShaderCache( material );
+ 
+ 			}
+ 
+@@ -17481,6 +17543,9 @@ class WebGLRenderer {
+ 		this.compileAsync = function ( scene, camera, targetScene = null ) {
+ 
+ 			const materials = this.compile( scene, camera, targetScene );
++			// PATCHED (rope): the kind of target they were compiled for, read
++			// back later whatever target is bound then (see `properties.get`).
++			const linear = _linearTarget;
+ 
+ 			// Wait for all the materials in the new object to indicate that they're
+ 			// ready to be used before resolving the promise.
+@@ -17491,7 +17556,10 @@ class WebGLRenderer {
+ 
+ 					materials.forEach( function ( material ) {
+ 
++						const bound = _linearTarget;
++						_linearTarget = linear;
+ 						const materialProperties = properties.get( material );
++						_linearTarget = bound;
+ 						const program = materialProperties.currentProgram;
+ 
+ 						if ( program.isReady() ) {
+@@ -18884,6 +18952,7 @@ class WebGLRenderer {
+ 		this.setRenderTarget = function ( renderTarget, activeCubeFace = 0, activeMipmapLevel = 0 ) {
+ 
+ 			_currentRenderTarget = renderTarget;
++			_linearTarget = renderTarget !== null && renderTarget.isXRRenderTarget !== true;
+ 			_currentActiveCubeFace = activeCubeFace;
+ 			_currentActiveMipmapLevel = activeMipmapLevel;
+ 
+@@ -19554,6 +19623,7 @@ class WebGLRenderer {
+ 			_currentActiveCubeFace = 0;
+ 			_currentActiveMipmapLevel = 0;
+ 			_currentRenderTarget = null;
++			_linearTarget = false;
+ 
+ 			state.reset();
+ 			bindingStates.reset();

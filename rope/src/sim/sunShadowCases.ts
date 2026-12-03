@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { Environment } from "../render3d/environment";
 import { skinnedBoundingBox } from "../render3d/skinnedBounds";
+import { SunShadowFit } from "../render3d/sunShadow";
 import type { CaseResult } from "./render3dCases";
 
 export function sunShadowCases(): CaseResult[] {
@@ -133,6 +134,7 @@ export function sunShadowCases(): CaseResult[] {
   results.push({ name: "sun shadows: skinned weights that do not sum to one fall back to the exact bound",
     pass: skinnedBoundingBox(unnormalised.mesh, new THREE.Box3()).equals(exactFallback), detail: "weights sum to 0.5" });
   scene.remove(skinned.mesh, skinned.root);
+  results.push(...staticShadowCases());
   skinned.mesh.geometry.dispose();
   unnormalised.mesh.geometry.dispose();
   env.dispose();
@@ -180,4 +182,97 @@ function skinnedRod(bones: number, weightSum = 1): { mesh: THREE.SkinnedMesh; ro
   const root = new THREE.Bone();
   root.add(chain[0]!);
   return { mesh, root, bones: chain };
+}
+
+// The static map (sunShadow.ts "THE STATIC SHADOW"): what the fit decides,
+// checked without a renderer - which casters it takes, that the live frame
+// shares its depth range and sits on its texel grid, and what makes it redraw.
+function staticShadowCases(): CaseResult[] {
+  const results: CaseResult[] = [];
+  const scene = new THREE.Scene();
+  const sun = new THREE.DirectionalLight();
+  sun.position.set(0.5, 1, 0.6);
+  sun.shadow.mapSize.set(2048, 2048);
+  sun.shadow.radius = 3;
+  scene.add(sun, sun.target);
+  const fit = new SunShadowFit();
+  fit.useStaticMap(sun, true);
+  const camera = new THREE.PerspectiveCamera(40, 16 / 9, 0.1, 200);
+  camera.position.set(0, 0, 25);
+  const geometry = new THREE.BoxGeometry(2, 2, 2);
+  const material = new THREE.MeshStandardMaterial();
+  const ground = new THREE.Mesh(new THREE.BoxGeometry(80, 1, 20), material);
+  ground.position.set(0, -6, -5);
+  ground.receiveShadow = true;
+  ground.castShadow = true;
+  const rocks = [-6, -2, 2, 6].map((x) => {
+    const m = new THREE.Mesh(geometry, material);
+    m.position.set(x, -3, -4);
+    m.castShadow = m.receiveShadow = true;
+    return m;
+  });
+  const ball = new THREE.Mesh(geometry, material);
+  ball.position.set(0, 0, 0);
+  ball.castShadow = true;
+  scene.add(ground, ...rocks, ball);
+  // Fit `frames` frames, the ball moving; whether the map was redrawn in them.
+  const step = (moveBall = true, frames = 1): boolean => {
+    let redrawn = false;
+    for (let i = 0; i < frames; i++) {
+      if (moveBall) ball.position.x = Math.sin(ball.position.y += 0.01) * 0.5;
+      scene.updateMatrixWorld();
+      fit.fit(scene, camera, sun);
+      if (fit.staticState().redraw) {
+        redrawn = true;
+        fit.markDrawn();
+      }
+    }
+    return redrawn;
+  };
+  step(true, 40);
+  const settled = fit.staticState();
+  const members = new Set(settled.members);
+  const shadow = sun.shadow.camera;
+  const frameWidth = shadow.right - shadow.left;
+  const tx = frameWidth / sun.shadow.mapSize.x;
+  const map = settled.map!;
+  results.push({
+    name: "sun shadows (static): still casters are drawn once into the static map, a moving one never",
+    pass: settled.live && rocks.every((r) => members.has(r)) && members.has(ground) && !members.has(ball),
+    detail: `members ${settled.members.length}, ball in it ${members.has(ball)}`,
+  });
+  results.push({
+    name: "sun shadows (static): the live frame shares the map's depth range and lies on its texel grid, inside it",
+    pass: shadow.far === settled.far && Number.isInteger(settled.offsetX) && Number.isInteger(settled.offsetY) &&
+      settled.offsetX >= 0 && settled.offsetY >= 0 &&
+      settled.offsetX + sun.shadow.mapSize.x <= map.texelsX && settled.offsetY + sun.shadow.mapSize.y <= map.texelsY &&
+      Math.abs(map.width / map.texelsX - tx) < 1e-9,
+    detail: `offset ${settled.offsetX},${settled.offsetY} of ${map.texelsX}x${map.texelsY}, far ${shadow.far} / ${settled.far}`,
+  });
+  const steady = !step(true, 5);
+  rocks[1]!.position.y += 0.5;
+  const broken = step(true, 1);
+  const without = !new Set(fit.staticState().members).has(rocks[1]!);
+  results.push({
+    name: "sun shadows (static): the map is kept while nothing in it moves, and redrawn without a caster that moves",
+    pass: steady && broken && without,
+    detail: `kept ${steady}, redrawn on the move ${broken}, mover left out ${without}`,
+  });
+  rocks[2]!.visible = false;
+  const hidden = step(true, 1);
+  rocks[2]!.visible = true;
+  step(true, 40);
+  const still = !step(true, 3);
+  camera.position.x += frameWidth * 0.6;
+  const panned = step(true, 1);
+  results.push({
+    name: "sun shadows (static): a member hidden, or the view past the map's margin, redraws it",
+    pass: hidden && still && panned,
+    detail: `hidden ${hidden}, settled again ${still}, panned ${panned}`,
+  });
+  fit.dispose();
+  geometry.dispose();
+  ground.geometry.dispose();
+  material.dispose();
+  return results;
 }

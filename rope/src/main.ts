@@ -7,7 +7,7 @@ import { BallInputSource } from "./input/ballInput";
 import { BUTTON_BITS, InputTrace } from "./input/inputTrace";
 import { drawProbeOutline, renderBall } from "./render/renderer";
 import { Scene3D } from "./render3d/scene";
-import { isDepthOfFieldLevel } from "./render/settings";
+import { isDepthOfFieldLevel, isReflectionLevel } from "./render/settings";
 import { BALL_ZOOM, type Camera } from "./render/camera";
 import { clientToView, fitCanvas, VIEW_HEIGHT, VIEW_WIDTH, viewTransform } from "./render/viewport";
 import { CameraController } from "./render/cameraController";
@@ -184,9 +184,10 @@ if (!scene3d) sceneCanvas.style.display = "none";
 // changes it from there.
 const dofParam = params.get("dof");
 const dofOverride = isDepthOfFieldLevel(dofParam) ? dofParam : null;
-// `?probe=0` turns the ball's reflection probe off, for measuring its cost in a
-// live frame (see render3d/reflectionProbe.ts).
-if (scene3d && params.get("probe") === "0") scene3d.setReflectionProbe(false);
+// `?reflections=off|low|high` starts this visit at that setting, as `?dof=`
+// does; `?probe=0` is `?reflections=off`, the older name.
+const reflectionsParam = params.get("probe") === "0" ? "off" : params.get("reflections");
+const reflectionsOverride = isReflectionLevel(reflectionsParam) ? reflectionsParam : null;
 // `?mirror=0` turns the pools' mirror off, likewise (render3d/planarReflection.ts).
 if (scene3d && params.get("mirror") === "0") scene3d.setPoolMirror(false);
 // TEMPORARY: `?shimmer=0` turns the water's ripple light bands off, for an A/B
@@ -223,6 +224,7 @@ const settingsMenu = new SettingsMenu({
   apply: (settings) => {
     resize();
     scene3d?.setDepthOfField(settings.depthOfField);
+    scene3d?.setReflections(reflectionsOverride ?? settings.reflections);
     sound.setVolume(settings.sound);
   },
   drawnSize: () => ({ width: canvas.width, height: canvas.height }),
@@ -251,6 +253,7 @@ function resize(): void {
 
 resize();
 scene3d?.setDepthOfField(dofOverride ?? settingsMenu.current.depthOfField);
+scene3d?.setReflections(reflectionsOverride ?? settingsMenu.current.reflections);
 window.addEventListener("resize", resize);
 
 // The grey screen `index.html` painted before this module existed, with its bar
@@ -1128,6 +1131,13 @@ function completeLevel(): void {
   });
 }
 
+interface FrameLogEntry { t: number; cpu: number; sim: number; steps: number; d3: number; d2: number; i: number }
+let frameLog: FrameLogEntry[] | undefined;
+Object.defineProperty(window, "__frameLog", {
+  get: () => frameLog,
+  set: (v: FrameLogEntry[] | undefined) => { frameLog = v; },
+});
+
 function frame(now: number): void {
   // The whole callback's wall time, which is the HUD's "cpu": the share of each
   // frame the main thread is actually busy in. Everything below is inside it,
@@ -1216,6 +1226,7 @@ function frame(now: number): void {
   // interpolated state at the same `alpha` and the same camera, so they are one
   // picture rather than two that agree most of the time.
   const draw3dT0 = performance.now();
+  scene3d?.noteSimSteps(steps);
   scene3d?.render(level, camera, alpha, NO_ORBIT, chainRetract, shards, chainSnap, leaves, slime);
   const draw3dMs = performance.now() - draw3dT0;
   // Rendering resolves the level's actual lens and camera depth. Audio must
@@ -1301,6 +1312,9 @@ function frame(now: number): void {
   }
 
   lastCpuMs = performance.now() - cpuT0;
+  // A bench's per-frame record (a driving script sets `window.__frameLog = []`;
+  // nothing in the app reads it): the callback's own wall time and its parts.
+  frameLog?.push({ t: now, cpu: lastCpuMs, sim: simMs, steps, d3: draw3dMs, d2: draw2dMs, i: replay?.index ?? -1 });
   requestAnimationFrame(frame);
 }
 

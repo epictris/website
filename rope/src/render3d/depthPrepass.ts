@@ -60,6 +60,22 @@ export const PREPASS_ORDER = -1e9;
 
 const STAND_IN = "depth-prepass";
 
+// The layer the stand-ins are on, and only they: the views that are drawn at
+// size enable it (`Scene3D`'s two lenses), and every other pass - the ball's
+// probe, the pool's mirror - leaves them out, since a 128 px cube face gains
+// nothing from a prepass and paid a draw call for each one (session-385f: a
+// third of a probe face's draws were stand-ins).
+export const PREPASS_LAYER = 30;
+
+// Below this many triangles a mesh lays no depth first (2026-12-03). The
+// prepass pays where a surface is big and overdrawn, a rock; a small model
+// part (a crate's plank, a rail's chair, 44-500 triangles) covers too little
+// for its overdraw to cost anything, and its stand-in was one more draw call a
+// frame, which is what a CPU-bound frame pays for (session-385f: 96 of the
+// view's 120 stand-ins). Leaving one out changes no pixel: the stand-in writes
+// exactly the depth its mesh does.
+export const PREPASS_MIN_TRIANGLES = 2000;
+
 // Shared by every stand-in, so the whole prepass is one program. Front faces
 // only (see the header); no fog, no tone mapping - nothing it computes is kept.
 const DEPTH_ONLY = new THREE.MeshBasicMaterial({
@@ -106,7 +122,13 @@ export function prepassRefusal(mesh: THREE.Mesh): string | null {
   if (maps.displacementMap) return "displacement map";
   if (maps.wireframe) return "wireframe";
   if (Object.prototype.hasOwnProperty.call(material, "onBeforeCompile") && !positionKept.has(material)) return "shader patch";
+  if (trianglesOf(mesh.geometry) < PREPASS_MIN_TRIANGLES) return "too small to pay";
   return null;
+}
+
+function trianglesOf(geometry: THREE.BufferGeometry): number {
+  const count = geometry.index ? geometry.index.count : (geometry.getAttribute("position")?.count ?? 0);
+  return Math.floor(count / 3);
 }
 
 // Give `mesh` its stand-in, if it is eligible and has none. Returns whether it
@@ -181,6 +203,9 @@ function addStandIn(mesh: THREE.Mesh, material: THREE.Material, renderOrder: num
   standIn.receiveShadow = false;
   standIn.raycast = () => {};
   standIn.userData[STAND_IN] = true;
+  // The opaque prepass only: a picture's depth is part of how it is drawn
+  // wherever it is drawn.
+  if (renderOrder === PREPASS_ORDER) standIn.layers.set(PREPASS_LAYER);
   mesh.add(standIn);
 }
 

@@ -149,7 +149,50 @@ Two changes took it to about 4.8 ms, measured headless on the RTX 4070 SUPER at 
   `Scene3D.render` now updates the tree once, after every visual is posed, and turns `scene.matrixWorldAutoUpdate` off for the passes; a pass that moves an object updates that object itself, as `mirrorPool` already does for its water.
 
 What is left, per frame at the spawn: the view and its depth of field ~1.7 ms, the pool's mirror ~0.9 ms, the ball's probe ~0.8 ms, the sun's shadow map ~0.4 ms, the sim ~0.3 ms (about 2.4 ms a step with the chain out, so every second or third frame at 144 Hz carries it).
-The probe also carries three's program bookkeeping (`getProgram` / `getParameters`, ~0.5 ms) rather than drawing: it draws into a linear half-float cube and the view into the tone-mapped sRGB frame target, so every material both draw swaps program twice a frame.
+The probe also carried three's program bookkeeping (`getProgram` / `getParameters`, ~0.5 ms) rather than drawing: it draws into a linear half-float cube and the view into the tone-mapped sRGB frame target, so every material both draw swapped program twice a frame (gone since 2026-12-03, see below).
+
+### At 4x CPU throttle (2026-12-03)
+
+Tris asked for 144 Hz on `session-385f` (BALL, the ball riding the rope-hung mine platform) under DevTools' 4x CPU throttle, where a frame has 6.9 ms.
+His trace (taken in the editor's ▶ Test) and the same replay in the game page, headless on the RTX 4070 SUPER with `Emulation.setCPUThrottlingRate` 4 and every frame callback timed, both read ~50 ms a frame at the median.
+A profile of the replay put the frame at ~70% rendering and ~28% the sim; the rendering was three's per-draw cost (`setProgram`, its uniform uploads) and its walks of the scene, not anything the GPU waited on.
+Changes, each measured in the same headless replay, the frame callback's median (and the 3D part, `draw3d`):
+
+| | frame p50 | draw3d p50 |
+|---|---|---|
+| before | 52.5 ms | 39.0 ms |
+| static shadow map | 44.1 | 33.3 |
+| small meshes lay no depth first; stand-ins out of the probe | 33.6 | 25.9 |
+| parts that differ only in their baked map merged as layers | 30.4 | 22.3 |
+| program state per kind of target (three patch) | 28.6 | 20.8 |
+| vine curves reused while still, the field's walk not every frame | 23.9 | 17.5 |
+
+The replay itself runs at ~35 fps in the last row, so most frames there carry a sim step (2.9 ms at the median, 7.2 at the 90th percentile, 18 at worst, at 4x).
+
+- **The sun's still casters are drawn once** (`sunShadow.ts`, "THE STATIC SHADOW").
+  The sun's map was 714 casters a frame at the platform, nearly all rock and model parts that never move.
+  A caster still for 30 frames (600 for one that has moved before) goes into a static depth map on the live map's own texel grid, a quarter of the frame wider on every side and under the same light position and depth range; each frame draws only the rest and lays the static depth in at a whole-texel offset (the nearer of the two).
+  Redrawn when the view leaves its margin, a member moves, hides or goes, a caster rises past its light position, a receiver lies past its far plane, or enough casters have settled outside it.
+  The fit tracks each mesh's world box and re-boxes only what moved.
+  The shadow pass went from 714 draws to ~36, and the frame is the same to the pixel: 0 pixels differ from the per-frame map at frames 120, 156 and 200 of 385f, with the casters near the ball forced live over the static map too; the `sun shadows (static):` cases hold what the fit decides.
+- **The depth prepass is for big meshes and the views drawn at size** (`depthPrepass.ts`).
+  A mesh under `PREPASS_MIN_TRIANGLES` (2000) lays no depth first: 96 of the view's 120 stand-ins were crate planks and rail chairs of 44-500 triangles, one more draw each for no fill saved.
+  The stand-ins are on `PREPASS_LAYER`, which only `Scene3D`'s two lenses enable, so the probe (and the mirror) draw none.
+  Exact by construction: a stand-in writes the depth its mesh does.
+- **Parts that differ only in their baked colour map are merged as layers** (`mergeParts.ts` `mergeMapLayers`).
+  The per-object bake gives every plank its own map, so the merge per material left the crate 39 draws and the platform 25.
+  Their maps become one array texture and their parts one mesh reading its layer per vertex: the crate 39 -> 2 meshes, the platform 25 -> 5, the crane 30 -> 4, the lantern and the rail pieces too.
+  25 pixels of 2 M differ in the 1080p frame (isolated pixels where planks touch, drawn in index order now), as the merge per material already does.
+- **A material keeps its program per kind of target** (three patch, [patches/README.md](../patches/README.md)).
+  The probe draws into a linear cube and the view into the tone-mapped frame, so every material near the ball changed program twice a frame, re-deriving its parameters and re-uploading every uniform: ~2 ms of a throttled frame for nothing drawn differently.
+  three now keeps a second record per material for plain linear targets.
+- **A still vine's centreline is not sampled again** (`vineVisual.ts` `curveOf`): the sample is a pure function of the link points and the rest length, reused while neither changes.
+- **The baked field's walk** (`bakedLighting.ts`): the scene was walked every frame to find materials not yet wearing the field; now on a new scene or field and every 120 frames, with the same check made on every material three draws (`Material.onBeforeRender`, before its program is chosen), so a material arriving in between wears it from its first draw.
+- **The Reflections setting** (Off / Low / High, [running](running.md#running)): the probe is the largest optional cost left (~4.5 ms of a throttled frame at the platform); Low draws its face only on frames that step no sim (one in three at least).
+
+What is left, per frame at 4x on 385f: the view and its depth of field ~8 ms (~150 draws and two walks of ~2,100 objects), the probe ~5 ms, the shadow fit ~2 ms, the matrix update ~1.5 ms, the vines' leaves and twist ~1.4 ms, and the sim's step.
+Neither the view's draws nor a step fit 6.9 ms at 4x on the main thread as they stand: three costs ~25 us a draw there, and a step at the platform is 3-18 ms.
+The next steps are structural: the sim stepped in a worker beside the renderer (the renderer reads the live sim objects today, so this is a state hand-over to design), the static scenery batched into a few draws (`BatchedMesh` with the layered maps above), and subtrees out of every pass's reach left out of three's walks (lights live inside body subtrees, so it cannot simply hide them).
 
 A blended double-sided material (the formations' moss is glTF `BLEND` + `doubleSided`) was drawn by three in two passes, back then front, with `needsUpdate` between them, another ~0.5 ms on BALL.
 Since 2026-11-27 a blended `.moss` material is drawn in one pass (`drawMossInOnePass`, mossMound.ts), frame 5.2 -> 4.4 ms under the profiler.

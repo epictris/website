@@ -229,16 +229,40 @@ function wearField(mat: THREE.Material): void {
   mat.needsUpdate = true;
 }
 
+// WHO WEARS THE FIELD (2026-12-03). Every material the level draws, found by
+// a walk over the scene - which ran every frame, ~2,400 objects on BALL, to
+// catch the few materials a frame can bring (the hook rebuilt on a throw, the
+// glass ball's pieces). Now the walk runs when the scene or the field it is
+// for changes, and as a backstop every `FIELD_WALK_FRAMES`; and every material
+// three draws in between is put through the same check as it is drawn
+// (`Material.onBeforeRender`, which three calls before it chooses the draw's
+// program, so a material patched there is drawn patched that very draw).
+const FIELD_WALK_FRAMES = 120;
+let fieldOn = false;
+let walkedRoot: THREE.Object3D | null = null;
+let walkedField: BakedField | null = null;
+let sinceWalk = 0;
+const materialHook = THREE.Material.prototype.onBeforeRender;
+THREE.Material.prototype.onBeforeRender = function (this: THREE.Material, ...args) {
+  if (fieldOn) wearField(this);
+  materialHook.apply(this, args);
+};
+
 /** Call before any view (including reflections) of the currently drawn level. */
 export function useBakedLighting(root: THREE.Object3D, field: BakedField | null,
   player?: { position: THREE.Vector3; radius: number }): void {
   updateBakedContactShadow(field?.data ?? null, player?.position, player?.radius);
   uniforms.bakedFieldEnabled.value = field ? 1 : 0;
+  fieldOn = field !== null;
   if (!field) return;
   uniforms.bakedFieldTexture.value = field.texture;
   uniforms.bakedFieldMin.value.fromArray(field.data.min);
   uniforms.bakedFieldMax.value.fromArray(field.data.max);
   uniforms.bakedFieldSize.value.fromArray(field.data.size);
+  if (root === walkedRoot && field === walkedField && ++sinceWalk < FIELD_WALK_FRAMES) return;
+  walkedRoot = root;
+  walkedField = field;
+  sinceWalk = 0;
   root.traverse((o) => {
     const mesh = o as THREE.Mesh;
     if (!mesh.isMesh) return;

@@ -157,3 +157,181 @@ export function mergeStaticParts(root: THREE.Object3D): { from: number; to: numb
   }
   return { from, to };
 }
+
+// MERGING ACROSS BAKED MAPS (2026-12-03). The per-object bake gives every
+// part of a model a colour map of its own (`Timber • smoked ochre 0 •
+// baked.038`, one per plank), so the merge above, which needs one material,
+// left a crate as 39 draws and the mine platform as 25: on session-385f's
+// frame at the platform, some 80 of the view's 180 draws were planks of 44 to
+// 76 triangles, every one also drawn into the ball's probe and the shadow map.
+//
+// Materials that are the same in everything but that map - the same surface
+// model and numbers, one colour map of the same size, format and sampling,
+// nothing else mapped - are joined here: their maps become the layers of one
+// array texture (`mapLayers`), their parts one geometry carrying which layer
+// each vertex reads (`mapLayer`), and the material samples the layer where it
+// sampled its map. Each layer is its map's own pixels, filtered the same way
+// at the same size, so a part shades as it did.
+
+// What a material must be for its parts to join a layered merge, and the key
+// of everything about it that has to agree for two to draw as one.
+function layerKey(mesh: THREE.Mesh): string | null {
+  const m = mesh.material as THREE.MeshStandardMaterial;
+  if (Array.isArray(mesh.material) || !m.isMeshStandardMaterial) return null;
+  if (Object.prototype.hasOwnProperty.call(m, "onBeforeCompile")) return null;
+  const map = m.map;
+  const image = map?.image as { width?: number; height?: number } | undefined;
+  if (!map || !image || !image.width || !image.height || (map as THREE.DataTexture).isDataTexture ||
+      (map as THREE.CompressedTexture).isCompressedTexture || map.isRenderTargetTexture) return null;
+  if (!(typeof ImageBitmap !== "undefined" && image instanceof ImageBitmap) &&
+      !(typeof HTMLImageElement !== "undefined" && image instanceof HTMLImageElement) &&
+      !(typeof HTMLCanvasElement !== "undefined" && image instanceof HTMLCanvasElement) &&
+      !(typeof OffscreenCanvas !== "undefined" && image instanceof OffscreenCanvas)) return null;
+  // Every other slot empty: only the colour map is layered.
+  for (const [key, value] of Object.entries(m)) {
+    if (key === "map") continue;
+    if (value && (value as THREE.Texture).isTexture) return null;
+  }
+  // Without the map, which `toJSON` would encode as an image.
+  m.map = null;
+  const json = m.toJSON() as unknown as Record<string, unknown>;
+  m.map = map;
+  for (const key of ["uuid", "name", "metadata", "textures", "images"]) delete json[key];
+  map.updateMatrix();
+  return JSON.stringify([
+    json,
+    map.channel, map.wrapS, map.wrapT, map.magFilter, map.minFilter, map.anisotropy, map.colorSpace,
+    map.flipY, map.format, map.type, map.premultiplyAlpha, map.unpackAlignment, map.generateMipmaps,
+    map.matrix.elements, image.width, image.height,
+    mesh.castShadow, mesh.receiveShadow, mesh.renderOrder, mesh.layers.mask, mesh.frustumCulled,
+    signature(mesh.geometry),
+  ]);
+}
+
+// A map's pixels as the GPU would be given them: rows top first, the way a
+// texture that is not flipped uploads its image.
+function pixelsOf(image: CanvasImageSource & { width: number; height: number }): Uint8ClampedArray | null {
+  const canvas = new OffscreenCanvas(image.width, image.height);
+  const context = canvas.getContext("2d", { willReadFrequently: true, colorSpace: "srgb" });
+  if (!context) return null;
+  context.drawImage(image, 0, 0);
+  return context.getImageData(0, 0, image.width, image.height, { colorSpace: "srgb" }).data;
+}
+
+const MAP_LAYERS_VERTEX = /* glsl */ `
+attribute float mapLayer;
+flat varying float vMapLayer;
+`;
+const MAP_LAYERS_FRAGMENT = /* glsl */ `
+uniform highp sampler2DArray mapLayers;
+flat varying float vMapLayer;
+`;
+// three's `map_fragment`, reading the part's layer.
+const MAP_LAYERS_SAMPLE = /* glsl */ `
+#ifdef USE_MAP
+	vec4 sampledDiffuseColor = texture( mapLayers, vec3( vMapUv, vMapLayer ) );
+	diffuseColor *= sampledDiffuseColor;
+#endif
+`;
+
+function wearMapLayers(material: THREE.MeshStandardMaterial, layers: THREE.DataArrayTexture): void {
+  const uniforms = { mapLayers: { value: layers } };
+  material.userData.mapLayers = layers;
+  material.onBeforeCompile = (shader) => {
+    Object.assign(shader.uniforms, uniforms);
+    if (!shader.vertexShader.includes("#include <uv_vertex>") || !shader.fragmentShader.includes("#include <map_fragment>")) {
+      throw new Error("mergeParts: three's shaders no longer have the chunks the layered map replaces");
+    }
+    shader.vertexShader = shader.vertexShader
+      .replace("#include <common>", `#include <common>\n${MAP_LAYERS_VERTEX}`)
+      .replace("#include <uv_vertex>", "#include <uv_vertex>\n\tvMapLayer = mapLayer;");
+    shader.fragmentShader = shader.fragmentShader
+      .replace("#include <common>", `#include <common>\n${MAP_LAYERS_FRAGMENT}`)
+      .replace("#include <map_fragment>", MAP_LAYERS_SAMPLE);
+  };
+  material.customProgramCacheKey = () => "map-layers";
+}
+
+// Join `root`'s static parts whose materials differ only in their colour map
+// (see above). After `mergeStaticParts`, so each material is one mesh by then.
+export function mergeMapLayers(root: THREE.Object3D): { from: number; to: number } {
+  if (typeof OffscreenCanvas === "undefined") return { from: 0, to: 0 };
+  root.updateMatrixWorld(true);
+  const toRoot = new THREE.Matrix4().copy(root.matrixWorld).invert();
+  const groups = new Map<string, THREE.Mesh[]>();
+  root.traverse((o) => {
+    const mesh = o as THREE.Mesh;
+    if (!mesh.isMesh || !mergeable(mesh)) return;
+    const key = layerKey(mesh);
+    if (key === null) return;
+    const list = groups.get(key);
+    if (list) list.push(mesh);
+    else groups.set(key, [mesh]);
+  });
+  let from = 0;
+  let to = 0;
+  for (const meshes of groups.values()) {
+    // One layer per distinct map (two parts may already share one).
+    const maps: THREE.Texture[] = [];
+    for (const mesh of meshes) {
+      const map = (mesh.material as THREE.MeshStandardMaterial).map!;
+      if (!maps.includes(map)) maps.push(map);
+    }
+    if (maps.length < 2) continue;
+    const first = maps[0]!;
+    const { width, height } = first.image as { width: number; height: number };
+    const data = new Uint8Array(width * height * 4 * maps.length);
+    let readable = true;
+    maps.forEach((map, layer) => {
+      const pixels = pixelsOf(map.image as CanvasImageSource & { width: number; height: number });
+      if (!pixels) readable = false;
+      else data.set(pixels, layer * width * height * 4);
+    });
+    if (!readable) continue;
+    const layers = new THREE.DataArrayTexture(data, width, height, maps.length);
+    layers.format = THREE.RGBAFormat;
+    layers.type = THREE.UnsignedByteType;
+    layers.colorSpace = first.colorSpace;
+    layers.wrapS = first.wrapS;
+    layers.wrapT = first.wrapT;
+    layers.magFilter = first.magFilter;
+    layers.minFilter = first.minFilter;
+    layers.anisotropy = first.anisotropy;
+    layers.generateMipmaps = first.generateMipmaps;
+    layers.flipY = false;
+    layers.unpackAlignment = 4;
+    layers.name = `${(meshes[0]!.material as THREE.Material).name} layers`;
+    layers.needsUpdate = true;
+
+    const parts = meshes.map((mesh) => {
+      const g = placed(mesh, toRoot);
+      const layer = maps.indexOf((mesh.material as THREE.MeshStandardMaterial).map!);
+      g.setAttribute("mapLayer", new THREE.BufferAttribute(new Float32Array(g.getAttribute("position").count).fill(layer), 1));
+      return g;
+    });
+    const merged = mergeGeometries(parts, false);
+    if (!merged) {
+      layers.dispose();
+      continue;
+    }
+    merged.computeBoundingBox();
+    merged.computeBoundingSphere();
+    const lead = meshes[0]!;
+    const material = (lead.material as THREE.MeshStandardMaterial).clone();
+    material.name = `${(lead.material as THREE.Material).name} (layered)`;
+    wearMapLayers(material, layers);
+    const mesh = new THREE.Mesh(merged, material);
+    mesh.name = `layered ${material.name}`;
+    mesh.userData.name = mesh.name;
+    mesh.castShadow = lead.castShadow;
+    mesh.receiveShadow = lead.receiveShadow;
+    mesh.renderOrder = lead.renderOrder;
+    mesh.layers.mask = lead.layers.mask;
+    mesh.frustumCulled = lead.frustumCulled;
+    for (const m of meshes) m.parent?.remove(m);
+    root.add(mesh);
+    from += meshes.length;
+    to++;
+  }
+  return { from, to };
+}

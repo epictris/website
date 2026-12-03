@@ -74,8 +74,8 @@ export class VineLayer {
   private leafCapacity = INITIAL_SEGMENTS;
   private leafCount = 0;
   private readonly geometry: THREE.BufferGeometry;
-  private readonly curve: VineCurvePoint[] = [];
-  private readonly curveStorage: VineCurvePoint[] = [];
+  // The vine being laid's sampled centreline (`curveOf`).
+  private curve: VineCurvePoint[] = [];
   private readonly leafGeometry: THREE.BufferGeometry;
   private readonly leafAttachment = { across: 0, depth: 0 };
   private readonly material: THREE.Material;
@@ -207,9 +207,9 @@ export class VineLayer {
         // with the vines (`VineCord.atPlane`).
         tube.mesh.position.z = vine.atPlane ? -ANCHOR_Z : 0;
         const restLength = vine.restLength ?? tube.restLengthFor(this.path);
-        sampleVineCurve(this.path, this.curve, this.curveStorage, restLength);
-        if (this.curve.length < 2) continue;
-        tube.twist.update(this.curve, time, vine.attachedAtBothEnds ?? false);
+        const curve = (this.curve = this.curveOf(tube, this.path, restLength));
+        if (curve.length < 2) continue;
+        tube.twist.update(curve, time, vine.attachedAtBothEnds ?? false);
         tube.sync(this.path, restLength, vine.braidSeed, this.tint, vine.attachedAtBothEnds);
         if (!tube.rope) this.layLeaves(this.path, vine.braidSeed, tube, time, ring !== null && ring.vine === vine ? ring.u : null);
       }
@@ -238,6 +238,34 @@ export class VineLayer {
     this.leafGeometry.getAttribute("leafFaceTurn").needsUpdate = true;
     this.leafGeometry.getAttribute("leafWrap").needsUpdate = true;
     this.leafGeometry.getAttribute("leafRing").needsUpdate = true;
+  }
+
+  // The tube's sampled centreline for `path`: sampled again only when the
+  // path or the rest length has changed since the last frame, which a vine at
+  // rest (asleep, or hanging still) never does - it is a pure function of the
+  // two, and sampling every 12 mm of sixteen vines every frame was most of
+  // what the vines cost the main thread (2026-12-03). Its `twist` is
+  // `VineTwist.update`'s to write, every frame, either way.
+  private readonly curves = new WeakMap<VineTube, { xy: Float64Array; restLength: number; curve: VineCurvePoint[]; storage: VineCurvePoint[] }>();
+  private curveOf(tube: VineTube, path: readonly Vec2[], restLength: number): VineCurvePoint[] {
+    let cached = this.curves.get(tube);
+    if (!cached) {
+      cached = { xy: new Float64Array(0), restLength: NaN, curve: [], storage: [] };
+      this.curves.set(tube, cached);
+    }
+    let same = cached.restLength === restLength && cached.xy.length === 2 * path.length;
+    for (let i = 0; same && i < path.length; i++) {
+      same = cached.xy[2 * i] === path[i]!.x && cached.xy[2 * i + 1] === path[i]!.y;
+    }
+    if (same) return cached.curve;
+    if (cached.xy.length !== 2 * path.length) cached.xy = new Float64Array(2 * path.length);
+    for (let i = 0; i < path.length; i++) {
+      cached.xy[2 * i] = path[i]!.x;
+      cached.xy[2 * i + 1] = path[i]!.y;
+    }
+    cached.restLength = restLength;
+    sampleVineCurve(path, cached.curve, cached.storage, restLength);
+    return cached.curve;
   }
 
   // A blade's frame for a fold angle in the plane of `stemAlong` and `stemOut`:

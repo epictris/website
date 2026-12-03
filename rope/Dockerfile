@@ -1,6 +1,8 @@
 FROM oven/bun:1 AS builder
 WORKDIR /app
 COPY package.json bun.lock ./
+# The dependency patches `bun install` applies (`patchedDependencies`).
+COPY patches ./patches
 RUN bun install --frozen-lockfile
 COPY . .
 # The commit this image is built from, passed in by the deploy workflow because

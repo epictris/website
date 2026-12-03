@@ -19,7 +19,7 @@ import { isPicture, joinDepthPrepass, joinPictureDepth } from "./depthPrepass";
 import { wearMossSurface } from "./mossSurface";
 import { drawMossInOnePass, isPrintedMoss, wearMossMound } from "./mossMound";
 import { MODEL_ASSETS, modelFile } from "./models";
-import { mergeStaticParts } from "./mergeParts";
+import { mergeMapLayers, mergeStaticParts } from "./mergeParts";
 
 // Someone else's work shipped inside an export: a texture Blender packed into
 // it. `name` is the image (or set) as the credits list it. Resolved by the
@@ -81,6 +81,9 @@ export function loadModelFile(model: string): Promise<THREE.Object3D | null> {
   return loadExportFile(modelFile(model), MODEL_ASSETS[model]?.bytes ?? 0, `model "${model}"`, (scene, label) => {
     const { from, to } = mergeStaticParts(scene);
     if (from > 0) console.log(`[render3d] ${label}: ${from} parts merged into ${to} meshes`);
+    // Then the parts that differ only in their baked colour map, as layers.
+    const layered = mergeMapLayers(scene);
+    if (layered.from > 0) console.log(`[render3d] ${label}: ${layered.from} meshes layered into ${layered.to}`);
   });
 }
 

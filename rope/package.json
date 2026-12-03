@@ -51,5 +51,8 @@
     "manifold-3d": "3.5.4",
     "meshoptimizer": "1.0.1",
     "three": "^0.185.1"
+  },
+  "patchedDependencies": {
+    "three@0.185.1": "patches/three@0.185.1.patch"
   }
 }

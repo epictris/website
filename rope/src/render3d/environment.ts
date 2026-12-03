@@ -82,7 +82,7 @@ import "./lightReach";
 import "./shelterSun";
 import "./depthPrepass";
 import { threeY } from "./space";
-import { SunShadowFit } from "./sunShadow";
+import { installStaticSunShadow, SunShadowFit } from "./sunShadow";
 
 // The page's own background (see index.html and LETTERBOX_COLOR): the frame's
 // surround, so the scene fades into it rather than ending at it.
@@ -291,6 +291,9 @@ export class Environment {
       // width in texels, honoured by `PCFShadowMap` (and ignored by the soft
       // variant, which is why the renderer asks for plain PCF).
       this.sun.shadow.radius = 3;
+      // Still casters are drawn once into a static map rather than every frame
+      // (sunShadow.ts); only where a renderer will draw it.
+      this.shadowFit.useStaticMap(this.sun, renderer !== undefined);
       scene.add(this.sun);
       scene.add(this.target);
       this.sun.target = this.target;
@@ -464,6 +467,7 @@ export class Environment {
       this.scene.remove(this.sun);
       this.sun.dispose();
     }
+    this.shadowFit.dispose();
     this.fill.dispose();
     if (this.envTarget) {
       this.scene.environment = null;
@@ -602,4 +606,6 @@ export function configureRenderer(renderer: THREE.WebGLRenderer): void {
   // deprecated it (it swapped the type on the first frame, with a console
   // warning every page load); asking for it by name changes no pixel.
   renderer.shadowMap.type = THREE.PCFShadowMap;
+  // The sun's still casters are drawn once, not every frame (sunShadow.ts).
+  installStaticSunShadow(renderer);
 }

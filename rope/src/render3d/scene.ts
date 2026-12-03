@@ -74,7 +74,7 @@ import { BAKED_LIGHT_PREVIEW_LIGHTS, GlowLightPool, type WorldGlow } from "./glo
 import { bakedLightIds } from "../formation/lightBake";
 import type { DepthOfFieldLevel } from "../render/settings";
 import { DepthOfField } from "./depthOfField";
-import { isDepthStandIn } from "./depthPrepass";
+import { isDepthStandIn, PREPASS_LAYER } from "./depthPrepass";
 import { FrameTarget } from "./frameTarget";
 import { frameSource } from "./frameCopy";
 import { bodyTriangles, type ShardCollision } from "./shardCollision";
@@ -370,6 +370,10 @@ export class Scene3D {
       this.lampPool = new GlowLightPool(BAKED_LIGHT_PREVIEW_LIGHTS, "baked-light-preview");
       this.scene.add(this.lampPool.root);
     }
+    // The depth prepass is laid in the views drawn at size, and in no other
+    // pass (depthPrepass.ts `PREPASS_LAYER`).
+    this.perspective.layers.enable(PREPASS_LAYER);
+    this.orthographic.layers.enable(PREPASS_LAYER);
     this.renderer = new THREE.WebGLRenderer({
       canvas,
       // Antialiased in the frame target every frame is drawn into, which the
@@ -427,6 +431,25 @@ export class Scene3D {
       this.chains.setReflection(null);
       this.shardLayer.setReflection(null);
     }
+  }
+
+  // The player's Reflections setting (render/settings.ts): off is the probe
+  // off; Low skips a face on a frame that also steps the simulation
+  // (`noteSimSteps`), so the frames that already carry a step do not carry
+  // the probe's draws too - but never three frames running, so a display at
+  // the sim's own rate still renews the cube.
+  private reflectionsLow = false;
+  private stepsThisFrame = 0;
+  private framesSinceFace = 0;
+  setReflections(level: "off" | "low" | "high"): void {
+    this.reflectionsLow = level === "low";
+    this.setReflectionProbe(level !== "off");
+  }
+
+  // How many simulation steps the frame about to be drawn ran (see
+  // `setReflections`). A host that never says is drawn as one with none.
+  noteSimSteps(steps: number): void {
+    this.stepsThisFrame = steps;
   }
 
   private bakedContactShadows = true;
@@ -970,13 +993,22 @@ export class Scene3D {
       renderer.setRenderTarget(previous);
     }
     await ready;
-    for (const material of materials) {
-      // `WebGLProperties.get` is typed as an opaque bag; what is in it for a
-      // material is the program three last built for it - this pass's.
-      const props = renderer.properties.get(material) as {
-        currentProgram?: { getUniforms(): unknown };
-      };
-      props.currentProgram?.getUniforms();
+    // With the pass's target bound again: three keeps a material's program
+    // per kind of target (patches/README.md), and reads the one of the target
+    // bound.
+    const bound = renderer.getRenderTarget();
+    renderer.setRenderTarget(target);
+    try {
+      for (const material of materials) {
+        // `WebGLProperties.get` is typed as an opaque bag; what is in it for a
+        // material is the program three last built for it - this pass's.
+        const props = renderer.properties.get(material) as {
+          currentProgram?: { getUniforms(): unknown };
+        };
+        props.currentProgram?.getUniforms();
+      }
+    } finally {
+      renderer.setRenderTarget(bound);
     }
   }
 
@@ -1940,6 +1972,13 @@ export class Scene3D {
     const visual = this.current?.ballVisual;
     const ball = level.ball;
     if (!visual || !ball || !this.reflectionOn) return;
+    const steps = this.stepsThisFrame;
+    this.stepsThisFrame = 0;
+    if (this.reflectionsLow && steps > 0 && this.framesSinceFace < 2 && this.reflectionProbe.complete) {
+      this.framesSinceFace++;
+      return;
+    }
+    this.framesSinceFace = 0;
     const ballShown = visual.root.visible;
     const editorShown = this.editorLayer.visible;
     visual.root.visible = false;

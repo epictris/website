@@ -218,6 +218,7 @@ import {
   joinDepthPrepass,
   PREPASS_ORDER,
   prepassRefusal,
+  PREPASS_LAYER,
 } from "../render3d/depthPrepass";
 import { formationSlateMaterial } from "../render3d/formationSlate";
 import { stopAtLoop } from "../render3d/chainVisual";
@@ -5836,7 +5837,9 @@ function glassSurface(): CaseResult[] {
   // moss cushion, not a fern's cards, an ivy shadow or the depth prepass's
   // copy of the rock; each in its body's frame.
   const rockGeometry = new THREE.BoxGeometry(1, 1, 1);
-  const rockMesh = new THREE.Mesh(rockGeometry, new THREE.MeshStandardMaterial({ name: "Painted slate.001" }));
+  // Subdivided past the prepass's triangle floor (`PREPASS_MIN_TRIANGLES`),
+  // so the rock does carry a stand-in for the pieces to ignore.
+  const rockMesh = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1, 21, 21, 21), new THREE.MeshStandardMaterial({ name: "Painted slate.001" }));
   rockMesh.position.set(1, 0, 0);
   joinDepthPrepass(rockMesh);
   const moss = new THREE.MeshStandardMaterial({ name: "Terrace.moss", alphaTest: 0.5 });
@@ -5858,8 +5861,9 @@ function glassSurface(): CaseResult[] {
     bodyTris.length === 2 &&
     !solidMesh(rockMesh.children[0]!) &&
     Math.abs(firstX(bodyTris[0]!) - 1) < 1e-6 &&
-    bodyTris[0]!.indices.length === rockGeometry.getIndex()!.count;
+    bodyTris[0]!.indices.length === rockMesh.geometry.getIndex()!.count;
   rockGeometry.dispose();
+  rockMesh.geometry.dispose();
   const fractured =
     tiled.every((v) => v > 0.97 && v < 0.99) &&
     [...set.ball.flat(), ...set.loop.flat()].every((p) => p.volume > 0 && p.hull.length >= 12 && p.hull.length <= 96) &&
@@ -6073,7 +6077,10 @@ function fillCost(): CaseResult[] {
   // ahead of every opaque draw, casting nothing and never picked; one per
   // mesh however often it is asked; carried by a clone.
   const geometry = new THREE.BoxGeometry(1, 1, 1);
-  const rock = new THREE.Mesh(geometry, new THREE.MeshPhysicalMaterial({ side: THREE.DoubleSide }));
+  // A rock's worth of triangles (past `PREPASS_MIN_TRIANGLES`); 21 a side, so
+  // the ray below meets no edge two triangles share.
+  const rockGeometry = new THREE.BoxGeometry(1, 1, 1, 21, 21, 21);
+  const rock = new THREE.Mesh(rockGeometry, new THREE.MeshPhysicalMaterial({ side: THREE.DoubleSide }));
   rock.castShadow = true;
   const joined = joinDepthPrepass(rock) && joinDepthPrepass(rock);
   const standIns = rock.children.filter(isDepthStandIn) as THREE.Mesh[];
@@ -6081,7 +6088,8 @@ function fillCost(): CaseResult[] {
   const depthOnly = standIn?.material as THREE.Material | undefined;
   const shaped =
     standIns.length === 1 &&
-    standIn!.geometry === geometry &&
+    standIn!.geometry === rockGeometry &&
+    standIn!.layers.mask === 1 << PREPASS_LAYER &&
     depthOnly!.colorWrite === false &&
     depthOnly!.depthWrite &&
     depthOnly!.side === THREE.FrontSide &&
@@ -6105,6 +6113,7 @@ function fillCost(): CaseResult[] {
     ["displacement map", new THREE.Mesh(geometry, new THREE.MeshStandardMaterial({ displacementMap: new THREE.Texture() }))],
     ["material groups", new THREE.Mesh(geometry, [new THREE.MeshStandardMaterial()])],
     ["writes no colour", new THREE.Mesh(geometry, new THREE.MeshStandardMaterial({ colorWrite: false }))],
+    ["too small to pay", new THREE.Mesh(geometry, new THREE.MeshStandardMaterial())],
   ];
   const patched = new THREE.MeshStandardMaterial();
   patched.onBeforeCompile = () => {};
@@ -6121,7 +6130,7 @@ function fillCost(): CaseResult[] {
   // to the vertex shader never names the position three computes (nor pulls in
   // a chunk or a define that could), and its fragment half cuts nothing.
   const slateMaterial = formationSlateMaterial();
-  const slateRefusal = prepassRefusal(new THREE.Mesh(geometry, slateMaterial));
+  const slateRefusal = prepassRefusal(new THREE.Mesh(rockGeometry, slateMaterial));
   const stock = THREE.ShaderLib.physical;
   const slateShader = { vertexShader: stock.vertexShader, fragmentShader: stock.fragmentShader, uniforms: {} } as unknown as THREE.WebGLProgramParametersWithUniforms;
   slateMaterial.onBeforeCompile(slateShader, undefined as unknown as THREE.WebGLRenderer);
@@ -6138,6 +6147,7 @@ function fillCost(): CaseResult[] {
   const slateKeeps = kept === stockLines.length && added.length > 0 && moves.length === 0 && cuts.length === 0;
 
   geometry.dispose();
+  rockGeometry.dispose();
 
   return [
     {
@@ -6161,7 +6171,7 @@ function fillCost(): CaseResult[] {
       detail: `declared once ${declared}, idempotent ${hostIdempotent}, host missing from ${missing.join(", ") || "none"}`,
     },
     {
-      name: "fill: an opaque mesh takes one depth stand-in - shared geometry, depth only, front faces, first, no shadow, never picked, cloned with it",
+      name: "fill: an opaque mesh takes one depth stand-in - shared geometry, depth only, on the prepass layer alone, front faces, first, no shadow, never picked, cloned with it",
       pass: joined && shaped && pickedOnce && carried,
       detail: `joined ${joined}, stand-ins ${standIns.length}, shaped ${shaped}, hits ${hits.length} (${hits.map((h) => h.object === rock ? "mesh" : "other").join(",")}), cloned ${carried}`,
     },

@@ -164,6 +164,12 @@ export class ReflectionProbe {
     return this.cube.texture;
   }
 
+  // Whether a whole cube has been drawn since the last reset: until then a
+  // capture is not to be skipped (`Scene3D.setReflections`).
+  get complete(): boolean {
+    return this.captured;
+  }
+
   // Forget the cube, so the next capture draws all six faces: what it holds
   // was drawn wherever the ball stood when capturing stopped.
   reset(): void {

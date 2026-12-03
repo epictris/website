@@ -368,10 +368,25 @@ function fieldReceivers(): CaseResult[] {
   const before = [plainMat, glowing, asleep].map((m) => m.customProgramCacheKey());
   useBakedLighting(scene, field);
   const after = [plainMat, glowing, asleep].map((m) => m.customProgramCacheKey());
+  // A material that comes after the walk (a hook rebuilt on a throw) is not
+  // walked again the next frame, but three puts it through the same check as
+  // it draws it, before choosing its program.
+  const late = new THREE.MeshStandardMaterial();
+  const lateMesh = new THREE.Mesh(new THREE.BoxGeometry(), late);
+  scene.add(lateMesh);
+  useBakedLighting(scene, field);
+  const lateBefore = late.customProgramCacheKey().includes("baked-field");
+  late.onBeforeRender(null as unknown as THREE.WebGLRenderer, scene, new THREE.Camera(), lateMesh.geometry, lateMesh, null as unknown as THREE.Group);
+  const lateDrawn = late.customProgramCacheKey().includes("baked-field");
   useBakedLighting(scene, null);
   field.dispose();
   const worn = after.map((k, i) => k !== before[i] && k.includes("baked-field"));
   return [
+    {
+      name: "baked field: a material that arrives between walks wears it from its first draw",
+      pass: !lateBefore && lateDrawn,
+      detail: `before its draw ${lateBefore}, at its draw ${lateDrawn}`,
+    },
     {
       name: "baked field: a standard material wears the probe field; one authored to glow does not, lit or held dark",
       pass: worn[0] === true && worn[1] === false && worn[2] === false,

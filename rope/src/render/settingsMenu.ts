@@ -15,13 +15,16 @@
 
 import {
   DEPTH_OF_FIELD_LEVELS,
+  REFLECTION_LEVELS,
   SOUND_LEVELS,
   availableResolutions,
   depthOfFieldLabel,
   readSettings,
+  reflectionLabel,
   resolutionLabel,
   soundLabel,
   writeSettings,
+  type ReflectionLevel,
   type Resolution,
   type Settings,
   type SoundLevel,
@@ -72,6 +75,13 @@ export class SettingsMenu {
       isChosen: (level, s) => s.depthOfField === level,
       with: (level, s) => ({ ...s, depthOfField: level }),
     };
+    const reflections: Group<ReflectionLevel> = {
+      list: document.getElementById("settings-reflections"),
+      options: () => REFLECTION_LEVELS,
+      label: reflectionLabel,
+      isChosen: (level, s) => s.reflections === level,
+      with: (level, s) => ({ ...s, reflections: level }),
+    };
     const sound: Group<SoundLevel> = {
       list: document.getElementById("settings-sound"),
       options: () => SOUND_LEVELS,
@@ -79,7 +89,7 @@ export class SettingsMenu {
       isChosen: (level, s) => s.sound === level,
       with: (level, s) => ({ ...s, sound: level }),
     };
-    this.groups = [resolution, depthOfField, sound] as Group<unknown>[];
+    this.groups = [resolution, depthOfField, reflections, sound] as Group<unknown>[];
     // Capture, so a focused option does not swallow the keys that close it.
     document.addEventListener("keydown", (e) => this.onKey(e), true);
   }
