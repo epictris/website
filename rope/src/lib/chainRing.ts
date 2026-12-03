@@ -12,6 +12,7 @@ import { Vec2 } from "../engine/vec2";
 import { RIM_FLIP_LEAN } from "./rail";
 import { MANACLE_RADIUS } from "./manacle";
 import type { RigidBody2D } from "../engine/body";
+import type { RopeRowTerm } from "../classes/rope";
 import type { Softness } from "../engine/ties";
 
 // How a ring rides the chain it is threaded on (`ChainData.ring`).
@@ -54,13 +55,37 @@ export interface BallRowAtRing {
   h: number;
   soft: Softness;
   useBias: boolean;
-  // How much closer the ball may come to the ring before the cuff jams on
-  // it, metres: the ball's free span to J less the cuff's reach, negative
-  // inside it. Null when the span leaving the ball does not end at J (a wrap
-  // between them), where nothing of the cuff meets the ring. The block holds
-  // the ball's chain from closing by more than this - a push, its own row
-  // (see `ChainRingHold.solveWithBall`).
-  jamGap: number | null;
+  // The cuff's stop on the ring (see `ChainRingHold.solveWithBall`), or null
+  // when the span leaving the ball does not end at J (a wrap between them),
+  // where nothing of the cuff meets the ring.
+  stop: CuffStop | null;
+}
+
+// The cuff's stop: the cuff jams on the ring when the free span from the ball
+// to J is down to the cuff's reach, and the stop holds it there, pushing
+// only. Its impulse is its own, apart from the chain's pull, and goes into
+// the bodies `terms` name.
+//
+// Where the chain is coiled on the ball the free span is a tangent from the
+// rim to J, and it is the reach exactly when the ball's CENTRE is
+// `sqrt(rim² + reach²)` from J: the stop is that distance, a rope of its own
+// on the ball's centre and J (`rope`). Not on the ball's turn: winding takes
+// chain onto the rim and shortens the free span with the chain's length
+// unchanged, which a stop on the chain's own row cannot see (`session-261f`).
+// Where nothing is coiled, the free span leaves the loop and is the whole
+// chain: the stop is on the chain's own row (`rope` null), the one constraint
+// the pull is at another target.
+export interface CuffStop {
+  // How much closer the stop may close, metres, negative inside it.
+  gap: number;
+  // Where the stop's impulse goes: the ball's centre, or the chain's own far
+  // terms.
+  terms: readonly RopeRowTerm[];
+  // The stop's own rope (`d` the direction moving J shortens it, `k` its far
+  // side's compliance, `e` the rate that side shortens it at), and how much a
+  // unit of the chain's pull shortens it through the ball they share
+  // (`cross`); null on the chain's own row.
+  rope: { d: Vec2; k: number; e: number; cross: number } | null;
 }
 
 // What the ball's chain row needs of the hold (`level/chainRing.ts`).
@@ -68,7 +93,9 @@ export interface ChainRingBlock {
   // The ring moved over the last substep, and the chain's two runs
   // regenerated against the bodies as they stand.
   prepare(h: number): void;
-  warmStart(): void;
+  // The runs' impulses, and the cuff's stop's into `stop`'s terms where
+  // there is one (`BallChainRow.cuffStop`), at the substep's opening.
+  warmStart(stop: CuffStop | null): void;
   // Solve the ring's rows together with the ball's (see the hold), apply the
   // runs' impulses, and return the ball row's new accumulated impulse.
   solveWithBall(ball: BallRowAtRing): number;

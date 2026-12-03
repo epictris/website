@@ -2284,6 +2284,20 @@ export function checkBallInvariants(level: BallLevel): Violation[] {
         detail: `the ring's block found no consistent case (${ring.inconsistency.toExponential(2)} off)`,
       });
     }
+    // The cuff's stop holds the free span from the ball to J at the cuff's
+    // reach at least (`CuffStop`), wherever that span runs straight to J.
+    const chain = b.chain;
+    const path = chain?.path() ?? [];
+    if (chain !== null && path.length >= 2 && path[path.length - 2]!.contact.obj === b) {
+      const free = path[path.length - 2]!.contact.globalPosition.distanceTo(path[path.length - 1]!.contact.globalPosition);
+      if (free < MANACLE_REACH - RING_WOUND_IN_LIMIT) {
+        out.push({
+          frame,
+          kind: "ring-wound-in",
+          detail: `the ball is wound ${((MANACLE_REACH - free) * 1000).toFixed(1)}mm inside the cuff's reach of the ring (free span ${(free * 1000).toFixed(1)}mm)`,
+        });
+      }
+    }
   }
 
   // MINECARTS (docs/minecarts.md): every cart stands exactly where its arc
@@ -2742,6 +2756,13 @@ const CONTACT_THROUGH_LIMIT = 0.005;
 // its length from frame 1, and the rightmost slat asleep at 125 m/s from the
 // build settle on. Every invariant there was looked at the ball; these look at
 // the scenery a chain holds.
+
+// Metres the ball's free span to a ring on a chain may end a frame short of
+// the cuff's reach: the cuff's stop is a soft row, and holds a ball the spin
+// motor winds against it 1-2 mm inside (`session-261f`). Wound on past it,
+// the ball's free span closed to 0-3 mm, 50 mm inside (the same run before
+// the stop was its own rope).
+const RING_WOUND_IN_LIMIT = 0.01;
 
 // Metres a scene chain may end a frame over its length. Ten times the sweep's
 // tolerance: a rig the cap binds on ends at 15 mm (`chain-order`), and the one

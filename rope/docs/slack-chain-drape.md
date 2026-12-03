@@ -230,6 +230,15 @@ Five mechanisms carry the requirements:
   They trade: the constraints pull a node onto the line, the node push-out throws it 12 cm back out, on all 16 passes of every step, and the step ends wherever the last pass left it, so the drawn chain runs 1.4-2.6 times its length and segments stretched to 14-37 cm (rest 1.3 cm) are thrown 30-56 cm through the piece by the segment push-out.
   There the solver's chain ran 38.7 mm through the base of the lantern its cuff was clamped to, which was the sim's error, not the drape's (fixed in the rope, see [rails](rails.md)); the drape has no graceful answer to it, and `chain-clip` (now on moving bodies too) is what says the path is through solid.
   Whether `session-668f` above is the same class has not been checked.
+  **A squeeze gives way** (2026-12-03, `session-261f`): where the ball is pressed against a piece and the coil runs between them, the gap is narrower than a link and no place of a node or a segment is clear of both.
+  The passes then fought: the ball pushed a node out into the piece, the piece pushed it back into the ball, segments across the lantern's fan of thin triangles took a side from one piece and the other side from the next, each round, and the constraints dragged the stretched segments back between passes.
+  With the ball wound against the lantern its chain is threaded onto (and the cuff's rim, where the drape is pinned, inside the ball), the 0.57 m chain was drawn up to 4.5 times its length on 87 frames, a segment pushed 36 cm in one round, nodes moving half a metre a step.
+  Two rules end the fight.
+  A node a piece has pushed in a pass is not pushed by the ball it is coiled on for the rest of that pass: squeezed, it gives way into the ball, as the segments already did (they never answer to the ball's rim).
+  And a segment still across a piece after every round (`SEAM_ROUNDS`) is put back where the pass found it, node positions and history both: it has no clear place, and the rounds' last push is not a better one.
+  On the drape recordings the drape test stays green and the worst drawn length is the same or shorter on each (`session-259f` 1.28 to 1.23 times its length), and `session-261f` is drawn at most 1.65 times its length.
+  What is left there is the cuff's rim: drawn square to the chain it is threaded on, facing the pull, it lies inside the ball whenever J is nearer the ball than the cuff's radius (f117-123, up to 33 mm in), and the drape cannot be clear of a ball its own end is pinned inside.
+  Tried and not taken: a node still inside a piece after every round put back as a segment is (the reds on `session-259f`, `session-310f` and `session-451f`, nodes left on the faces of rocks they would have cleared a pass later), and every piece answering to the cuff's disc as the cuff's own body does (1.65 to 1.53 on `session-261f`, and unmeasured on the rails).
   The released chain's reel (`render/chainReel.ts`) and a snapped chain's halves (`render/chainSnap.ts`) still collide by node alone.
   They are stepped by the renderer only, so no recording measures them yet, and they were left as they were.
   **A swept push-out was built and taken out.**

@@ -1,6 +1,7 @@
 """Build left/right quarter-circle tracks using the mineshaft kit's surfaces.
 
 blender -b -noaudio --factory-startup --python-exit-code 1 --python rope/tools/blender/mineshaft/build_quarter_rails.py
+Append -- intact to build the separate intact-sleeper variants.
 
 The quarter arc is one sleeper pitch long (centre radius 2 x 1.3 / pi, 0.83 m),
 so its one sleeper sits at 45 degrees, 1.3 m along the centre line from the
@@ -30,18 +31,23 @@ RADIUS = 2 * SPACING / math.pi
 LENGTH = RADIUS * ANGLE
 # The splinter pattern of each hand's broken sleeper, so the two differ.
 VARIANT = {'left': 'b', 'right': 'c'}
+args = sys.argv[sys.argv.index('--') + 1:] if '--' in sys.argv else []
+if args not in ([], ['intact']):
+    raise ValueError('usage: build_quarter_rails.py [-- intact]')
+INTACT = args == ['intact']
 
 
 def build(hand, sign):
-    name = f'mine-rail-curve-90-{hand}'
+    name = f'mine-rail-curve-90-{hand}' + ('-intact' if INTACT else '')
     bpy.ops.wm.open_mainfile(filepath=str(MODELS / 'mine-rail-segment-bare.blend'))
     scene = bpy.context.scene
     kit = bpy.data.collections['mine-rail-segment-bare']
     kit.name = name
     kit.asset_data.description = (
         f'90 degree {hand} minecart track; {RADIUS:.3f} m centre radius, 1.14 m gauge, '
-        'one broken-away sleeper at 45 degrees: chairs, clips and nails over torn oak. '
-        f'Entry at origin along +X; exit at ({RADIUS:.3f}, {sign * RADIUS:.3f}, 0), '
+        + ('one intact oak sleeper at 45 degrees with original chairs, clips and nails. '
+           if INTACT else 'one broken-away sleeper at 45 degrees: chairs, clips and nails over torn oak. ')
+        + f'Entry at origin along +X; exit at ({RADIUS:.3f}, {sign * RADIUS:.3f}, 0), '
         f'heading {sign * 90} degrees. Metres, Z up, -Y front.')
 
     def center(t):
@@ -77,13 +83,21 @@ def build(hand, sign):
     for ob in rails:
         bake_object(ob, 1024)
 
-    # Both pieces are built across the X axis at the origin, as a sleeper of
-    # the straight track, then turned onto the curve's midpoint together.
-    for ob in broken_sleeper(kit, VARIANT[hand]):
+    # Both variants use the original kit sleeper frame, turned onto the midpoint.
+    if INTACT:
+        with bpy.data.libraries.load(str(MODELS / f'mine-sleeper-{VARIANT[hand]}.blend'), link=False) as (src, dst):
+            dst.objects = [n for n in src.objects if 'wood and fasteners' in n]
+        assert len(dst.objects) == 1, 'Expected one complete kit sleeper'
+        sleepers = dst.objects
+        kit.objects.link(sleepers[0])
+    else:
+        sleepers = broken_sleeper(kit, VARIANT[hand])
+    for ob in sleepers:
         ob.location = center(.5)
         ob.rotation_euler.z = sign * ANGLE / 2
     bpy.context.view_layer.update()
-    bake_object(kit.objects['Splintered sleeper remnants • two fastening seats'], 1024)
+    if not INTACT:
+        bake_object(kit.objects['Splintered sleeper remnants • two fastening seats'], 1024)
 
     for label, t in (('start', 0), ('end', 1)):
         socket = next(ob for ob in kit.objects if ob.name.startswith(f'socket.{label}'))
@@ -96,6 +110,7 @@ def build(hand, sign):
     kit['end_translation_m'] = list(center(1))
     kit['end_heading_degrees'] = sign * 90
     kit['turn'] = hand
+    kit['sleeper_condition'] = 'intact' if INTACT else 'broken'
     bpy.data.orphans_purge(do_local_ids=True, do_linked_ids=True, do_recursive=True)
     bpy.ops.wm.save_as_mainfile(filepath=str(MODELS / f'{name}.blend'), compress=True)
     print('BUILT', name, flush=True)

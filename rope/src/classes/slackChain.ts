@@ -368,7 +368,14 @@ export function pushSegmentsOut(
     let sides: Map<Candidate, number> | null = null;
     // Repeated, as the node push-out is, until the segment ends clear: moving
     // a segment off one piece turns it, and can lay it over another.
-    for (let round = 0; round < SEAM_ROUNDS; round++) {
+    // A segment still across a piece after every round has no clear place
+    // it can be put: it gives way, back where the pass found it (see
+    // `SEAM_ROUNDS`).
+    const enteredA = pos[j]!;
+    const enteredB = pos[j + 1]!;
+    const enteredPrevA = prev[j]!;
+    const enteredPrevB = prev[j + 1]!;
+    for (let round = 0; round <= SEAM_ROUNDS; round++) {
       const a = pos[j]!;
       const b = pos[j + 1]!;
       const abx = b.x - a.x;
@@ -476,6 +483,13 @@ export function pushSegmentsOut(
         owner = c;
       }
       if (owner === null) break;
+      if (round === SEAM_ROUNDS) {
+        pos[j] = enteredA;
+        pos[j + 1] = enteredB;
+        prev[j] = enteredPrevA;
+        prev[j + 1] = enteredPrevB;
+        break;
+      }
       const wa = 1 - t;
       const wb = t;
       const lambda = depth / (wa * wa + wb * wb);
@@ -1687,6 +1701,7 @@ export class SlackChain {
     cuff: { body: CollisionObject2D; at: Vec2 } | null,
     keep: number,
   ): void {
+    const coil = this.chain.start.contact.obj;
     for (let i = 1; i < SEGMENTS; i++) {
       let p = this.pos[i]!;
       // Swept: a node whose move this step crossed a piece is stopped where
@@ -1704,11 +1719,18 @@ export class SlackChain {
       // inside its glass), so a push out of one piece can land inside the
       // next, and a node left inside at the end of a step starts the next one
       // with no side to have come from.
+      //
+      // Squeezed between the ball it is coiled on and a piece, the node gives
+      // way into the ball: once a piece has pushed it this pass, the ball
+      // does not (`squeezed`).
+      let squeezed = false;
       for (let round = 0; round < SEAM_ROUNDS; round++) {
         let hit = false;
         for (const c of candidates) {
           if (Math.abs(p.x - c.cx) > c.ex || Math.abs(p.y - c.cy) > c.ey) continue;
           if (c.cuffed && cuff !== null && p.distanceTo(cuff.at) < MANACLE_REACH) continue;
+          const isCoil = c.owner === coil;
+          if (isCoil && squeezed) continue;
           // Where the node started the step, carried along with the body it
           // is being tested against: which side of a face it came from is a
           // question in the body's own frame. Ejected through the shallowest
@@ -1726,6 +1748,7 @@ export class SlackChain {
             : circleOverlapFrom(p, NODE_RADIUS, c.shape, from, BOUND_ON_FACE);
           if (!ov) continue;
           hit = true;
+          if (!isCoil) squeezed = true;
           p = p.add(ov.normal.mul(ov.depth));
           // How far the surface under the node moved this step: the body's
           // frame-start pose is its captured render transform (taken at the

@@ -97,6 +97,7 @@ import {
   type BallRowAtRing,
   type ChainRingBlock,
   type ChainRingMode,
+  type CuffStop,
 } from "../lib/chainRing";
 import { applyTerm, trackTermResponse, type SceneChain } from "./chains";
 
@@ -114,8 +115,8 @@ export const RING_DRAG = 240;
 // anchors are closed ends, and the cuff's own reach is as near as it gets.
 const RING_STOP = MANACLE_REACH;
 
-// The three ropes that meet at J, in the order the rows' coefficients name
-// them: the ball's chain, run A, run B.
+// The ropes that meet at J, in the order the rows' coefficients name them:
+// the ball's chain, run A, run B, and the cuff's stop (`CuffStop`).
 interface Rope3 {
   d: Vec2;
   k: number;
@@ -124,7 +125,7 @@ interface Rope3 {
 
 // A row of the block for one pass (see the file comment).
 interface BlockRow {
-  coef: readonly [number, number, number];
+  coef: readonly number[];
   // The soft step: the bias the row is driven to, its mass and impulse scales.
   bias: number;
   ms: number;
@@ -152,6 +153,9 @@ function barSoft(slack: number, soft: Softness, useBias: boolean): { bias: numbe
   return { bias: 0, ms: 1, s: 0 };
 }
 
+// A rope no row names: the cuff's stop where there is none this pass.
+const NO_ROPE: Rope3 = { d: Vec2.ZERO, k: 0, e: 0 };
+
 export class ChainRingHold implements ChainRingBlock {
   // The body J stands on: a static outside the world, moved to J. Nothing
   // collides with it and no wrap scan sees it.
@@ -167,11 +171,10 @@ export class ChainRingHold implements ChainRingBlock {
   // carried them.
   impulseA = 0;
   impulseB = 0;
-  // The cuff's stop's accumulated impulse, N·s, zero or less: the push the
-  // ball's chain carries where the cuff jams on the ring (`solveWithBall`).
-  // Part of the ball row's own accumulated impulse, which is the pull's and
-  // this summed.
+  // The cuff's stop's accumulated impulse, N·s, zero or less: the push where
+  // the cuff jams on the ring (`solveWithBall`), and the terms it went into.
   impulseStop = 0;
+  private stopTerms: readonly RopeRowTerm[] = [];
   // Whether a sliding ring is at one of its stops this substep, and so held
   // there as a fixed one (`prepare`).
   private stopped = false;
@@ -405,9 +408,26 @@ export class ChainRingHold implements ChainRingBlock {
     b.maxRopeLength = this.length - split;
   }
 
-  warmStart(): void {
+  warmStart(stop: CuffStop | null): void {
     if (this.impulseA !== 0) for (const t of this.farTerms(this.runA)) applyTerm(t, this.impulseA);
     if (this.impulseB !== 0) for (const t of this.farTerms(this.runB)) applyTerm(t, this.impulseB);
+    // The stop's push, where the ball is still against it; where it is not,
+    // the push is not carried into the substep at all.
+    if (stop === null) {
+      this.impulseStop = 0;
+      this.stopTerms = [];
+    } else if (this.impulseStop !== 0) {
+      for (const t of stop.terms) applyTerm(t, this.impulseStop);
+      this.stopTerms = stop.terms;
+    }
+  }
+
+  // The stop's push taken back out of the bodies it went into, for a pass
+  // with no stop.
+  private dropStop(): void {
+    if (this.impulseStop !== 0) for (const t of this.stopTerms) applyTerm(t, -this.impulseStop);
+    this.impulseStop = 0;
+    this.stopTerms = [];
   }
 
   finishFrame(): void {
@@ -461,43 +481,63 @@ export class ChainRingHold implements ChainRingBlock {
     if (!useBias) this.flushMove();
     const A = this.runOf(this.runA);
     const B = this.runOf(this.runB);
-    const ropes: [Rope3, Rope3, Rope3] = [{ d: ball.dir, k: ball.w, e: ball.rate }, A.rope, B.rope];
     // The cuff's stop: wound up to the ring, the cuff jams on it and the chain
     // to it pushes, so the ring is carried at the cuff's reach rather than
     // drawn onto a free span too short to have a direction (`session-307f`).
-    // It refuses closing past the reach and nothing else: a row of its own on
-    // the ball's chain's direction, pushing only, driven by its own gap -
-    // speculative while the cuff is short of the ring, soft inside it.
+    // It refuses closing past the reach and nothing else: a row of its own,
+    // pushing only, driven by its own gap - speculative while the cuff is
+    // short of the ring, soft inside it - and its impulse its own, into its
+    // own terms (`CuffStop`). Coiled, it is a rope of its own, the ball's
+    // centre to J, coupled to the chain through the ball they share
+    // (`cross`); until 2026-12-03 it was always on the chain's own row, and
+    // saw nothing of the ball winding itself onto the ring (`session-261f`,
+    // `BallChainRow.cuffStop`).
     //
-    // Until 2026-12-03 the stop was the ball's row with its lower bound
-    // dropped, which kept the slack's speculative target: a ball swinging
-    // past the ring on a slack chain was an equality that opened the whole
-    // slack in one substep as a push - J thrown off at 78 m/s, run A 86 mm
-    // over, the hoist's platform launched (`session-173f` f81).
+    // With nothing coiled the stop is on the chain's own row, the one
+    // constraint the pull is at another target, and two rules follow. The two
+    // are never free together (`solveBlock`): their matrix is singular. And
+    // where the reach is at or past the chain's own length (`gap <= -slack`)
+    // the cuff would jam even at full length, so the chain stands at its
+    // length, pulling and pushing: ONE row, two-sided, soft on its error and
+    // never speculative. Two one-sided rows there asked opposite lengths - the
+    // chain a millimetre over, the cuff a few inside its reach - and no case
+    // of the block solved both (`session-307f` f170, `ring-unsolved`).
     //
-    // Where the reach is at or past the chain's own length (`jamGap <=
-    // -slack`) the cuff would jam even at full length, so the chain stands at
-    // its length, pulling and pushing: ONE row, two-sided, soft on its error
-    // and never speculative. Two one-sided rows there asked opposite lengths
-    // - the chain a millimetre over, the cuff a few inside its reach - and no
-    // case of the block solved both (`session-307f` f170, `ring-unsolved`).
-    const bar = ball.jamGap !== null && ball.jamGap <= -ball.slack;
+    // The stop was first the ball's row with its lower bound dropped, which
+    // kept the slack's speculative target: a ball swinging past the ring on a
+    // slack chain was an equality that opened the whole slack in one substep
+    // as a push - J thrown off at 78 m/s, run A 86 mm over, the hoist's
+    // platform launched (`session-173f` f81).
+    const cuff = ball.stop;
+    const own = cuff !== null && cuff.rope === null;
+    const bar = own && cuff.gap <= -ball.slack;
+    const stopRope = cuff?.rope ?? NO_ROPE;
+    const ropes: Rope3[] = [{ d: ball.dir, k: ball.w, e: ball.rate }, A.rope, B.rope, stopRope];
     const sb = bar ? barSoft(ball.slack, soft, useBias) : rowSoft(ball.slack, h, soft, useBias);
-    const jam = ball.jamGap === null || bar ? null : rowSoft(ball.jamGap, h, soft, useBias);
-    // A push, so its constraint is the pull's mirrored: the bias negated, its
-    // soft scales as they are. The ball's row's accumulated impulse is the
-    // pull's and the stop's summed; without a stop the row carries it all.
+    // A push: the bias negated, its soft scales as a pull's.
+    const jam = cuff === null || bar ? null : rowSoft(cuff.gap, h, soft, useBias);
     const stop: BlockRow | null =
       jam === null
         ? null
-        : { coef: [1, 0, 0], bias: -jam.bias, ms: jam.ms, s: jam.s, impulse: this.impulseStop, lo: -Infinity, hi: 0, next: 0 };
+        : {
+            coef: own ? [1, 0, 0, 0] : [0, 0, 0, 1],
+            bias: -jam.bias,
+            ms: jam.ms,
+            s: jam.s,
+            impulse: this.impulseStop,
+            lo: -Infinity,
+            hi: 0,
+            next: 0,
+          };
+    // No stop this pass: its push comes back out of the bodies it went into.
+    if (stop === null) this.dropStop();
     const rows: BlockRow[] = [
       {
-        coef: [1, 0, 0],
+        coef: [1, 0, 0, 0],
         bias: sb.bias,
         ms: sb.ms,
         s: sb.s,
-        impulse: stop !== null ? ball.impulse - this.impulseStop : ball.impulse,
+        impulse: ball.impulse,
         lo: bar ? -Infinity : 0,
         hi: Infinity,
         next: 0,
@@ -509,15 +549,16 @@ export class ChainRingHold implements ChainRingBlock {
       const sa = rowSoft(A.slack, h, soft, useBias);
       const sB = rowSoft(B.slack, h, soft, useBias);
       rows.push(
-        { coef: [0, 1, 0], bias: sa.bias, ms: sa.ms, s: sa.s, impulse: this.impulseA, lo: 0, hi: Infinity, next: 0 },
-        { coef: [0, 0, 1], bias: sB.bias, ms: sB.ms, s: sB.s, impulse: this.impulseB, lo: 0, hi: Infinity, next: 0 },
+        { coef: [0, 1, 0, 0], bias: sa.bias, ms: sa.ms, s: sa.s, impulse: this.impulseA, lo: 0, hi: Infinity, next: 0 },
+        { coef: [0, 0, 1, 0], bias: sB.bias, ms: sB.ms, s: sB.s, impulse: this.impulseB, lo: 0, hi: Infinity, next: 0 },
       );
     }
     if (stop !== null) rows.push(stop);
     // The drum's pull (`BallChainRow`'s motor impulse, solved with J standing
     // still) pulls on J as well, along the ball's chain: the runs carry it.
     const external = ball.dir.mul(ball.motor);
-    const { v, inconsistency } = solveBlock(rows, ropes, external, RING_DRAG * h, this.start);
+    const cross = cuff?.rope ? [{ a: 0, b: 3, k: cuff.rope.cross }] : [];
+    const { v, inconsistency } = solveBlock(rows, ropes, cross, external, RING_DRAG * h, this.start);
     this.inconsistency = Math.max(this.inconsistency, inconsistency);
     if (useBias) {
       this.velocity = v;
@@ -530,17 +571,23 @@ export class ChainRingHold implements ChainRingBlock {
     this.pushChain(drag.sub(this.dragApplied));
     this.dragApplied = drag;
     // Each rope's new impulse, from the rows that carry it.
+    // The stop's is its own, into its own terms, even where it is a row on
+    // the chain's.
     let nextA = 0;
     let nextB = 0;
     let nextBall = 0;
     for (const row of rows) {
+      if (row === stop) continue;
       nextBall += row.coef[0] * row.next;
       nextA += row.coef[1] * row.next;
       nextB += row.coef[2] * row.next;
     }
-    // Without a stop this pass its push is taken back off the ball with the
-    // rest of the row's change (`nextBall` has none of it).
-    this.impulseStop = stop !== null ? stop.next : 0;
+    if (stop !== null && cuff !== null) {
+      const applied = stop.next - this.impulseStop;
+      if (applied !== 0) for (const t of cuff.terms) applyTerm(t, applied);
+      this.impulseStop = stop.next;
+      this.stopTerms = cuff.terms;
+    }
     const appliedA = nextA - this.impulseA;
     const appliedB = nextB - this.impulseB;
     this.impulseA = nextA;
@@ -569,8 +616,8 @@ export class ChainRingHold implements ChainRingBlock {
     const bound = Math.min(sum, along > 1e-9 ? (this.friction * sum * across) / along : sum);
     const ss = rowSoft(slack, h, soft, useBias);
     return [
-      { coef: [0, 1, 1], bias: ss.bias, ms: ss.ms, s: ss.s, impulse: sum, lo: 0, hi: Infinity, next: 0 },
-      { coef: [0, 1, -1], bias: 0, ms: 1, s: 0, impulse: diff, lo: -bound, hi: bound, next: 0 },
+      { coef: [0, 1, 1, 0], bias: ss.bias, ms: ss.ms, s: ss.s, impulse: sum, lo: 0, hi: Infinity, next: 0 },
+      { coef: [0, 1, -1, 0], bias: 0, ms: 1, s: 0, impulse: diff, lo: -bound, hi: bound, next: 0 },
     ];
   }
 
@@ -593,7 +640,7 @@ export class ChainRingHold implements ChainRingBlock {
 //
 // Each row's new impulse is in a box - `[0, ∞)` for a rope, `[-b, b]` for the
 // friction - so which rows are free and which stand on a bound is a mixed
-// linear complementarity problem, and with three rows it is solved the way
+// linear complementarity problem, and with at most four rows it is solved the way
 // Box2D's two-point block solver solves its two: by trying the cases. Every
 // assignment of the rows to free / at its lower bound / at its upper bound is
 // solved, the most free rows first, and the first consistent with itself wins
@@ -608,22 +655,32 @@ export class ChainRingHold implements ChainRingBlock {
 // taken, and how far off it was is returned for the invariant.
 function solveBlock(
   rows: BlockRow[],
-  ropes: readonly [Rope3, Rope3, Rope3],
+  ropes: readonly Rope3[],
+  cross: readonly { a: number; b: number; k: number }[],
   external: Vec2,
   mass: number,
   start: Vec2,
 ): { v: Vec2; inconsistency: number } {
   const n = rows.length;
-  const g = rows.map((r) => ropes[0].d.mul(r.coef[0]).add(ropes[1].d.mul(r.coef[1])).add(ropes[2].d.mul(r.coef[2])));
-  // The far bodies' compliance, softened per row, and J's rigid coupling.
+  const g = rows.map((r) => {
+    let d = Vec2.ZERO;
+    for (let k = 0; k < ropes.length; k++) if (r.coef[k] !== 0) d = d.add(ropes[k]!.d.mul(r.coef[k]!));
+    return d;
+  });
+  // The far bodies' compliance, softened per row - each rope's own, and where
+  // two ropes share a far body, their coupling through it (`cross`) - and J's
+  // rigid coupling.
   const W: number[][] = [];
   const K: number[][] = [];
   for (let i = 0; i < n; i++) {
     W.push([]);
     K.push([]);
     for (let j = 0; j < n; j++) {
+      const ci = rows[i]!.coef;
+      const cj = rows[j]!.coef;
       let wij = 0;
-      for (let r = 0; r < 3; r++) wij += rows[i]!.coef[r]! * rows[j]!.coef[r]! * ropes[r]!.k;
+      for (let r = 0; r < ropes.length; r++) wij += ci[r]! * cj[r]! * ropes[r]!.k;
+      for (const c of cross) wij += (ci[c.a]! * cj[c.b]! + ci[c.b]! * cj[c.a]!) * c.k;
       wij /= rows[i]!.ms;
       W[i]!.push(wij);
       K[i]!.push(wij + g[i]!.dot(g[j]!) / mass);
@@ -636,7 +693,7 @@ function solveBlock(
   for (let i = 0; i < n; i++) {
     const row = rows[i]!;
     let rate = g[i]!.dot(cur) + row.bias;
-    for (let r = 0; r < 3; r++) rate += row.coef[r]! * ropes[r]!.e;
+    for (let r = 0; r < ropes.length; r++) rate += row.coef[r]! * ropes[r]!.e;
     let ws = 0;
     for (let j = 0; j < n; j++) ws += W[i]![j]! * rows[j]!.s * rows[j]!.impulse;
     rhs.push(-rate - ws);
@@ -644,10 +701,11 @@ function solveBlock(
   // Every assignment: 0 free, 1 at the lower bound, 2 at the upper (finite
   // bounds only: the cuff's stop has none below). Most free first, then by
   // the assignment's own order. Two rows on one constraint - the ball's
-  // chain's pull and the cuff's stop, at their own targets - are never free
-  // together: their matrix is singular, `solveSmall` would leave one at zero,
-  // and a free row's residual is not checked, so the case would pass while
-  // solving neither. Whichever of them holds, the other stands on its bound.
+  // chain's pull and the cuff's stop on its row, at their own targets - are
+  // never free together: their matrix is singular, `solveSmall` would leave
+  // one at zero, and a free row's residual is not checked, so the case would
+  // pass while solving neither. Whichever of them holds, the other stands on
+  // its bound.
   const twin = (i: number, j: number): boolean =>
     rows[i]!.coef.every((c, r) => c === rows[j]!.coef[r]);
   const states: number[][] = [[]];
@@ -706,7 +764,7 @@ function solveBlock(
   return { v, inconsistency: best!.worst <= TOL ? 0 : best!.worst };
 }
 
-// `A x = b` for a matrix of at most 3x3 (symmetric where its rows share a
+// `A x = b` for a matrix of at most 4x4 (symmetric where its rows share a
 // softness), by Gaussian elimination with partial pivoting. A pivot that has vanished is a
 // direction the rows do not determine - two runs on one straight line between
 // two posts carry any pretension equally well - and its unknown is left at

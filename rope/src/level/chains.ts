@@ -41,7 +41,13 @@ import { PX } from "../engine/units";
 import { RopeVineClamp } from "../lib/vineClamp";
 import type { VineCord } from "./vines";
 import { SceneChainDrape, chainIsTaut, type DrapePin } from "../classes/sceneChainDrape";
-import { DEFAULT_CHAIN_RING_FRICTION, RopeChainRing, type ChainRingMode, type RingableChain } from "../lib/chainRing";
+import {
+  DEFAULT_CHAIN_RING_FRICTION,
+  RopeChainRing,
+  type ChainRingMode,
+  type CuffStop,
+  type RingableChain,
+} from "../lib/chainRing";
 import { RAIL_KINETIC_FRICTION, RAIL_STATIC_FRICTION, RopeClamp } from "../lib/rail";
 import { creepSpeed } from "../lib/viscous";
 import { MANACLE_HINGE, MANACLE_REACH, MANACLE_THICKNESS } from "../lib/manacle";
@@ -1544,10 +1550,11 @@ export class BallChainRow implements IslandRow, IslandUnit {
 
   warmStart(): void {
     const end = this.rope.end;
-    if (end instanceof RopeChainRing) end.hold.warmStart();
+    const terms = this.rope.rowTerms().terms;
+    if (end instanceof RopeChainRing) end.hold.warmStart(this.cuffStop(terms));
     const impulse = this.impulse + this.motorImpulse;
     if (impulse === 0) return;
-    this.applyAll(this.rope.rowTerms().terms, impulse);
+    this.applyAll(terms, impulse);
   }
 
   solve(h: number, soft: Softness, useBias: boolean): void {
@@ -1658,7 +1665,7 @@ export class BallChainRow implements IslandRow, IslandUnit {
         h,
         soft,
         useBias,
-        jamGap: this.ringJamGap(),
+        stop: this.cuffStop(terms),
       });
       applied = next - this.impulse;
       this.impulse = next;
@@ -1689,14 +1696,45 @@ export class BallChainRow implements IslandRow, IslandUnit {
     else this.frameImpulse += this.impulse + this.motorImpulse;
   }
 
-  // How much closer the ball may come to a ring on a chain before the cuff
-  // jams on it (`BallRowAtRing.jamGap`): the free span leaving the ball less
-  // the cuff's reach, where that span runs straight to the ring.
-  private ringJamGap(): number | null {
+  // The cuff's stop on a ring on a chain (`CuffStop`), where the span leaving
+  // the ball runs straight to the ring; `terms` the row's own as they stand.
+  //
+  // Until 2026-12-03 the stop was always a row on the chain's own row: the
+  // free span less the reach, along the chain's length, rim lever and all.
+  // Winding takes chain onto the rim with the length unchanged, so the stop
+  // saw nothing close while the spin motor wound the ball onto the ring: on
+  // `session-261f` the free span fell 120.7 -> 60.2 mm over f116-119 with the
+  // chain's length still, and on to 0-3 mm against the 53.5 mm reach; J stood
+  // inside the ball, the chain 28.6 mm over its length with the ring buzzing
+  // (f132-141), and the cuff's rim, where the drape is pinned, 4.4 cm inside
+  // the ball, the drawn chain thrown out to 4.5 times its length.
+  private cuffStop(terms: readonly RopeRowTerm[]): CuffStop | null {
     const path = this.rope.path();
-    if (path.length < 2 || path[path.length - 2]!.contact.obj !== this.ball) return null;
-    const free = this.rope.leavingSpanLength(this.ball);
-    return free === null ? null : free - BallChainRow.WOUND_TIGHT;
+    if (path.length < 2) return null;
+    const leave = path[path.length - 2]!;
+    if (leave.contact.obj !== this.ball) return null;
+    const ring = path[path.length - 1]!.contact;
+    const reach = BallChainRow.WOUND_TIGHT;
+    if (!(leave instanceof RopeWrap)) {
+      // Nothing coiled: the free span is the chain.
+      const free = this.rope.leavingSpanLength(this.ball);
+      if (free === null) return null;
+      return { gap: free - reach, terms: terms.filter((t) => t.body !== ring.obj), rope: null };
+    }
+    const centre = this.ball.globalPosition;
+    const toJ = ring.globalPosition.sub(centre);
+    const distance = toJ.length();
+    if (!(distance > 0)) return null;
+    const toward = toJ.div(distance);
+    const rim = leave.contact.globalPosition.distanceTo(centre);
+    const invMass = invMassOf(this.ball);
+    let cross = 0;
+    for (const t of terms) if (t.body === this.ball) cross += t.ma * t.dir.dot(toward) * invMass;
+    return {
+      gap: distance - Math.sqrt(rim * rim + reach * reach),
+      terms: [{ body: this.ball, dir: toward, ma: 1, arm: 0, vel: Vec2.ZERO }],
+      rope: { d: toward.neg(), k: invMass, e: toward.dot(this.ball.linearVelocity), cross },
+    };
   }
 
   // The pull the substeps ended on, summed over the frame (see `frameTension`).

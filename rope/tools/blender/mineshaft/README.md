@@ -69,6 +69,8 @@ contains the overview floor, lights, camera, hook and extra display lantern only
 | mine-rail-curve | 45° turn, 5 m centre radius; start at origin, along +X |
 | mine-rail-curve-90-left | 90° left turn, 0.828 m centre radius; start at origin along +X, exit (0.828, 0.828, 0) along +Y |
 | mine-rail-curve-90-right | 90° right turn, 0.828 m centre radius; start at origin along +X, exit (0.828, -0.828, 0) along -Y |
+| mine-rail-curve-90-left-intact | Same left turn with a complete oak sleeper at 45° |
+| mine-rail-curve-90-right-intact | Same right turn with a complete oak sleeper at 45° |
 | mine-rail-broken | 4 m damaged straight; offset rail fractures |
 | mine-ladder | Nine rungs, ground pivot |
 | mine-crate | Closed box, centre pivot |
@@ -134,6 +136,21 @@ using the model's `rotY` in the editor. Refresh the editor after exporting.
 Sources are `assets-src/models/mine-rail-curve-90-{left,right}.blend`;
 inspection renders are `assets-src/studies/mineshaft/mine-rail-curve-90-{left,right}-overview.png`.
 These are appearance assets; track motion and collision are authored separately.
+
+The additional `mine-rail-curve-90-{left,right}-intact` models retain the same
+rails, pivot, gauge and sockets and replace the broken midpoint sleeper with
+the complete kit plank and its chairs, clips and nails (B for left, C for right).
+Build and export both intact variants separately:
+
+```sh
+blender -b -noaudio --factory-startup --python-exit-code 1 --python rope/tools/blender/mineshaft/build_quarter_rails.py -- intact
+cd rope
+bun run model:export mine-rail-curve-90-left-intact
+bun run model:export mine-rail-curve-90-right-intact
+```
+
+Their `.blend` sources and `-overview.png` inspection renders use the same
+directories as the broken variants. Refresh **+ Model** to select them.
 
 Build the standalone minecart and its two inspection renders:
 

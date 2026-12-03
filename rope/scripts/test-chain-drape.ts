@@ -1,6 +1,7 @@
 // The slack drape against what it is wrapped round: browser runs of the
-// ball's chain thrown round a 20 x 10 cm box, and wound round a ladder's
-// rungs (`playtests/drape/`), replayed from their level and inputs. The box
+// ball's chain thrown round a 20 x 10 cm box, wound round a ladder's rungs,
+// and wound against a lantern (`playtests/drape/`), replayed from their level
+// and inputs. The box
 // runs were played and approved by Tris on 2026-11-12; see
 // docs/slack-chain-drape.md for the mechanisms these hold.
 //
@@ -45,6 +46,14 @@
 // chain is wrapped round put the segments across it on its outside: a node
 // thrown 5.4 m off a rock at f188.
 //
+// And the drawn chain is never more than twice its length. Round what it
+// wraps it stands a link's half-width out from where the solver's chain lies,
+// which on these runs draws it up to 1.41 times its length (`session-256f`'s
+// throw); twice is a drape thrown, not draped. Red on `session-261f` before a
+// squeeze gave way (the ball wound against the lantern its chain is threaded
+// onto, the coil between them): drawn up to 3.76 times its length with the
+// cuff's stop holding, 4.5 before it did.
+//
 // Each run must still wrap a piece while taut for a stretch, so a change to
 // the sim that stops the recordings reproducing their scene fails here rather
 // than passing on nothing.
@@ -60,6 +69,7 @@ import { circleOverlap } from "../src/engine/collision";
 import { MAX_STEP } from "../src/classes/slackChain";
 import { StaticBody2D, type CollisionShape2D } from "../src/engine/body";
 import { cuffEnd } from "../src/lib/rod";
+import { RopeChainRing } from "../src/lib/chainRing";
 import type { Vec2 } from "../src/engine/vec2";
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
@@ -75,7 +85,9 @@ const MIN_WRAPPED_TAUT = 10;
 // chain taut over a rock's corner, thrown 3.7 m off a sliver of rock beside it
 // and drawn 10 m long to the end of the run). Their guard is that the
 // drape is out for this many frames instead.
-const LOOSE_RUNS = new Set(["session-310f.json", "session-256f-jumps.json", "session-451f.json"]);
+const LOOSE_RUNS = new Set(["session-310f.json", "session-256f-jumps.json", "session-451f.json", "session-261f.json"]);
+// The most the drawn chain may be, as a multiple of the chain's length.
+const MAX_DRAWN = 2;
 const MIN_DRAPE_FRAMES = 120;
 // Spacing of the points a segment is tested at, metres: a fifth of the
 // thinnest piece the runs wrap (the box's 10 cm), well under a node's 2.8 cm.
@@ -119,6 +131,7 @@ for (const file of readdirSync(DIR).filter((f) => f.endsWith(".json")).sort()) {
   let acrossFrames = 0;
   const otherWay: number[] = [];
   let thrown = { over: 0, frame: 0, node: 0 };
+  let longest = { ratio: 0, frame: 0 };
   let lastDrape: unknown = null;
   let lastNodes: Vec2[] | null = null;
   let drapeFrames = 0;
@@ -133,6 +146,11 @@ for (const file of readdirSync(DIR).filter((f) => f.endsWith(".json")).sort()) {
     }
     const nodes = drape.nodePositions();
     drapeFrames++;
+
+    let drawn = 0;
+    for (let i = 1; i < nodes.length; i++) drawn += nodes[i]!.distanceTo(nodes[i - 1]!);
+    const ratio = drawn / drape.chainLength(1);
+    if (ratio > longest.ratio) longest = { ratio, frame };
 
     // No interior node moves further in a step than the Verlet fence allows
     // beyond what the pins it hangs between moved.
@@ -188,10 +206,12 @@ for (const file of readdirSync(DIR).filter((f) => f.endsWith(".json")).sort()) {
     const points = path.map((n) => n.contact.globalPosition);
     const wrapped = new Set<CollisionShape2D>();
     // Not a rod the chain ends on: its last node is then the rod's axis,
-    // round which no winding means anything.
+    // round which no winding means anything. Nor a ring on a chain the chain
+    // ends at: its node stands on the ring's own frame, a point outside the
+    // world that nothing wraps.
     for (const [k, n] of path.entries()) {
       const s = n.contact.shape;
-      if (s.rod && k === path.length - 1) continue;
+      if ((s.rod || n instanceof RopeChainRing) && k === path.length - 1) continue;
       if (n.contact.obj instanceof StaticBody2D || s.rod) wrapped.add(s);
     }
 
@@ -248,6 +268,10 @@ for (const file of readdirSync(DIR).filter((f) => f.endsWith(".json")).sort()) {
     deepest.depth <= CLEARANCE_SLOP,
     `no node inside a piece's link-width clearance (deepest ${(deepest.depth * 1000).toFixed(1)} mm` +
       (deepest.depth > 0 ? ` at f${deepest.frame} n${deepest.node}` : "") + ")",
+  );
+  check(
+    longest.ratio <= MAX_DRAWN,
+    `never drawn more than ${MAX_DRAWN} times its length (at most ${longest.ratio.toFixed(2)}, f${longest.frame})`,
   );
   check(
     thrown.over <= 0,
