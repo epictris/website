@@ -226,6 +226,8 @@ never had a place to put them.
 ### Inspector layout: sections and hover help
 
 A selection's panel keeps its title (`Collision #12`, `Body #3 — rigid`) in view, and every property under it sits in a **collapsible section**, collapsed by default: Transform, Surface and Material on an object; Transform, Physics, Bounce, Breakable, Pivot, Spring, Mover and Fill on a body; and so on for chains, vines, camera regions and paths, lights and notes.
+A body's number (the `#3`, and `body 3` on a chain's tie and wrap rows) is its index in the level the game builds, the engine body index `cli query` and the replay tools print, so it holds through any edit that leaves the tree's order alone and agrees with a bundle; a track's cart template, a body only in the editor's compile, has none (`?`).
+It was once the body's place among every unit of the scene layer in the editor's item list, formations, models and lights included, which an edit could reorder (`ball.json`'s chain-hung platform read `#260` in a session against the game's 113).
 Every node's panel opens with its **Node** section: its name, its class and path (its id on hover), whether it is grouped ([editor-model](editor-model.md#groups)) and locked ([editor-model](editor-model.md#locking)), and the data layers it is in.
 The level-wide blocks at the top (Level, Player spawn, Environment, 3D camera) are sections of their own.
 Action buttons (New body, Group or Ungroup, Duplicate, Delete) stay outside the sections, always in view.

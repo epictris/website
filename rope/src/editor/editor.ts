@@ -151,7 +151,6 @@ import {
   bodyCentroid,
   bodyLabel,
   bodyMembers,
-  bodyRuns,
   objectLabel,
   halfExtents,
   moveSnapPoint,
@@ -1531,6 +1530,56 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
     }
     return compiled;
   }
+  // A body's number everywhere in the UI: its index in the level the GAME
+  // builds (`compileLevel`'s `bodies`), which is the index `cli` prints and a
+  // bundle's state names. It follows the tree, so no edit that leaves the tree
+  // alone can change it.
+  //
+  // It used to be the body's place among the editor's units on the scene
+  // layer, which is neither: formations, decorations, models and lights
+  // counted too, in the order each unit's first item sits in the in-memory
+  // list, which an edit can change - `ball.json`'s chain-hung platform read
+  // "Body #260" in a session and #114 on a reload, against the game's 113.
+  //
+  // A track's cart template is a body of the editor's compile
+  // (`keepTrackCarts`) but not of the game's, so it is skipped and has no
+  // number; nor does a body the level cannot currently build.
+  //
+  // `count` is how many bodies the game builds, which the title reports.
+  let bodyNumberingRev = -1;
+  let bodyNumbering: { index: Map<string, number>; count: number } | null = null;
+  function bodyNumberingNow(): { index: Map<string, number>; count: number } | null {
+    if (bodyNumberingRev !== modelRev) {
+      bodyNumberingRev = modelRev;
+      bodyNumbering = null;
+      let data: LevelData;
+      try {
+        data = levelDataNow().data;
+      } catch {
+        return null;
+      }
+      const carts = new Set<string>();
+      for (const t of data.tracks ?? []) if (t.cart?.node) carts.add(t.cart.node.id);
+      const index = new Map<string, number>();
+      let count = 0;
+      for (const b of data.bodies) {
+        const node = b.node?.id;
+        if (node !== undefined && carts.has(node)) continue;
+        if (node !== undefined) index.set(node, count);
+        count++;
+      }
+      bodyNumbering = { index, count };
+    }
+    return bodyNumbering;
+  }
+  function bodyIndexOf(id: string): number | null {
+    return bodyNumberingNow()?.index.get(id) ?? null;
+  }
+  function bodyNumber(id: string): string {
+    const i = bodyIndexOf(id);
+    return i === null ? "?" : String(i);
+  }
+
   // What the level's build refuses about the model as it stands, or null. The
   // editor builds the level from the model on every edit (the settled ghosts
   // above, the 3D scene), and most of what the build would refuse the editor
@@ -1686,7 +1735,7 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
     bodyName: (bodyId) => {
       const members = bodyMembers(model.items, bodyId);
       // Its name when it has one, which is what a level's author knows it by.
-      return model.tree.nodes.get(bodyId)?.name || `body #${bodyIndexOf(bodyId)}`;
+      return model.tree.nodes.get(bodyId)?.name || `body #${bodyNumber(bodyId)}`;
     },
     level: () => levelDataNow(),
     sculpt: (item) => enterSculpt(item),
@@ -7509,11 +7558,14 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
     const count = (l: EdLayer) => model.items.filter((i) => i.layer === l).length;
     // Only the layers that have anything on them are named, so the title stays
     // short on a level that only uses geometry.
-    // Bodies rather than items: a body is the unit the level is written in, and
-    // the outliner counts the same thing the same way.
-    // The scene's things, its volumes (fog, shelters) counted on their own.
+    // Bodies rather than items: a body is the unit the level is written in.
+    // The bodies the game builds (`bodyNumberingNow`), the count the panels'
+    // numbers run up to - not the scene layer's units, which counted every
+    // formation, decoration and model standing on its own as a body (`ball`
+    // read 261 against the game's 114).
+    const bodies = bodyNumberingNow()?.count ?? 0;
+    // The scene's things, its volumes (fog, shelters, tracks) counted on their own.
     const things = model.items.filter((i) => i.layer === "scene" && i.object !== "fog" && i.object !== "shelter" && i.object !== "track");
-    const bodies = new Set(things.map((i) => i.unit)).size;
     const lights = model.items.filter((i) => i.object === "light").length;
     // The notes layer holds two different things (see `EdNote`), so it is
     // counted as two: "3 notes" that silently included two checkpoints would be
@@ -9741,14 +9793,6 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
     }
   }
 
-  // A body's position in the outliner, which is what names it everywhere in the
-  // UI. Derived from the same `bodyRuns` the tree and `toLevelData` walk, so the
-  // number on a panel is the number in the tree is the index on disk.
-  const bodyIndexOf = (id: string): number =>
-    bodyRuns(model.items.filter((i) => i.layer === "scene")).findIndex(
-      (r) => r[0]!.unit === id,
-    );
-
   // The properties a BODY has exactly one of: what it is, what it rubs like,
   // what drives it, what it is painted. Shared by the body panel and by the
   // body section above an object selection, so those two can't drift apart
@@ -9984,7 +10028,7 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
   function buildBodyPanel(id: string): void {
     const members = bodyMembers(model.items, id);
     if (!members.length) return;
-    const index = bodyIndexOf(id);
+    const index = bodyNumber(id);
     const g = el("div", "ed-group");
     const kinds = members.map((m) => m.object);
     const title = heading(
@@ -10185,12 +10229,9 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
   }
 
   // A tied chain's knots, one row each in route order - which body each is on,
-  // by its outliner number, and a way to untie it: the knots either side join
+  // by its body number (`bodyIndexOf`), and a way to untie it: the knots either side join
   // up, as the loader joins them around a dead anchor.
   function addTiePointRows(g: HTMLElement, c: EdChain): void {
-    const runs = bodyRuns(model.items.filter((i) => i.layer === "scene"));
-    const indexOfBody = new Map<string, number>();
-    runs.forEach((members, i) => indexOfBody.set(members[0]!.unit, i));
     const hint = el("div", "ed-hint");
     hint.textContent =
       "Knotted to each body it passes: a rope bridge is one chain, post, slat, slat, ..., post. Each segment between knots on different bodies is straight and has its own length.";
@@ -10198,8 +10239,7 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
     chainThroughItems(model, c).forEach((t, i) => {
       const row = el("div", "ed-row");
       const label = el("span", "ed-hint");
-      const at = indexOfBody.get(t.unit);
-      label.textContent = `tie ${i + 1} · body ${at === undefined ? "?" : at}`;
+      label.textContent = `tie ${i + 1} · body ${bodyNumber(t.unit)}`;
       row.append(
         label,
         button("×", () => {
@@ -10277,20 +10317,16 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
   }
 
   // The chain's wrap points, one row each in route order - which body each is
-  // on, by its outliner number, and a way to take it out of the route again -
+  // on, by its body number (`bodyIndexOf`), and a way to take it out of the route again -
   // and a button that adds one without the drag: at the midpoint of the
   // chain's longest span, on the nearest corner of whatever chainable piece is
   // closest, for a route whose spans are too short or too buried to Shift-drag.
   function addWrapPointRows(g: HTMLElement, c: EdChain): void {
-    const runs = bodyRuns(model.items.filter((i) => i.layer === "scene"));
-    const indexOfBody = new Map<string, number>();
-    runs.forEach((members, i) => indexOfBody.set(members[0]!.unit, i));
     const vias = chainViaItems(model, c);
     vias.forEach((v, i) => {
       const row = el("div", "ed-row");
       const label = el("span", "ed-hint");
-      const at = indexOfBody.get(v.unit);
-      label.textContent = `wrap ${i + 1} · body ${at === undefined ? "?" : at}`;
+      label.textContent = `wrap ${i + 1} · body ${bodyNumber(v.unit)}`;
       row.append(
         label,
         button("×", () => {

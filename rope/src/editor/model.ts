@@ -4012,26 +4012,6 @@ export function pickBodyOf(items: readonly EdItem[], item: EdItem): EdItem[] {
   return bodyMembers(items, item.unit);
 }
 
-// THE BODIES OF A MODEL, in the order their first object appears - which is the
-// order `toLevelData` writes them and therefore the order a chain's body index
-// counts in. One definition, so the save path and the outliner cannot disagree
-// about what a body is or how many there are.
-export function bodyRuns(items: readonly EdItem[]): EdItem[][] {
-  const runs: EdItem[][] = [];
-  const byId = new Map<string, EdItem[]>();
-  for (const i of items) {
-    const existing = byId.get(i.unit);
-    if (existing) {
-      existing.push(i);
-      continue;
-    }
-    const run = [i];
-    byId.set(i.unit, run);
-    runs.push(run);
-  }
-  return runs;
-}
-
 // WHAT KIND OF THING A UNIT IS: its body's kind, or what it is made of. Its
 // name is its node's (the scene tree shows both).
 export function bodyLabel(members: readonly EdItem[]): string {
