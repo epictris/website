@@ -156,6 +156,55 @@ Since 2026-11-27 a blended `.moss` material is drawn in one pass (`drawMossInOne
 It is not exact, but in the game's own frame (multisampled, through the depth of field) it is invisible: at the BALL spawn, clock pinned and probe frozen, 4283 pixels change by at most 1 level, along the far, blurred moss rims, against 71 pixels at 1 level for the same frame drawn twice.
 A plain render of the scene without depth of field or multisampling shows more (493 pixels, up to 28 levels, where the moss folds over itself), which is the difference the blur and the coverage then hide.
 
+## Draw calls
+
+By 2026-12-03 BALL's mine dressing had made the frame bound by draw calls: `session-298f`, played at the ring checkpoint at 4K on the RTX 4070 SUPER, dipped under 100 fps against a 144 Hz display.
+Replayed headless (NVIDIA offload, vsync and the frame cap off, the replay paused at frames 75 and 250, variants in interleaved blocks as in [debugging-rendering](debugging-rendering.md#costing-a-pass)), the frame was 1,690 draw calls and 6.9 M triangles.
+The GPU took 5.4-5.9 ms at the median and 7-8.6 ms at the 90th percentile, where 144 Hz leaves 6.9 ms.
+The sim was 0.76 ms a frame.
+Hiding the mine models alone (the crane, the wooden platform, the crate, the rail pieces, the oil lanterns, the carts) took the GPU to 2.4 ms.
+
+A model arrives as one mesh per Blender object (the crane is 139 of them, the platform 143, the crate 122), and every mesh is drawn three times a frame: its depth stand-in, its colour pass and the sun's shadow map.
+
+- **A model's static parts are merged per material as it lands** (`render3d/mergeParts.ts`, called from `loadModelFile` before the meshes are prepared, so each merged mesh gets one depth stand-in).
+  Parts the game drives by name (a cart's wheels) keep their own nodes, and so does anything three sorts or draws its own way: blended, alpha-cut, foliage, ivy, moss and glow parts.
+  The crane went from 139 parts to 29 meshes, the platform from 143 to 25, the crate from 122 to 39.
+  The frame went from 1,690 calls to 948, and the GPU at frame 75 from 5.5 to 2.9 ms and at frame 250 from 5.35 to 3.96 ms.
+- **The procedural mushroom samples its surfaces at the detail they hold** (`proceduralMushroom.ts`): 11,520 triangles a mushroom where it was 45,824, which BALL's 30 mushrooms had put into every pass 1.33 M times.
+  The cap's paint and spots are a texture, so the cap's grid needs only the 13-cycle ripple of its edge.
+  The gills keep twelve rows, since at six their folds turned from scallops into spikes in a close-up.
+
+Tris played the result on 2026-12-03 ("much better").
+
+### What is left
+
+None of these is measured as a saving yet; they are ranked by what the 2026-12-03 measurements say they hold.
+
+1. **Instancing repeated placements.**
+   BALL places one rail piece 19 times, another 10 times and three more 3 times each, three oil lanterns, three carts and 30 mushrooms, and every placement is a clone with draws of its own.
+   One `InstancedMesh` per (model file, merged mesh), with an instanced depth stand-in and shadow, would make a model's draws independent of how often it is placed.
+   A placement on a moving body (a cart, the swing platform) writes its instance matrix each frame from its holder's world matrix.
+   The editor's picking and highlight would have to name an instance rather than a mesh.
+2. **One texture atlas per model at export.**
+   The crate's boards each carry a baked texture of their own (the per-object bake, [blender-models](blender-models.md)), so its 39 materials cannot merge at load; the platform keeps 25 and the crane 29 for the same reason.
+   Baking a model's objects into one atlas would leave it one or two materials, which the merge above then draws in one or two calls.
+   This changes the Blender export, so every model is re-exported and republished.
+3. **One material where only a scalar differs.**
+   The rail pieces' parts share their textures but differ in roughness and metalness (`Track • aged warm iron`, `burnished olive steel`, `worn lip`), which keeps each part a material of its own.
+   Folding the scalars into a texture channel or a vertex attribute would let a rail piece merge into one mesh.
+4. **Shadows from parts too small to show one.**
+   Every model part casts into the sun's shadow map, nails and bolts included.
+   A part below some screen-size bound casting nothing would shorten the shadow pass.
+5. **The depth prepass for small, cheap surfaces.**
+   The prepass pays back where a surface is expensive to shade and overdrawn (the rocks, see [Fill cost](#fill-cost)); for a small model part it is one more draw for nothing.
+   Limiting it to large or expensive meshes would take a third of each small part's calls away.
+6. **The mushroom's materials.**
+   Every mushroom builds four materials of its own (`proceduralMushroom`), so no two mushrooms share a program state, and none of them could be batched or instanced as they stand.
+   Sharing them per glow level is the precondition for item 1 on mushrooms.
+
+The headless frame times carry about 3.5 ms of the harness's own compositing at 4K (a frame with every mine model hidden read 3.5-3.9 ms against a GPU time of 2.4), so the GPU figures are the ones to compare.
+Frame pacing itself is confirmed only in a visible window ([debugging-rendering](debugging-rendering.md)).
+
 ## The coordinate mapping
 
 Physics is x right, y **down**, rotation clockwise-positive.
