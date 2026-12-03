@@ -39,7 +39,7 @@ get wrappable(): boolean { return (this.mask & LAYER_ROPE) !== 0; }
 ```
 
 "Solid, but not rope geometry" and "collides with everything except the rope" are the same sentence, and there is one mechanism behind them, so they cannot drift apart.
-Every rope path still reads `shape.wrappable` - `wrappableSurfaces`, the self-intersection resolvers, `syncCoil`, `tieablePieces` - because that is the vocabulary they are written in; what changed underneath is where the bit is stored.
+Every rope path still reads `shape.wrappable` - `wrappableSurfaces`, the self-intersection resolvers, `syncCoil`, `wrapPieces` - because that is the vocabulary they are written in; what changed underneath is where the bit is stored.
 
 ## Layers are on the body, masks are on the shape
 

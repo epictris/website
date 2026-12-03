@@ -382,20 +382,26 @@ export const VINE_TOLERANCE = 0.015;
 // generator resolves that as a self-intersection, winding the chain around its
 // own anchor (see `nearestOnOutline`). It is applied at load rather than trusted
 // from the file so a hand-edited level cannot author the degenerate case.
-// The pieces of a body a chain may be tied to or routed over: the wrappable
-// ones. An unwrappable piece (`CollisionObjectData.wrappable: false`) is solid
-// scenery the rope passes straight through, so an anchor authored on it lands on
-// the nearest piece the rope CAN hold instead - the hub inside a wheel's rim, on
-// the body that is the two of them welded together. Every piece, for a body
-// with no wrappable one: a chain tied there is what was authored, and the rope
-// simply never bends around it.
-function tieablePieces(obj: CollisionObject2D): { shape: CollisionShape2D; index: number }[] {
+// The pieces of a body a chain may be routed OVER (a wrap point, `ChainData.via`):
+// the wrappable ones, since a wrap point is a corner the rope turns at and an
+// unwrappable piece (`passes: ["chain"]`) is one the rope passes straight
+// through. Every piece, for a body with no wrappable one: the point is what was
+// authored, and the rope simply never bends around it.
+//
+// A chain END, a tie point or a vine is tied to ANY piece (`tieToSurface`):
+// being tied to a piece and bending around it are two questions. A ring hung
+// under a platform that no chain may wind round is tied to the ring, and the
+// rope then never wraps it - it is not in the scan, so the span leaving it has
+// nothing of its own anchor to wind around. Until 2026-12-03 an end on such a
+// piece was moved to the nearest wrappable one, which put Chain3 on BALL 1.2 m
+// away on the platform's top instead of on its ring (StaticBody2D25).
+function wrapPieces(obj: CollisionObject2D): { shape: CollisionShape2D; index: number }[] {
   const all = obj.getShapes().map((shape, index) => ({ shape, index }));
   const wrappable = all.filter((p) => p.shape.wrappable);
   return wrappable.length > 0 ? wrappable : all;
 }
 
-// A chain END: the nearest point of the nearest tieable piece's surface, and
+// A chain END: the nearest point of the nearest piece's surface, and
 // which piece that is.
 export function snapToSurface(obj: CollisionObject2D, world: Vec2): Vec2 {
   return tieToSurface(obj, world).point;
@@ -405,10 +411,11 @@ function tieToSurface(
   obj: CollisionObject2D,
   world: Vec2,
 ): { point: Vec2; shapeIndex: number } {
-  const pieces = tieablePieces(obj);
-  const p = pieces[nearestShapeIndex(pieces.map((q) => q.shape), world)];
-  if (!p) return { point: world, shapeIndex: 0 };
-  return { point: nearestSurfacePoint(p.shape, world), shapeIndex: p.index };
+  const shapes = obj.getShapes();
+  const index = nearestShapeIndex(shapes, world);
+  const shape = shapes[index];
+  if (!shape) return { point: world, shapeIndex: 0 };
+  return { point: nearestSurfacePoint(shape, world), shapeIndex: index };
 }
 
 // The wrap nodes a run of authored wrap points on one piece stands for,
@@ -489,7 +496,7 @@ function authoredWrap(
   return out;
 }
 
-// A chain WRAP POINT: the corner of the nearest tieable piece nearest the
+// A chain WRAP POINT: the corner of the nearest wrap piece (`wrapPieces`) nearest the
 // authored point - or, on a circle, the rim point - and which piece that is. A
 // corner and not a face point, because a corner is what a rope bends around:
 // a wrap node on the middle of a face is a node the rope hangs from with no
@@ -501,7 +508,7 @@ export function snapToCorner(
   obj: CollisionObject2D,
   world: Vec2,
 ): { point: Vec2; shapeIndex: number } {
-  const pieces = tieablePieces(obj);
+  const pieces = wrapPieces(obj);
   let best: { point: Vec2; shapeIndex: number } | null = null;
   let bestSq = Infinity;
   for (const { shape, index } of pieces) {

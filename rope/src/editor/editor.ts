@@ -550,13 +550,16 @@ const LAYER_TOOLS: Record<EdLayer, Tool[]> = {
 // Kinds a chain may be tied to. An area is a region, not a body - nothing hangs
 // off a killzone or a current - so the chain tool passes straight through one.
 const CHAINABLE_KINDS: BodyKind[] = ["static", "rigid"];
-// A piece the rope passes through (the `chain` box unticked) cannot hold
-// a chain either: the loader lands an anchor authored on one on the nearest
-// piece the rope CAN hold (`tieablePieces` in level/chains.ts), so the editor
-// offers only what the level will actually build - which for a wheel is its
-// hub, not its rim.
-const chainable = (b: EdItem): boolean =>
-  b.object === "collision" && CHAINABLE_KINDS.includes(propsOf(b).kind) && (b.mask & LAYER_ROPE) !== 0;
+// A piece a chain END, a tie point or a vine may be tied to: any piece of such
+// a body, one the rope passes through (the `chain` box unticked) included. Being
+// tied to a piece and bending around it are two questions: a chain tied to a
+// piece it passes through simply never wraps it, as the loader builds it
+// (`tieToSurface` in level/chains.ts) - a ring hung under a platform that no
+// chain may wind round (StaticBody2D25 on BALL).
+const chainable = (b: EdItem): boolean => b.object === "collision" && CHAINABLE_KINDS.includes(propsOf(b).kind);
+// A piece a chain WRAP POINT may go on: one the rope bends around, since a wrap
+// point is a corner the chain turns at (`wrapPieces` in level/chains.ts).
+const wrapHost = (b: EdItem): boolean => chainable(b) && (b.mask & LAYER_ROPE) !== 0;
 
 // What the inspector says when nothing is selected: what the active layer is
 // for, and how to put something on it.
@@ -10404,8 +10407,8 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
   // The chain's wrap points, one row each in route order - which body each is
   // on, by its body number (`bodyIndexOf`), and a way to take it out of the route again -
   // and a button that adds one without the drag: at the midpoint of the
-  // chain's longest span, on the nearest corner of whatever chainable piece is
-  // closest, for a route whose spans are too short or too buried to Shift-drag.
+  // chain's longest span, on the nearest corner of whatever piece the chain can bend
+  // around is closest, for a route whose spans are too short or too buried to Shift-drag.
   function addWrapPointRows(g: HTMLElement, c: EdChain): void {
     const vias = chainViaItems(model, c);
     vias.forEach((v, i) => {
@@ -10434,7 +10437,7 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
   // Put a wrap point on `host` at (the corner nearest) `world`, in the route
   // after span `index` - between the two points that span ran between.
   function addWrapPoint(c: EdChain, index: number, host: EdItem, world: Vec2): void {
-    if (!chainable(host)) return;
+    if (!wrapHost(host)) return;
     beginAction();
     const v = newAnchorOn(host, world, nearestCornerLocal);
     model.items.push(v);
@@ -10446,8 +10449,8 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
   }
 
   // The button's version of the drag: the longest span's midpoint, on the
-  // piece under it, or failing that on the chainable piece whose nearest corner
-  // is closest - which is where a wrap point pulled out there would land.
+  // piece under it, or failing that on the piece the chain can bend around whose
+  // nearest corner is closest - which is where a wrap point pulled out there would land.
   function addWrapPointAuto(c: EdChain): void {
     const path = chainPath(model, c);
     if (!path) return;
@@ -10461,11 +10464,11 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
       }
     }
     const mid = path[index]!.add(path[index + 1]!).mul(0.5);
-    let host = topmostAt(mid, (b) => chainable(b));
+    let host = topmostAt(mid, wrapHost);
     if (!host) {
       let bestD = Infinity;
       for (const it of model.items) {
-        if (!chainable(it)) continue;
+        if (!wrapHost(it)) continue;
         const d = toWorld(it, nearestCornerLocal(it, mid)).distanceTo(mid);
         if (d < bestD) {
           bestD = d;
@@ -13011,7 +13014,7 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
   // and a plain click on the right post.
   function finishOrTieChainDraw(tie: boolean): void {
     if (!drag || drag.mode !== "chainDraw") return;
-    const to = topmostAt(drag.cursor, (b) => chainable(b));
+    const to = tieHostAt(drag.cursor);
     if (tie && to) {
       drag.knots.push({ item: to, local: nearestSurfaceLocal(to, drag.cursor) });
       return;
@@ -13154,19 +13157,26 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
     }
   }
 
-  // The shape an anchor slides along: the first collision object in its body,
-  // which is what a chain is bolted to. A body with none cannot hold a chain at
-  // all (`chainable`), so this is null only for a body taken apart under it.
-  //
-  // The first piece the rope can hold, where the body has one (a wheel's hub
-  // rather than its rim - see `chainable`), else its first piece at all.
-  const anchorHost = (a: EdItem): EdItem | null => {
-    const members = bodyMembers(model.items, a.unit);
-    return (
-      members.find((m) => m.object === "collision" && (m.mask & LAYER_ROPE) !== 0) ??
-      members.find((m) => m.object === "collision") ??
-      null
-    );
+  // The piece of the body anchor `a` is on that it stays on when a drag over
+  // nothing gives it no other: of the pieces `accept` takes (`chainable` for an
+  // end, `wrapHost` for a wrap point, all of them where the body has none it
+  // takes), the one whose surface is nearest the anchor - the loader's own rule
+  // (`tieToSurface` / `snapToCorner` in level/chains.ts), so the editor shows
+  // the end where the level will build it. Null only for a body taken apart
+  // under it.
+  const anchorHost = (a: EdItem, accept: (b: EdItem) => boolean): EdItem | null => {
+    const pieces = bodyMembers(model.items, a.unit).filter((m) => m.object === "collision");
+    const taken = pieces.filter(accept);
+    let best: EdItem | null = null;
+    let bestD = Infinity;
+    for (const it of taken.length > 0 ? taken : pieces) {
+      const d = toWorld(it, nearestSurfaceLocal(it, a.pos)).distanceTo(a.pos);
+      if (d < bestD) {
+        bestD = d;
+        best = it;
+      }
+    }
+    return best;
   };
 
   // Lands anchor `a` on `host`'s body at `at(host)` (in its frame), the one
@@ -13179,8 +13189,8 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
   // the new body but parented to the old one, which the game then snapped back
   // onto the old body's surface (Vine16 on BALL, 2026-12-02). A body the tree
   // will not take it under keeps it where it was.
-  const landAnchor = (a: EdItem, host: EdItem, at: (on: EdItem) => Vec2): void => {
-    const onto = host.unit !== a.unit && moveNode(model, a.node, host.unit, undefined) !== null ? anchorHost(a) : host;
+  const landAnchor = (a: EdItem, host: EdItem, at: (on: EdItem) => Vec2, accept: (b: EdItem) => boolean): void => {
+    const onto = host.unit !== a.unit && moveNode(model, a.node, host.unit, undefined) !== null ? anchorHost(a, accept) : host;
     if (!onto) return;
     a.rot = onto.rot;
     a.pos = toWorld(onto, at(onto));
@@ -15244,7 +15254,7 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
     // anywhere else does nothing rather than dropping a chain with one end in
     // mid-air.
     if (drawTool === "chain") {
-      const from = topmostAt(world, (b) => chainable(b));
+      const from = tieHostAt(world);
       if (from) {
         // The anchor lands on the body's surface, not where the pointer happens
         // to be inside it (see `nearestSurfaceLocal`).
@@ -15256,7 +15266,7 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
     // drag that pulls a LENGTH out instead of reaching for a second body. A
     // vine has one end, so there is nowhere else for the gesture to go.
     if (drawTool === "vine") {
-      const from = topmostAt(world, (b) => chainable(b));
+      const from = tieHostAt(world);
       if (from) {
         drag = { mode: "vineDraw", from, local: nearestSurfaceLocal(from, world), length: 0 };
       }
@@ -15759,6 +15769,16 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
   // still separated by the ordinary top-first rule.
   function topmostAt(world: Vec2, accept?: (b: EdItem) => boolean): EdItem | null {
     return bestHit(pickOrder().filter((b) => hitsItem(b, world) && (!accept || accept(b))));
+  }
+
+  // The piece under the pointer a chain end, a tie point or a vine is tied to.
+  // Where pieces overlap, one the rope bends around wins - a wheel's hub inside
+  // its rim - since the loader ties an end to the piece whose surface is
+  // nearest (`tieToSurface` in level/chains.ts), and that is the hub for an
+  // end placed on it; where the only piece is one the rope passes through, it
+  // is that piece (a ring under a platform no chain may wind round).
+  function tieHostAt(world: Vec2): EdItem | null {
+    return topmostAt(world, wrapHost) ?? topmostAt(world, chainable);
   }
 
   // The one this rule prefers out of a set of hits already in pick order. Split
@@ -16446,7 +16466,7 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
         // the draft line follows the pointer and the length is held at what the
         // drag started with, since dragging sideways toward an anchor is not a
         // statement about length.
-        drag.attach = e.shiftKey ? (topmostAt(world, (b) => chainable(b)) ?? null) : null;
+        drag.attach = e.shiftKey ? (tieHostAt(world) ?? null) : null;
         drag.vine.length = drag.attach
           ? drag.startLength
           : Math.max(minBerryVineLength(drag.vine.starberry, MIN_VINE_LENGTH), snap(world.y - top.y));
@@ -16458,13 +16478,13 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
         drag.cursor = world;
         // Shift over empty space arms the DETACH, resolved at release; over a
         // body the drag moves the second anchor exactly as a chain end moves.
-        const over = topmostAt(world, (b) => chainable(b));
+        const over = tieHostAt(world);
         drag.detach = e.shiftKey && !over;
         const anchor = drag.vine.anchor2 !== null ? anchorItem(model, drag.vine.anchor2) : null;
         if (!anchor) break;
-        const host = over ?? anchorHost(anchor);
+        const host = over ?? anchorHost(anchor, chainable);
         if (!host) break;
-        landAnchor(anchor, host, (on) => nearestSurfaceLocal(on, world));
+        landAnchor(anchor, host, (on) => nearestSurfaceLocal(on, world), chainable);
         markDirty();
         refreshFields();
         break;
@@ -16477,9 +16497,9 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
         // hanging from thin air.
         const anchor = anchorItem(model, drag.vine.anchor);
         if (!anchor) break;
-        const host = topmostAt(world, (b) => chainable(b)) ?? anchorHost(anchor);
+        const host = tieHostAt(world) ?? anchorHost(anchor, chainable);
         if (!host) break;
-        landAnchor(anchor, host, (on) => nearestSurfaceLocal(on, world));
+        landAnchor(anchor, host, (on) => nearestSurfaceLocal(on, world), chainable);
         markDirty();
         refreshFields();
         break;
@@ -16498,10 +16518,10 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
         // body the OTHER end already holds, or over nothing at all, it stays on
         // the body it has - a drag can never leave a chain tied to itself or to
         // nothing.
-        const over = topmostAt(world, (b) => chainable(b));
-        const host = over && over.unit !== other?.unit ? over : anchorHost(anchor);
+        const over = tieHostAt(world);
+        const host = over && over.unit !== other?.unit ? over : anchorHost(anchor, chainable);
         if (!host) break;
-        landAnchor(anchor, host, (on) => nearestSurfaceLocal(on, world));
+        landAnchor(anchor, host, (on) => nearestSurfaceLocal(on, world), chainable);
         markDirty();
         refreshFields();
         break;
@@ -16514,9 +16534,9 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
         // bend over the far corner of the beam it is bolted to. Over nothing it
         // stays on the body it has. It lands on a CORNER, since that is what a
         // wrap point is (see `nearestCornerLocal`).
-        const host = topmostAt(world, (b) => chainable(b)) ?? anchorHost(anchor);
+        const host = topmostAt(world, wrapHost) ?? anchorHost(anchor, wrapHost);
         if (!host) break;
-        landAnchor(anchor, host, (on) => nearestCornerLocal(on, world));
+        landAnchor(anchor, host, (on) => nearestCornerLocal(on, world), wrapHost);
         markDirty();
         refreshFields();
         break;
@@ -16672,7 +16692,7 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
     if (drag.mode === "chainWrapOut") {
       // A wrap point lands only on a body: released over empty space the
       // gesture is abandoned and the chain is exactly as it was.
-      const to = topmostAt(drag.cursor, (b) => chainable(b));
+      const to = topmostAt(drag.cursor, wrapHost);
       if (to) addWrapPoint(drag.chain, drag.index, to, drag.cursor);
     }
     const made = drag.mode === "draw" ? drag.made : null;
@@ -17041,7 +17061,7 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
   function chainDraftView(): { path: Vec2[]; to: Vec2; valid: boolean } | null {
     if (!drag || drag.mode !== "chainDraw") return null;
     const path = [toWorld(drag.from, drag.local), ...drag.knots.map((k) => toWorld(k.item, k.local))];
-    const to = topmostAt(drag.cursor, (b) => chainable(b));
+    const to = tieHostAt(drag.cursor);
     const valid =
       to !== null &&
       to.id !== drag.from.id &&
@@ -17057,7 +17077,7 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
     if (!drag || drag.mode !== "chainWrapOut") return null;
     const path = chainPath(model, drag.chain);
     if (!path) return null;
-    const to = topmostAt(drag.cursor, (b) => chainable(b));
+    const to = topmostAt(drag.cursor, wrapHost);
     const at = to ? toWorld(to, nearestCornerLocal(to, drag.cursor)) : drag.cursor;
     path.splice(drag.index + 1, 0, at);
     return { path, valid: to !== null };

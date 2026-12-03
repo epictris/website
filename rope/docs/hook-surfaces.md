@@ -32,12 +32,15 @@ Both hooks, because they reach a surface by different means - a raycast that des
 
 **`wrappable`** is the other per-shape rope flag, and the mirror of hook-proof: it is the `LAYER_ROPE` bit of the piece's collision mask (`CollisionObjectData.passes: ["chain"]`, and the retired `wrappable: false` that `normalizeLevelData` folds into it), which the engine already had for the ball's mounting loop - **solid, but not rope geometry**.
 It is one bit of the general mechanism rather than a flag of its own because "chains pass straight through this piece" is the same sentence the avatar and the hook get their own bits for - see [collision-layers](collision-layers.md), where the stool the rule was generalised for lives.
-Every rope path honours it in one place each: `wrappableSurfaces` drops the piece from the scan, the self-intersection resolvers decline it, `syncCoil` will not wind onto it, and a chain end authored on it is re-tied to the nearest piece of the body the rope *can* hold (`tieablePieces`).
+Every rope path honours it in one place each: `wrappableSurfaces` drops the piece from the scan, the self-intersection resolvers decline it, `syncCoil` will not wind onto it, and a wrap point authored on it goes on the nearest piece of the body the rope *can* bend around (`wrapPieces`).
+A chain **end**, a tie point or a vine is tied to it where it was put (`tieToSurface`), since being tied to a piece and bending around it are two questions: the rope leaves the piece straight and never wraps it.
+That is the second case it exists for, a ring hung under a platform that no chain may wind round but a chain hangs the platform from (StaticBody2D25 on BALL); until 2026-12-03 an end on a chain-through piece was moved to the nearest wrappable one, which put that chain 1.2 m away on the platform's top.
 The avatar stands on it, bodies collide with it and the hook still bites it.
 
 The case it exists for is the **treadwheel crane**: a wheel whose rim the player rolls and whose hub winds the chain, which must be one body so they turn together, with a chain that leaves the hub straight through the rim.
 A rope that starts inside a piece has no consistent wrap of it in any case - the straight span leaves the rim without bending, so there is nothing for the scan to hold - which is why the flag is per shape and not something the solver could infer.
-The editor authors it as the `chain` box of the **collides with** row beside `hook-proof` - unticked, since the row is stated positively - and draws the piece with the dotted edge a hook-only body wears; `chainable` refuses it as a chain host, and `anchorHost` prefers a wrappable sibling, so a chain dropped on the wheel lands on its hub.
+The editor authors it as the `chain` box of the **collides with** row beside `hook-proof` - unticked, since the row is stated positively - and draws the piece with the dotted edge a hook-only body wears; `chainable` takes it as a host for a chain end, a tie point or a vine, and `wrapHost` refuses it for a wrap point.
+Where pieces overlap under the pointer a wrappable one wins (`tieHostAt`), so a chain dropped on the hub of a wheel lands on the hub rather than on the rim around it; a drag over nothing keeps an anchor on the piece of its body nearest it (`anchorHost`), the loader's own rule.
 
 ## Hook-only bodies
 

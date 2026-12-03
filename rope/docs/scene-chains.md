@@ -139,7 +139,7 @@ An anchor's node id is preserved through a load and a save rather than minted fr
 
 (Hook-only scenery used to share the word as a `BodyKind`; it is the `passable` flag now, so an anchor is only ever a chain's tie point.)
 
-Both the editor and the loader push an anchor onto the **nearest point of the body's surface** first (`nearestOnOutline` / `nearestOnCircle`).
+Both the editor and the loader push an anchor onto the **nearest point of the body's surface** first (`nearestOnOutline` / `nearestOnCircle`), of whichever of its pieces is nearest, one the chain passes through included ([chain-through pieces](hook-surfaces.md#chain-through-pieces)): a chain tied to such a piece never wraps it.
 That is what a chain bolted to a body means, and it is load-bearing numerically: an anchor in a body's interior leaves the span starting *inside* that body, the wrap generator resolves that as a self-intersection, and the chain winds around its own anchor - a weight authored hanging at rest reached **31 m/s** that way, against 0 once the anchor is on the rim.
 The loader applies the same rule rather than trusting the file, so a hand-edited level cannot author the degenerate case either.
 
@@ -179,7 +179,7 @@ In the editor a wrap point is drawn as a **hollow ring** on the chain's route wh
 **Shift-drag** a selected chain to pull a new wrap point out of the span under the pointer and drop it on a body (over nothing the gesture is abandoned); its handle drags like an end's and lands on the nearest corner of whatever it is dropped on, an end's own body included; the chain panel lists them in route order with a `×` each and a `+ Wrap point` button for a route too short to drag from.
 Deleting a wrap point's body drops it from the route and keeps the chain (`pruneChains`); a copy that did not take the body along drops it the same way; `pruneAnchors` counts a wrap point as used.
 
-`cli contacts` `chain-wrap-point` is the crane: a two-piece pivot wheel (chain-through rim, winding hub), a beam with one authored corner, a stone box - the route builds as hub, both top corners, box; the box hangs plumb under the far corner; 4 rad of hub hauls it up by hub radius × angle; unwinding lowers it; the rim is never on the path; and a dead wrap point is skipped.
+`cli contacts` `chain-wrap-point` is the crane: a two-piece pivot wheel (chain-through rim, winding hub), a beam with one authored corner, a stone box - the route builds as hub, both top corners, box; the box hangs plumb under the far corner; 4 rad of hub hauls it up by hub radius × angle; unwinding lowers it; the rim is never on the path; an end authored on the rim is tied to the rim and never wraps it while wound; and a dead wrap point is skipped.
 `cli render3d` checks `via` and the rim's collision mask through the scale every load applies and through the editor round trip - the rim authored in the retired `wrappable: false` spelling, so the fold into `passes: ["chain"]` ([collision-layers](collision-layers.md)) is asserted on the one gate it runs in.
 
 ### The ring on a chain

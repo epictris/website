@@ -3166,17 +3166,20 @@ function caseChainOrder(): ContactResult {
 // the hub would have let it swing under the wheel - and hangs plumb under the
 // far corner. Winding the hub hauls it up by hub radius times angle, the
 // gearing the crane exists for, and the chain stays over the beam and within
-// tolerance throughout. And the piece flag: an anchor authored on the
-// chain-through rim is re-tied to the hub by the loader, while a rope solved
-// AGAINST the wheel wraps the rim when it is rope geometry and passes straight
-// through it when it is not - the one statement `wrappable` makes, checked
-// through the same scan the ball's chain uses. A wrap point naming an anchor
-// the level does not have is skipped and the chain keeps its ends.
+// tolerance throughout. And the piece flag: a rope solved AGAINST the wheel
+// wraps the rim when it is rope geometry and passes straight through it when it
+// is not - the one statement `wrappable` makes, checked through the same scan
+// the ball's chain uses. Being tied to a piece is not bending around it, so an
+// end authored ON the chain-through rim is tied to the rim where it was put
+// (until 2026-12-03 the loader moved it to the hub, which put a chain hung from
+// a ring under a platform 1.2 m away on the platform's top - StaticBody2D25 on
+// BALL), and the rim is still never a wrap on its path. A wrap point naming an
+// anchor the level does not have is skipped and the chain keeps its ends.
 // ---------------------------------------------------------------------------
 function caseChainWrapPoint(): ContactResult {
   const R = 1;
   const r = 0.25;
-  const level = (rimWrappable: boolean, via: number[]): RawLevelData => ({
+  const level = (rimWrappable: boolean, via: number[], endOnRim = false): RawLevelData => ({
     player: { x: -300, y: -50, radius: 8 },
     bodies: [
       {
@@ -3192,8 +3195,8 @@ function caseChainWrapPoint(): ContactResult {
             ...(rimWrappable ? {} : { wrappable: false }),
           },
           { type: "collision", shape: { kind: "circle", r: r / PX }, material: "stone" },
-          // Authored at the top of the RIM: the loader re-ties it to the hub.
-          { type: "anchor", id: 1, x: 0, y: -R / PX },
+          // At the top of the hub, or of the rim, the piece it is tied to.
+          { type: "anchor", id: 1, x: 0, y: -(endOnRim ? R : r) / PX },
         ],
       },
       {
@@ -3222,8 +3225,8 @@ function caseChainWrapPoint(): ContactResult {
     chains: [{ a: 1, b: 3, via }],
   });
 
-  const build = (rimWrappable: boolean, via: number[]) => {
-    const data = scaleLevelData(level(rimWrappable, via), PX);
+  const build = (rimWrappable: boolean, via: number[], endOnRim = false) => {
+    const data = scaleLevelData(level(rimWrappable, via, endOnRim), PX);
     const world = new World();
     const built = buildLevelBodies(world, data, () => {});
     const chains = buildSceneChains(data, built, world);
@@ -3305,6 +3308,23 @@ function caseChainWrapPoint(): ContactResult {
   const dead = build(false, [7, 2]);
   const skipped = dead.chain.rope.path().length === 4;
 
+  // The end tied ON the chain-through rim: on the rim, at the point authored,
+  // and wound by the rim's radius rather than the hub's - and the rim is never
+  // a wrap of its own chain, though the chain leaves it straight through it.
+  const onRimRig = build(false, [2], true);
+  const rimEnd = onRimRig.chain.rope.path()[0]!.contact;
+  const tiedToRim = rimEnd.obj === onRimRig.wheel && rimEnd.shapeIndex === 0 && near(rimEnd.globalPosition, 0, -R);
+  let rimWrapped = false;
+  for (let i = 0; i < 120; i++) {
+    onRimRig.wheel.angularVelocity = -2;
+    onRimRig.world.integrate(DT);
+    onRimRig.wheel.angularVelocity = -2;
+    syncSceneChains([onRimRig.chain], onRimRig.world);
+    const path = onRimRig.chain.rope.path();
+    if (path.slice(1).some((n) => n.contact.obj === onRimRig.wheel && n.contact.shapeIndex === 0)) rimWrapped = true;
+  }
+  const rimTie = tiedToRim && !rimWrapped;
+
   // A run of wrap points on ONE piece is one wrap of it: a pulley ringed with
   // seven points (an author being thorough) builds as two tangent nodes, both
   // over the top of it and turning the same way, with the chain leaving for
@@ -3338,7 +3358,7 @@ function caseChainWrapPoint(): ContactResult {
     onPulley[0]!.contact.globalPosition.x < onPulley[1]!.contact.globalPosition.x &&
     (onPulley[0] as RopeWrap).wrapDir === (onPulley[1] as RopeWrap).wrapDir;
 
-  const passed = routed && rimFlag && hangs && gearing && lowered && taut && !onRim && !offBeam && ignored && wrapped && skipped && ringed;
+  const passed = routed && rimFlag && hangs && gearing && lowered && taut && !onRim && !offBeam && ignored && wrapped && rimTie && skipped && ringed;
   return ok("chain-wrap-point — a chain routed over an authored corner holds, hauls by the hub's gearing, and ignores a chain-through piece", passed, [
     `${routed ? "ok  " : "BAD "} route builds hub → (2.8,-3.1) → (3.2,-3.1) → box, ${p0.length} nodes`,
     `${rimFlag ? "ok  " : "BAD "} rim reads chain-through, hub reads rope geometry`,
@@ -3350,6 +3370,7 @@ function caseChainWrapPoint(): ContactResult {
     `${!offBeam ? "ok  " : "BAD "} the chain stays over the beam throughout`,
     `${ignored ? "ok  " : "BAD "} a rope solved against the wheel passes through a chain-through rim`,
     `${wrapped ? "ok  " : "BAD "} ...and wraps a rim that is rope geometry`,
+    `${rimTie ? "ok  " : "BAD "} an end authored on the chain-through rim is tied to the rim (${tiedToRim ? "tied" : `shape ${rimEnd.shapeIndex} at (${rimEnd.globalPosition.x.toFixed(3)},${rimEnd.globalPosition.y.toFixed(3)})`}) and never wraps it while wound (${rimWrapped ? "wrapped" : "clear"})`,
     `${skipped ? "ok  " : "BAD "} a wrap point naming a missing anchor is skipped, chain kept (${dead.chain.rope.path().length} nodes)`,
     `${ringed ? "ok  " : "BAD "} seven wrap points round a pulley build as one wrap over its top (${onPulley.map((n) => `(${n.contact.globalPosition.x.toFixed(2)},${n.contact.globalPosition.y.toFixed(2)})`).join(" ")})`,
   ]);
