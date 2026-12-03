@@ -50,8 +50,9 @@
 // `1/M`, and J's balance holds by construction.
 //
 // Each row's new impulse is held in a box - a rope pulls and never pushes, the
-// friction is bounded both ways - which makes the block a small mixed linear
-// complementarity problem, solved by trying its cases (`solveBlock`).
+// friction is bounded both ways, the cuff's stop on the ring pushes and never
+// pulls - which makes the block a small mixed linear complementarity problem,
+// solved by trying its cases (`solveBlock`).
 //
 // J moves with the velocity the BIASED pass solved, before the relax pass
 // reads the rows, as the island moves its bodies after the biased pass.
@@ -139,6 +140,14 @@ interface BlockRow {
 // slack, soft while over and biased, rigid in the relax pass.
 function rowSoft(slack: number, h: number, soft: Softness, useBias: boolean): { bias: number; ms: number; s: number } {
   if (slack > 0) return { bias: slack / h, ms: 1, s: 0 };
+  return barSoft(slack, soft, useBias);
+}
+
+// ...and for a two-sided row, an equality: soft on its error either way while
+// biased, rigid in the relax pass. Never speculative: a two-sided row driven
+// to close its slack in a substep pushes the slack open as hard (see the cuff's
+// stop in `solveWithBall`).
+function barSoft(slack: number, soft: Softness, useBias: boolean): { bias: number; ms: number; s: number } {
   if (useBias) return { bias: soft.biasRate * slack, ms: soft.massScale, s: soft.impulseScale };
   return { bias: 0, ms: 1, s: 0 };
 }
@@ -158,6 +167,11 @@ export class ChainRingHold implements ChainRingBlock {
   // carried them.
   impulseA = 0;
   impulseB = 0;
+  // The cuff's stop's accumulated impulse, N·s, zero or less: the push the
+  // ball's chain carries where the cuff jams on the ring (`solveWithBall`).
+  // Part of the ball row's own accumulated impulse, which is the pull's and
+  // this summed.
+  impulseStop = 0;
   // Whether a sliding ring is at one of its stops this substep, and so held
   // there as a fixed one (`prepare`).
   private stopped = false;
@@ -432,13 +446,46 @@ export class ChainRingHold implements ChainRingBlock {
     const A = this.runOf(this.runA);
     const B = this.runOf(this.runB);
     const ropes: [Rope3, Rope3, Rope3] = [{ d: ball.dir, k: ball.w, e: ball.rate }, A.rope, B.rope];
-    const sb = rowSoft(ball.slack, h, soft, useBias);
-    // Wound up to the ring, the cuff is jammed on the ball's rim and the chain
-    // to it pushes as well as pulls, so the ring is carried at the cuff's reach
-    // rather than drawn onto a free span too short to have a direction
-    // (`BallRowAtRing.jammed`, `session-307f`).
+    // The cuff's stop: wound up to the ring, the cuff jams on it and the chain
+    // to it pushes, so the ring is carried at the cuff's reach rather than
+    // drawn onto a free span too short to have a direction (`session-307f`).
+    // It refuses closing past the reach and nothing else: a row of its own on
+    // the ball's chain's direction, pushing only, driven by its own gap -
+    // speculative while the cuff is short of the ring, soft inside it.
+    //
+    // Until 2026-12-03 the stop was the ball's row with its lower bound
+    // dropped, which kept the slack's speculative target: a ball swinging
+    // past the ring on a slack chain was an equality that opened the whole
+    // slack in one substep as a push - J thrown off at 78 m/s, run A 86 mm
+    // over, the hoist's platform launched (`session-173f` f81).
+    //
+    // Where the reach is at or past the chain's own length (`jamGap <=
+    // -slack`) the cuff would jam even at full length, so the chain stands at
+    // its length, pulling and pushing: ONE row, two-sided, soft on its error
+    // and never speculative. Two one-sided rows there asked opposite lengths
+    // - the chain a millimetre over, the cuff a few inside its reach - and no
+    // case of the block solved both (`session-307f` f170, `ring-unsolved`).
+    const bar = ball.jamGap !== null && ball.jamGap <= -ball.slack;
+    const sb = bar ? barSoft(ball.slack, soft, useBias) : rowSoft(ball.slack, h, soft, useBias);
+    const jam = ball.jamGap === null || bar ? null : rowSoft(ball.jamGap, h, soft, useBias);
+    // A push, so its constraint is the pull's mirrored: the bias negated, its
+    // soft scales as they are. The ball's row's accumulated impulse is the
+    // pull's and the stop's summed; without a stop the row carries it all.
+    const stop: BlockRow | null =
+      jam === null
+        ? null
+        : { coef: [1, 0, 0], bias: -jam.bias, ms: jam.ms, s: jam.s, impulse: this.impulseStop, lo: -Infinity, hi: 0, next: 0 };
     const rows: BlockRow[] = [
-      { coef: [1, 0, 0], bias: sb.bias, ms: sb.ms, s: sb.s, impulse: ball.impulse, lo: ball.jammed ? -Infinity : 0, hi: Infinity, next: 0 },
+      {
+        coef: [1, 0, 0],
+        bias: sb.bias,
+        ms: sb.ms,
+        s: sb.s,
+        impulse: stop !== null ? ball.impulse - this.impulseStop : ball.impulse,
+        lo: bar ? -Infinity : 0,
+        hi: Infinity,
+        next: 0,
+      },
     ];
     if (this.mode === "slide" && !this.stopped) {
       rows.push(...this.slideRows(A.rope, B.rope, A.slack + B.slack, h, soft, useBias));
@@ -450,6 +497,7 @@ export class ChainRingHold implements ChainRingBlock {
         { coef: [0, 0, 1], bias: sB.bias, ms: sB.ms, s: sB.s, impulse: this.impulseB, lo: 0, hi: Infinity, next: 0 },
       );
     }
+    if (stop !== null) rows.push(stop);
     // The drum's pull (`BallChainRow`'s motor impulse, solved with J standing
     // still) pulls on J as well, along the ball's chain: the runs carry it.
     const external = ball.dir.mul(ball.motor);
@@ -474,6 +522,9 @@ export class ChainRingHold implements ChainRingBlock {
       nextA += row.coef[1] * row.next;
       nextB += row.coef[2] * row.next;
     }
+    // Without a stop this pass its push is taken back off the ball with the
+    // rest of the row's change (`nextBall` has none of it).
+    this.impulseStop = stop !== null ? stop.next : 0;
     const appliedA = nextA - this.impulseA;
     const appliedB = nextB - this.impulseB;
     this.impulseA = nextA;
@@ -575,7 +626,14 @@ function solveBlock(
     rhs.push(-rate - ws);
   }
   // Every assignment: 0 free, 1 at the lower bound, 2 at the upper (finite
-  // bounds only: the ball's chain jammed on the rim has none below). Most free first, then by the assignment's own order.
+  // bounds only: the cuff's stop has none below). Most free first, then by
+  // the assignment's own order. Two rows on one constraint - the ball's
+  // chain's pull and the cuff's stop, at their own targets - are never free
+  // together: their matrix is singular, `solveSmall` would leave one at zero,
+  // and a free row's residual is not checked, so the case would pass while
+  // solving neither. Whichever of them holds, the other stands on its bound.
+  const twin = (i: number, j: number): boolean =>
+    rows[i]!.coef.every((c, r) => c === rows[j]!.coef[r]);
   const states: number[][] = [[]];
   for (let i = 0; i < n; i++) {
     const options = [0];
@@ -585,6 +643,11 @@ function solveBlock(
     for (const s of states) for (const o of options) next.push([...s, o]);
     states.splice(0, states.length, ...next);
   }
+  const apart = (state: number[]): boolean => {
+    for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) if (state[i] === 0 && state[j] === 0 && twin(i, j)) return false;
+    return true;
+  };
+  states.splice(0, states.length, ...states.filter(apart));
   states.sort((x, y) => x.filter((o) => o !== 0).length - y.filter((o) => o !== 0).length);
   const TOL = 1e-10;
   let best: { delta: number[]; worst: number } | null = null;

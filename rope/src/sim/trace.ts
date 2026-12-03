@@ -275,6 +275,9 @@ export interface RingDigest {
   vy: number;
   impulseA: number;
   impulseB: number;
+  // The cuff's stop's push (`ChainRingHold.impulseStop`); absent from bundles
+  // recorded before it was its own row (2026-12-03).
+  impulseStop?: number;
 }
 
 export interface WorldDigest {
@@ -543,6 +546,7 @@ export function worldDigestBall(level: BallLevel): WorldDigest {
       vy: v.y,
       impulseA: ring.impulseA,
       impulseB: ring.impulseB,
+      impulseStop: ring.impulseStop,
     };
   }
   // Only on a level with tracks (see `WorldDigest.carts`).
@@ -773,6 +777,9 @@ export function worldDigestDeltas(
     compareNumber(out, "ring.vy", o.vy, r.vy, tolerance);
     compareNumber(out, "ring.impulseA", o.impulseA, r.impulseA, tolerance);
     compareNumber(out, "ring.impulseB", o.impulseB, r.impulseB, tolerance);
+    if (o.impulseStop !== undefined && r.impulseStop !== undefined) {
+      compareNumber(out, "ring.impulseStop", o.impulseStop, r.impulseStop, tolerance);
+    }
   } else if ((recorded.ring === undefined) !== (replayed.ring === undefined)) {
     out.push({ name: "ring", recorded: null, replayed: null, delta: Infinity });
   }
@@ -2267,7 +2274,7 @@ export function checkBallInvariants(level: BallLevel): Violation[] {
       }
     }
     const v = ring.velocityNow;
-    if (![ring.at.x, ring.at.y, v.x, v.y, ring.impulseA, ring.impulseB].every(Number.isFinite)) {
+    if (![ring.at.x, ring.at.y, v.x, v.y, ring.impulseA, ring.impulseB, ring.impulseStop].every(Number.isFinite)) {
       out.push({ frame, kind: "ring-nan", detail: "the ring on a chain has non-finite state" });
     }
     if (ring.inconsistency > 0) {

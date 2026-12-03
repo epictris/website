@@ -1658,7 +1658,7 @@ export class BallChainRow implements IslandRow, IslandUnit {
         h,
         soft,
         useBias,
-        jammed: (this.rope.leavingSpanLength(this.ball) ?? Infinity) <= BallChainRow.WOUND_TIGHT,
+        jamGap: this.ringJamGap(),
       });
       applied = next - this.impulse;
       this.impulse = next;
@@ -1687,6 +1687,16 @@ export class BallChainRow implements IslandRow, IslandUnit {
       this.walkHeld = this.heldCreep;
     }
     else this.frameImpulse += this.impulse + this.motorImpulse;
+  }
+
+  // How much closer the ball may come to a ring on a chain before the cuff
+  // jams on it (`BallRowAtRing.jamGap`): the free span leaving the ball less
+  // the cuff's reach, where that span runs straight to the ring.
+  private ringJamGap(): number | null {
+    const path = this.rope.path();
+    if (path.length < 2 || path[path.length - 2]!.contact.obj !== this.ball) return null;
+    const free = this.rope.leavingSpanLength(this.ball);
+    return free === null ? null : free - BallChainRow.WOUND_TIGHT;
   }
 
   // The pull the substeps ended on, summed over the frame (see `frameTension`).

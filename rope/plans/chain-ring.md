@@ -68,6 +68,7 @@ The impulses go to the far-side bodies through each row's own terms (`applyTerm`
 The ring's block takes the ball's row as one of its rows (`BallRowAtRing`): its slack, rate and response as the row reads them with J standing still - J's own term adds nothing to either, being on a static frame - and the direction moving J shortens it.
 The drum's motor impulse is solved by the row as before, with J standing still, and enters the block as an impulse on J the runs must carry.
 Everything else the row does before its solve (the take-up, the lease, the jam, `room`) reads the ball's side of the path and is unchanged.
+The cuff's stop where it jams on the ring is a further row of the block, pushing only and driven by its own gap, or the ball's row made two-sided where the reach is past the chain's length; [scene-chains](../docs/scene-chains.md#the-ring-on-a-chain) has it and the two drafts that failed (`session-173f`, `session-307f`).
 
 ### Sliding
 

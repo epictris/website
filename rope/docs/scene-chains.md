@@ -198,6 +198,16 @@ The hook strikes a chain through a sweep of its own (`BallHook.sweepChains`, a 5
 Letting go mends the chain: one rope again, its row warm-started at the smaller run's tension.
 
 A sliding ring is solved in the same block: the two runs' sum held at the chain's length and their difference - the friction - bounded by the rail's Coulomb cone, a mixed complementarity problem of three; it stops a cuff's reach short of either anchor.
+
+**The cuff's stop on the ring** is a row of its own in the block (since 2026-12-03).
+Wound up to the ring, the cuff jams on it and the chain to it pushes as well as pulls, so the ring is carried at the cuff's reach (`session-307f`).
+The stop is the ball's chain's direction again, pushing only (`impulseStop`, at most zero), driven by its own gap: the free span from the ball to J less the cuff's reach (`BallRowAtRing.jamGap`), speculative while the cuff is short of the ring and soft inside it, and absent when a wrap stands between the ball and J.
+It refuses closing past the reach and nothing else.
+Where the reach is at or past the chain's own length (`jamGap <= -slack`) the cuff would jam even at full length, and the ball's chain is then one two-sided row at its length, soft on its error and never speculative (`barSoft`).
+The block never tries the pull and the stop both free: they are one constraint at two targets, and that case's matrix is singular.
+Two drafts failed.
+The first was the ball's row with its lower bound dropped: it kept the slack's speculative target, so a ball swinging past the ring on a chain 10.5 cm slack, its free span dipping a millimetre inside the reach, was an equality that opened the whole slack in one substep as a push - J thrown off at 78 m/s, run A 86 mm over its length, then 1166 and 1993 N·s through the runs, the hoist's platform launched at 7 m/s and the ball spun to 103 rad/s (`session-173f` f81, `ring-run-over-length` and `contact-through-piece` red on it).
+The second drove the stop to the reach wherever it applied: wound up, the chain stood a millimetre over its length while the cuff was a few inside its reach, the two rows asked opposite lengths, and no case solved both (`session-307f` f170, `ring-unsolved` on 98 frames).
 `look: "rope"` draws the chain as a rope vine is drawn (`SceneChain.ropeCord`), the cuff at the ring facing the chain as a vine ring's does (`ringEnd`).
 Both renderers draw every authored chain along its **drape** (`SceneChain.renderPath`, `classes/sceneChainDrape.ts`): a visual-only rope of the chain's length pinned where the sim holds it - anchors, wrap points and the ring - so a chain with slack sags rather than hanging as a straight line, and a V the ring lets go of falls back rather than jumping straight. One-way and cheap: no step at all for a sleeping chain at rest.
 

@@ -54,9 +54,13 @@ export interface BallRowAtRing {
   h: number;
   soft: Softness;
   useBias: boolean;
-  // The ball wound up to the ring, its free span within the cuff's reach: the
-  // cuff is jammed on the rim and the chain to it pushes as well as pulls.
-  jammed?: boolean;
+  // How much closer the ball may come to the ring before the cuff jams on
+  // it, metres: the ball's free span to J less the cuff's reach, negative
+  // inside it. Null when the span leaving the ball does not end at J (a wrap
+  // between them), where nothing of the cuff meets the ring. The block holds
+  // the ball's chain from closing by more than this - a push, its own row
+  // (see `ChainRingHold.solveWithBall`).
+  jamGap: number | null;
 }
 
 // What the ball's chain row needs of the hold (`level/chainRing.ts`).
