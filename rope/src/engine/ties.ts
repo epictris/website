@@ -675,6 +675,9 @@ export class TieSolver {
   // as it hauls the ball, and soft they sank the same way - a 294 kg anchor
   // 53 mm into a static, recovering 6 mm a frame (`session-726f` f194).
   hardHolders: readonly RigidBody2D[] = [];
+  // Those of them the ball's own chain runs over, whose contacts with the ball
+  // are squeezed (`ContactRow.squeezed`).
+  squeezeHolders: readonly RigidBody2D[] = [];
   // The impulse the ball's chain is pressing it into a face with, along that
   // face's normal, this substep: friction is funded by the face's load LESS
   // this. The haul of a winding chain slides the ball along whatever it is
@@ -957,8 +960,8 @@ export class TieSolver {
       const row = new ContactRow(c, pairFriction(c), hard, press, c.a === this.hardBody, gravity);
       row.squeezed =
         this.hardBody !== null &&
-        ((c.a === this.hardBody && this.hardHolders.includes(c.b as RigidBody2D)) ||
-          (c.b === this.hardBody && this.hardHolders.includes(c.a)));
+        ((c.a === this.hardBody && this.squeezeHolders.includes(c.b as RigidBody2D)) ||
+          (c.b === this.hardBody && this.squeezeHolders.includes(c.a)));
       const cached = this.contactCache.get(row.key);
       if (cached) {
         row.n = cached.n;
@@ -1039,6 +1042,9 @@ export class TieSolver {
     for (const body of bodies) if (body.spinMotorActive) motors.push(body);
     const tieSoft = softness(Math.min(TieTuning.hertz, 0.25 / h), TieTuning.damping, h);
     const contactSoft = softness(Math.min(CONTACT_HERTZ, 0.25 / h), CONTACT_DAMPING, h);
+    // A squeezed contact (`ContactRow.squeezed`): the chain row's stiffness,
+    // the contacts' damping.
+    const squeezeSoft = softness(Math.min(TieTuning.hertz, 0.25 / h), CONTACT_DAMPING, h);
 
     for (const row of rows) row.beginFrame(dt, contacts);
     // Once a frame, before anything is measured, as the chain phase damps its
@@ -1121,7 +1127,7 @@ export class TieSolver {
       solveRows(rows, h, tieSoft, true, s % 2 === 1);
       for (let i = 0; i < contactRows.length; i++) {
         const row = contactRows[i]!;
-        if (row.live) solveContact(row, h, row.hard ? RIGID : row.squeezed ? tieSoft : contactSoft, !row.hard);
+        if (row.live) solveContact(row, h, row.hard ? RIGID : row.squeezed ? squeezeSoft : contactSoft, !row.hard);
       }
       for (let i = 0; i < bodies.length; i++) {
         const body = bodies[i]!;

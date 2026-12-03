@@ -2525,7 +2525,18 @@ export class World {
   // several times over. The gather emits a pair's points contiguously, so the run
   // is found by walking the list - never by grouping it into a map, which would
   // put a map's ordering into a sequence of position writes.
+  //
+  // Each pair's depth is read net of what this pass has already moved the two
+  // bodies along its normal. The depths are gathered before any push, and a
+  // body touching on several of its shapes at once is moved whole by each:
+  // read stale, a 120 kg cart standing on eight wheels 2.7 mm into the ground
+  // was pushed out eight times over, 2.1 cm into the air, fell back onto its
+  // wheels over three frames and was pushed out again, for ever - never at
+  // rest, so never asleep (`cli sleep` arena, BALL's cart #66).
   private separatePairs(constraints: ContactConstraint[]): void {
+    // What this pass has moved each body by so far, looked up by id only.
+    const moved = new Map<number, Vec2>();
+    const movedOf = (body: PhysicsBody2D): Vec2 => moved.get(body.id) ?? Vec2.ZERO;
     for (let i = 0; i < constraints.length; ) {
       const head = constraints[i]!;
       let deepest = head;
@@ -2557,14 +2568,22 @@ export class World {
       // A speculative contact is not overlapping, so there is nothing to push
       // out of - pushing along a negative depth would drag the pair together.
       if (total <= 0 || deepest.depth <= 0) continue;
-      const lambda = deepest.depth / total;
+      const depth = deepest.depth - movedOf(deepest.a).sub(movedOf(deepest.b)).dot(deepest.normal);
+      if (depth <= 0) continue;
+      const lambda = depth / total;
       const push = deepest.normal.mul(lambda);
+      const fromA = deepest.a.globalPosition;
       if (trackA !== null) {
         deepest.a.globalPosition = deepest.a.globalPosition.add(trackShift(trackA, deepest.normal, lambda));
       } else deepest.a.globalPosition = deepest.a.globalPosition.add(push.mul(invMassA));
-      if (bRigid && trackB !== null) {
-        bRigid.globalPosition = bRigid.globalPosition.add(trackShift(trackB, deepest.normal.neg(), lambda));
-      } else if (bRigid) bRigid.globalPosition = bRigid.globalPosition.sub(push.mul(invMassB));
+      moved.set(deepest.a.id, movedOf(deepest.a).add(deepest.a.globalPosition.sub(fromA)));
+      if (bRigid) {
+        const fromB = bRigid.globalPosition;
+        if (trackB !== null) {
+          bRigid.globalPosition = bRigid.globalPosition.add(trackShift(trackB, deepest.normal.neg(), lambda));
+        } else bRigid.globalPosition = bRigid.globalPosition.sub(push.mul(invMassB));
+        moved.set(bRigid.id, movedOf(bRigid).add(bRigid.globalPosition.sub(fromB)));
+      }
     }
   }
 

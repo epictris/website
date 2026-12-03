@@ -631,6 +631,7 @@ export class BallLevel {
     this.world.ties.ballRow = null;
     this.world.ties.hardBody = null;
     this.world.ties.hardHolders = [];
+    this.world.ties.squeezeHolders = [];
     this.world.ties.chainPress = null;
     this.world.ties.tipBody = null;
     this.world.ties.tipPress = null;
@@ -675,6 +676,11 @@ export class BallLevel {
     this.world.ties.ballRow = row;
     this.world.ties.hardBody = this.ball;
     this.world.ties.hardHolders = row.bodies.filter((body) => body !== this.ball);
+    // The holders the ball's own chain runs over, which it squeezes against
+    // the ball (`ContactRow.squeezed`): not the bodies of a ring's hold, which
+    // hang on the authored chain past the ring.
+    const onPath = new Set(chain.path().map((n) => n.contact.obj));
+    this.world.ties.squeezeHolders = this.world.ties.hardHolders.filter((body) => onPath.has(body));
     this.world.ties.chainPress = (normal) => row.pressInto(normal);
     if (row.dangling) {
       this.world.ties.tipBody = this.ball.chainTip;

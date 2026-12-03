@@ -1690,10 +1690,19 @@ function caseRideWrapSweep(): BeltResult {
     rot: 0,
     objects: [{ type: "collision", shape: { kind: "rect", w: 1, h: 1 } }],
   };
-  const run = (sweep: boolean): { rig: RideRig; caught: Vec2 | null; heldFor: number } => {
+  // The post's centre, in metres, for the crossing read below.
+  const postAt = new Vec2(post.x / 100, post.y / 100);
+  const run = (sweep: boolean): { rig: RideRig; caught: Vec2 | null; heldFor: number; crossedAt: number | null } => {
     const rig = new RideRig(underBelt(600, [post]));
     let caught: Vec2 | null = null;
     let heldFor = 0;
+    // The first frame the post's centre stood on the other side of a span
+    // that lies across it from the frame before: the chain went through it.
+    // The tunnel monitor reads the same crossing by the post's corners past a
+    // 2 cm tolerance, which a 1 cm post crossed by a frame's sample 2.1 cm
+    // beyond it never reaches.
+    let crossedAt: number | null = null;
+    let side = 0;
     for (let f = 0; f < 20; f++) {
       if (!sweep && rig.level.ball.chain) rig.level.ball.chain.continuous = false;
       rig.step(rig.aim(THROW_UP));
@@ -1702,8 +1711,18 @@ function caseRideWrapSweep(): BeltResult {
         caught ??= onPost.contact.globalPosition;
         heldFor++;
       }
+      let now = 0;
+      const nodes = rig.level.ball.chain?.path() ?? [];
+      for (let i = 0; i < nodes.length - 1 && !onPost; i++) {
+        const a = nodes[i]!.contact.globalPosition;
+        const d = nodes[i + 1]!.contact.globalPosition.sub(a);
+        const u = d.lengthSquared() > 0 ? postAt.sub(a).dot(d) / d.lengthSquared() : -1;
+        if (u >= 0 && u <= 1) now = Math.sign(postAt.sub(a).cross(d));
+      }
+      if (side !== 0 && now !== 0 && now !== side) crossedAt ??= f;
+      side = now;
     }
-    return { rig, caught, heldFor };
+    return { rig, caught, heldFor, crossedAt };
   };
   const on = run(true);
   c.check(
@@ -1716,7 +1735,10 @@ function caseRideWrapSweep(): BeltResult {
   c.check(`...and nothing went through anything (${on.rig.violationSummary()})`, on.rig.violations.length === 0);
   const off = run(false);
   const tunnel = off.rig.violations.find((v) => v.kind === "chain-tunnel");
-  c.check(`with the sweep off the same carry goes through the post (${tunnel ? `chain-tunnel f${tunnel.frame}` : "not reported"})`, tunnel !== undefined);
+  c.check(
+    `with the sweep off the same carry goes through the post (${tunnel ? `chain-tunnel f${tunnel.frame}` : "no tunnel reported"}, crossed ${off.crossedAt === null ? "never" : `f${off.crossedAt}`}, caught ${off.caught ? "yes" : "never"})`,
+    (tunnel !== undefined || off.crossedAt !== null) && off.caught === null,
+  );
   return c.done("ride-wrap-sweep - the sweep sees the carry, and catches a post it carries the chain across");
 }
 
@@ -1754,6 +1776,14 @@ function caseRideWinch(): BeltResult {
     let frames = 0;
     const length = chain.maxRopeLength;
     let paidOut = 0;
+    // The hanging length is the path, and the path carries the soft row's
+    // stretch as well as the chain: as the spin motor takes up the load the
+    // pull grows and the row stands a few micrometres further over its length
+    // (6 um on the first frame of the wind here, the drum's power still low
+    // on a small lag, `aimPowerShare`). What may not rise is the chain the drum
+    // gives back, which is the hanging length's rise past the over-length's:
+    // with the length fixed (`paidOut`) that difference is the coil unwinding.
+    let lastOver = chain.getCurrentLength() - chain.maxRopeLength;
     for (; frames < 200 && last > 0.2; frames++) {
       const bearing = from + (2 * Math.PI * (frames + 1)) / scene.whirl;
       // Taut going into the frame: a slack chain's hanging length is only
@@ -1761,8 +1791,10 @@ function caseRideWinch(): BeltResult {
       const taut = chain.getCurrentLength() >= chain.maxRopeLength - 1e-3;
       rig.step(rig.level.ball.globalPosition.add(new Vec2(Math.cos(bearing), Math.sin(bearing))));
       const now = chain.hangingLength();
-      if (taut) rise = Math.max(rise, now - last);
+      const over = chain.getCurrentLength() - chain.maxRopeLength;
+      if (taut) rise = Math.max(rise, now - last - Math.max(0, over - lastOver));
       last = now;
+      lastOver = over;
       paidOut = Math.max(paidOut, chain.maxRopeLength - length);
       lease = Math.max(lease, chain.blockedSlack);
       if (chain.blockedByGeometry) blocked++;
@@ -1771,7 +1803,7 @@ function caseRideWinch(): BeltResult {
     c.check(`${scene.name}: still riding throughout`, rig.ride !== null && rig.level.ball.chain === chain);
     c.check(`${scene.name}: winding hauls the ball in (${start.toFixed(3)} m -> ${last.toFixed(3)} m in ${frames} frames)`, last <= 0.2);
     c.check(
-      `${scene.name}: ...no chain paid out (${(paidOut * 1000).toFixed(4)} mm) and the hanging length only ever shrinking while taut (largest rise ${(rise * 1000).toFixed(4)} mm)`,
+      `${scene.name}: ...no chain paid out (${(paidOut * 1000).toFixed(4)} mm) and the hanging length never rising while taut past the row's stretch (largest rise ${(rise * 1000).toFixed(4)} mm)`,
       paidOut === 0 && rise <= 1e-6,
     );
     c.check(

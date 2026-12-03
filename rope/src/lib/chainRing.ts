@@ -54,6 +54,9 @@ export interface BallRowAtRing {
   h: number;
   soft: Softness;
   useBias: boolean;
+  // The ball wound up to the ring, its free span within the cuff's reach: the
+  // cuff is jammed on the rim and the chain to it pushes as well as pulls.
+  jammed?: boolean;
 }
 
 // What the ball's chain row needs of the hold (`level/chainRing.ts`).

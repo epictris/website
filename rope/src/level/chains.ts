@@ -1629,6 +1629,7 @@ export class BallChainRow implements IslandRow, IslandUnit {
         h,
         soft,
         useBias,
+        jammed: (this.rope.leavingSpanLength(this.ball) ?? Infinity) <= BallChainRow.WOUND_TIGHT,
       });
       applied = next - this.impulse;
       this.impulse = next;

@@ -433,8 +433,12 @@ export class ChainRingHold implements ChainRingBlock {
     const B = this.runOf(this.runB);
     const ropes: [Rope3, Rope3, Rope3] = [{ d: ball.dir, k: ball.w, e: ball.rate }, A.rope, B.rope];
     const sb = rowSoft(ball.slack, h, soft, useBias);
+    // Wound up to the ring, the cuff is jammed on the ball's rim and the chain
+    // to it pushes as well as pulls, so the ring is carried at the cuff's reach
+    // rather than drawn onto a free span too short to have a direction
+    // (`BallRowAtRing.jammed`, `session-307f`).
     const rows: BlockRow[] = [
-      { coef: [1, 0, 0], bias: sb.bias, ms: sb.ms, s: sb.s, impulse: ball.impulse, lo: 0, hi: Infinity, next: 0 },
+      { coef: [1, 0, 0], bias: sb.bias, ms: sb.ms, s: sb.s, impulse: ball.impulse, lo: ball.jammed ? -Infinity : 0, hi: Infinity, next: 0 },
     ];
     if (this.mode === "slide" && !this.stopped) {
       rows.push(...this.slideRows(A.rope, B.rope, A.slack + B.slack, h, soft, useBias));
@@ -571,10 +575,12 @@ function solveBlock(
     rhs.push(-rate - ws);
   }
   // Every assignment: 0 free, 1 at the lower bound, 2 at the upper (finite
-  // bounds only). Most free first, then by the assignment's own order.
+  // bounds only: the ball's chain jammed on the rim has none below). Most free first, then by the assignment's own order.
   const states: number[][] = [[]];
   for (let i = 0; i < n; i++) {
-    const options = Number.isFinite(rows[i]!.hi) ? [0, 1, 2] : [0, 1];
+    const options = [0];
+    if (Number.isFinite(rows[i]!.lo)) options.push(1);
+    if (Number.isFinite(rows[i]!.hi)) options.push(2);
     const next: number[][] = [];
     for (const s of states) for (const o of options) next.push([...s, o]);
     states.splice(0, states.length, ...next);

@@ -24,7 +24,7 @@ import { RopeRod } from "../lib/rod";
 import { RopeEmbed } from "../lib/viscous";
 import { RopeRide } from "../lib/belt";
 import { ringEnd, RopeVineClamp, type VineLine } from "../lib/vineClamp";
-import type { RingableChain, RopeChainRing } from "../lib/chainRing";
+import { RopeChainRing, type RingableChain } from "../lib/chainRing";
 import type { FrameInput } from "../input/frameInput";
 import { Rope } from "./rope";
 import { SlackChain } from "./slackChain";
@@ -1224,6 +1224,24 @@ export class BallPlayer extends RigidBody2D {
       // The pawl's pitch, as turn: `PAWL_PITCH` of chain at the spool.
       this.spinRatchetBacklash =
         this.spinMotorRatchet !== 0 ? BallPlayer.PAWL_PITCH / Math.abs(spool) : 0;
+      // WOUND TIGHT ON A RING: a cuff threaded onto a vine's cord or an authored
+      // chain has no body to meet the ball with, so nothing in the solve stops
+      // the winding when the cuff reaches the rim - and its ring is a point the
+      // block moves to satisfy the ball's chain. Wound up to it, the free span
+      // was 4 mm long, its direction turned over as the ring crossed the coil's
+      // exit, the ring was flung back and forth at 5-13 m/s, and the coil wound
+      // on, the chain standing 14-18 cm over its length (`session-307f`
+      // f212-221). The cuff jams at its reach: from there the drum may not turn
+      // the winding way, which is the stop the kinematic drum's `room` was
+      // (`BallChainRow.WOUND_TIGHT`). Unwinding stays free.
+      const end = this.chain && this.chainAnchored ? this.chain.end : null;
+      if ((end instanceof RopeVineClamp || end instanceof RopeChainRing) && Math.abs(spool) > BallPlayer.STALL_MIN_SPOOL) {
+        const free = this.chain!.leavingSpanLength(this);
+        if (free !== null && free <= MANACLE_REACH) {
+          this.spinMotorRatchet = -Math.sign(spool);
+          this.spinRatchetBacklash = 0;
+        }
+      }
     } else {
       this.spinMotorTorque = 0;
       this.aimError = null;
