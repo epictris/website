@@ -240,6 +240,11 @@ export interface VineCord {
   // the solver. Live links divide the built rest length into equal intervals.
   readonly restLength?: number;
   readonly attachedAtBothEnds?: boolean;
+  // Drawn in the gameplay plane rather than set back where vines are
+  // (`VineLayer`): an authored chain drawn as rope (`SceneChain.ropeCord`),
+  // which is where the chain-look chains and the cuff threaded onto it are
+  // drawn, so the cuff closes round the rope and not 25 cm in front of it.
+  readonly atPlane?: boolean;
   // A berry vine's settings (`level/starberry.ts`), and where its berries are
   // this frame. A cord with settings and no poses (the editor's) is drawn
   // with its berries at rest.

@@ -128,6 +128,19 @@ export interface Scene3DLevel {
 // A host with no vines at all, so `sync` takes one list rather than a branch.
 const NO_VINES: readonly VineCord[] = [];
 
+// The cords the vine layer draws: the level's vines, and every authored chain
+// drawn as rope (`SceneChain.ropeCord`), which is drawn exactly as a rope vine
+// is. A level with no rope-look chain hands its vines straight over.
+function cordsOf(level: Scene3DLevel): readonly VineCord[] {
+  const vines = level.vines ?? NO_VINES;
+  let ropes: VineCord[] | null = null;
+  for (const chain of level.sceneChains) {
+    const cord = chain.ropeCord();
+    if (cord) (ropes ??= []).push(cord);
+  }
+  return ropes ? [...vines, ...ropes] : vines;
+}
+
 function drawnElsewhere(body: CollisionObject2D): boolean {
   return (
     body instanceof BallPlayer ||
@@ -627,7 +640,7 @@ export class Scene3D {
     if (this.editor) slot.lights.reserve(slot.root);
     // The vines' tubes, which their first sync builds: here, so that a level
     // prepared ahead of being shown (the editor's ▶ Test) has paid for them.
-    slot.vines.sync(level.vines ?? NO_VINES, 1, beltRenderTime(level.frame ?? 0, 1));
+    slot.vines.sync(cordsOf(level), 1, beltRenderTime(level.frame ?? 0, 1));
     this.applyShown(slot);
     return slot;
   }
@@ -1672,7 +1685,7 @@ export class Scene3D {
     // The ball's ring, when it is threaded on a vine, folds the leaves it
     // slides over (render3d/vineLeafFold.ts).
     const end = level.ball?.chain?.end;
-    slot.vines.sync(level.vines ?? NO_VINES, alpha, treadTime,
+    slot.vines.sync(cordsOf(level), alpha, treadTime,
       end instanceof RopeVineClamp ? { vine: end.vine, u: end.segment - 1 + end.fraction } : null);
     // A glass ball's respawn puts a fresh ball of the same kind in the level
     // (see `BallLevel.respawn`), which the visual already drawn simply follows

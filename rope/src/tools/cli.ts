@@ -2308,6 +2308,9 @@ switch (cmd) {
   case "rails":
     void cmdRails();
     break;
+  case "rings":
+    void cmdRings();
+    break;
   case "roots":
     void cmdRoots();
     break;
@@ -2343,7 +2346,7 @@ switch (cmd) {
     break;
   default:
     fail(
-      "usage: cli <play|record|replay|dump|query|scan|trace|settle|compare|continue|render|shot|chainpath|fork|bundles|pull|playtest|restamp|selftest|latch|transport|clicks|corners|tangents|decompose|dmath|nodes|contacts|spring|movers|vines|rails|belts|viscous|breaks|render3d|camera|assets|levels|finish|entry> [file] [options]",
+      "usage: cli <play|record|replay|dump|query|scan|trace|settle|compare|continue|render|shot|chainpath|fork|bundles|pull|playtest|restamp|selftest|latch|transport|clicks|corners|tangents|decompose|dmath|nodes|contacts|spring|movers|vines|rails|rings|belts|viscous|breaks|render3d|camera|assets|levels|finish|entry> [file] [options]",
     );
 }
 
@@ -2679,7 +2682,7 @@ async function cmdContacts(): Promise<void> {
     console.log(`  ${tag} ${r.name}`);
     for (const d of r.details) console.log(`        ${d}`);
     if (stale) {
-      console.log(`        this case is marked expectedFail but PASSED — delete the marker`);
+      console.log(`        this case is marked expectedFail but PASSED - delete the marker`);
     }
     if (bad) failed++;
     if (r.expectedFail && !r.passed) xfail++;
@@ -2693,6 +2696,27 @@ async function cmdContacts(): Promise<void> {
 // posts, the ball across and under them, and what a frame of it costs. Written
 // before the solver the bridge plan proposes, so most are expected-fail with
 // the number this tree measures (see `cli contacts` for the marker's rule).
+// The ball's cuff threaded onto an authored chain (`sim/chainRingCases.ts`).
+async function cmdRings(): Promise<void> {
+  const { runChainRingCases } = await import("../sim/chainRingCases");
+  const results = runChainRingCases();
+  let failed = 0;
+  let xfail = 0;
+  for (const r of results) {
+    const stale = r.passed && r.expectedFail;
+    const bad = stale || (!r.passed && !r.expectedFail);
+    const tag = stale ? "STALE" : r.expectedFail ? "XFAIL" : r.passed ? "PASS " : "FAIL ";
+    console.log(`  ${tag} ${r.name}`);
+    for (const d of r.details) console.log(`        ${d}`);
+    if (stale) console.log(`        this case is marked expectedFail but PASSED - delete the marker`);
+    if (bad) failed++;
+    if (r.expectedFail && !r.passed) xfail++;
+  }
+  const x = xfail > 0 ? ` (${xfail} expected-fail)` : "";
+  console.log(`[rings] ${results.length - failed}/${results.length} cases green${x}`);
+  process.exit(failed > 0 ? 1 : 0);
+}
+
 async function cmdBridges(): Promise<void> {
   const { runBridgeCases } = await import("../sim/bridgeCases");
   const results = runBridgeCases();
@@ -2705,7 +2729,7 @@ async function cmdBridges(): Promise<void> {
     console.log(`  ${tag} ${r.name}`);
     for (const d of r.details) console.log(`        ${d}`);
     if (stale) {
-      console.log(`        this case is marked expectedFail but PASSED — delete the marker`);
+      console.log(`        this case is marked expectedFail but PASSED - delete the marker`);
     }
     if (bad) failed++;
     if (r.expectedFail && !r.passed) xfail++;
@@ -2813,7 +2837,7 @@ async function cmdSpring(): Promise<void> {
     console.log(`  ${tag} ${r.name}`);
     for (const d of r.details) console.log(`        ${d}`);
     if (stale) {
-      console.log(`        this case is marked expectedFail but PASSED — delete the marker`);
+      console.log(`        this case is marked expectedFail but PASSED - delete the marker`);
     }
     if (bad) failed++;
     if (r.expectedFail && !r.passed) xfail++;
@@ -2891,7 +2915,7 @@ async function cmdVines(): Promise<void> {
     const tag = stale ? "STALE" : r.expectedFail ? "XFAIL" : r.passed ? "PASS " : "FAIL ";
     console.log(`  ${tag} ${r.name}`);
     for (const d of r.details) console.log(`        ${d}`);
-    if (stale) console.log(`        this case is marked expectedFail but PASSED — delete the marker`);
+    if (stale) console.log(`        this case is marked expectedFail but PASSED - delete the marker`);
     if (bad) failed++;
     if (r.expectedFail && !r.passed) xfail++;
   }
@@ -2952,7 +2976,7 @@ async function cmdRails(): Promise<void> {
     console.log(`  ${tag} ${r.name}`);
     for (const d of r.details) console.log(`        ${d}`);
     if (stale) {
-      console.log(`        this case is marked expectedFail but PASSED — delete the marker`);
+      console.log(`        this case is marked expectedFail but PASSED - delete the marker`);
     }
     if (bad) failed++;
     if (r.expectedFail && !r.passed) xfail++;
@@ -3023,7 +3047,7 @@ async function cmdViscous(): Promise<void> {
     console.log(`  ${tag} ${r.name}`);
     for (const d of r.details) console.log(`        ${d}`);
     if (stale) {
-      console.log(`        this case is marked expectedFail but PASSED — delete the marker`);
+      console.log(`        this case is marked expectedFail but PASSED - delete the marker`);
     }
     if (bad) failed++;
     if (r.expectedFail && !r.passed) xfail++;
@@ -3051,7 +3075,7 @@ async function cmdBreaks(): Promise<void> {
     console.log(`  ${tag} ${r.name}`);
     for (const d of r.details) console.log(`        ${d}`);
     if (stale) {
-      console.log(`        this case is marked expectedFail but PASSED — delete the marker`);
+      console.log(`        this case is marked expectedFail but PASSED - delete the marker`);
     }
     if (bad) failed++;
     if (r.expectedFail && !r.passed) xfail++;

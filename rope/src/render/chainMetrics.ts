@@ -123,6 +123,21 @@ export function chainLinkPitch(drawnPath: readonly Vec2[], length: number): numb
 // ball's shackled chain, whose pitch was chosen to fit exactly that many
 // (`ballChainLayout`), where flooring the quotient could lose the last one to
 // rounding.
+// An authored chain's links as ONE STRETCH, anchor to anchor: as many links as
+// the chain's own LENGTH holds, laid at whatever pitch fills the drawn
+// polyline exactly. Counted from the polyline instead, as `walkChain` counts
+// by default, the count followed the drape's length as it breathed - a chain
+// sagging a hair short of its length, then pulled back by a ring - and a link
+// popped in and out at the far end with the whole train re-laid, and the last
+// stretch before the far anchor drawn bare. The ball's chain is counted by its
+// length for the same reason (`SlackChain.linkCount`).
+export function sceneChainLinks(points: readonly Vec2[], length: number): { pitch: number; count: number } {
+  let total = 0;
+  for (let i = 0; i + 1 < points.length; i++) total += points[i]!.distanceTo(points[i + 1]!);
+  const count = Math.max(1, Math.round(length / CHAIN_LINK_LEN));
+  return { pitch: total > 0 ? total / count : CHAIN_LINK_LEN, count };
+}
+
 export function walkChain(
   points: readonly Vec2[],
   emit: (link: ChainLink) => void,

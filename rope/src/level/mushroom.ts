@@ -1,4 +1,5 @@
 import variants from './mushroomVariants.json';
+import { dmath } from '../engine/dmath';
 
 export interface MushroomParameters {
   width: number;
@@ -66,7 +67,7 @@ export function mushroomCapCentre(p: MushroomParameters, scale = 1): { x: number
 export function mushroomOutline(p: MushroomParameters, scale = 1) {
   const verts = Array.from({ length: 17 }, (_, i) => {
     const a = Math.PI * i / 16;
-    return { x: -Math.cos(a) * p.width * .5 * scale, y: -Math.sin(a) * p.capHeight * scale };
+    return { x: -dmath.cos(a) * p.width * .5 * scale, y: -dmath.sin(a) * p.capHeight * scale };
   });
   verts.push({ x: p.width * .42 * scale, y: .045 * scale }, { x: -p.width * .42 * scale, y: .045 * scale });
   return verts;

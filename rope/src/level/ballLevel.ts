@@ -46,6 +46,7 @@ import type { Rope } from "../classes/rope";
 import { RopeClamp } from "../lib/rail";
 import { RopeEmbed } from "../lib/viscous";
 import { RopeVineClamp } from "../lib/vineClamp";
+import { ChainRingHold, ringableChains } from "./chainRing";
 import {
   BallChainRow,
   buildSceneChains,
@@ -573,6 +574,7 @@ export class BallLevel {
     // Never a berry vine's: its cord is no target, and a berry is bitten like
     // any other moving body.
     this.ball.vineFor = (link) => this.vines.find((v) => !v.starberry && v.links.includes(link)) ?? null;
+    this.wireChainRings(this.ball);
     this.visualSource = { data, built };
 
     // A spawn that says so opens the level already on its anchor (see
@@ -679,6 +681,42 @@ export class BallLevel {
       this.world.ties.tipPress = (normal) => row.tipPressInto(normal);
     }
     this.ballRowActive = row;
+  }
+
+  // THE RING ON A CHAIN (`level/chainRing.ts`). A hook strikes only the chains
+  // that take a ring and are not already held, and a strike splits the chain
+  // there; `chainHold` is the hold, for exactly as long as the ball's chain
+  // ends in its ring.
+  private chainHold: ChainRingHold | null = null;
+
+  // The ring on a chain the ball hangs from, or null: for the digest and the
+  // invariants (`sim/trace.ts`).
+  get chainRing(): ChainRingHold | null {
+    return this.chainHold;
+  }
+
+  private wireChainRings(ball: BallPlayer): void {
+    ball.ringables = () => ringableChains(this.sceneChains);
+    ball.threadChain = (strung, cuff) => {
+      const chain = this.sceneChains.find((c) => c === strung);
+      if (!chain) return null;
+      this.releaseChainHold();
+      const hold = ChainRingHold.thread(chain, cuff);
+      this.chainHold = hold;
+      return hold?.end ?? null;
+    };
+  }
+
+  // Whatever let the ring go - the button, a reset, a new throw, a snap - the
+  // chain is mended the frame the ball's chain stops ending in it.
+  private syncChainHold(): void {
+    const hold = this.chainHold;
+    if (hold !== null && this.ball.chain?.end !== hold.end) this.releaseChainHold();
+  }
+
+  private releaseChainHold(): void {
+    this.chainHold?.release();
+    this.chainHold = null;
   }
 
   private untieBallRow(): void {
@@ -1495,6 +1533,7 @@ export class BallLevel {
     // `RopeRow.sync`), and the ball's chain is a row of the island it is
     // hooked to, if it is (see `syncBallRow`) - set before the world steps,
     // read inside it.
+    this.syncChainHold();
     for (const row of this.sceneRows()) row.sync(this.world.ties);
     this.syncBallRow(delta);
     this.world.integrate(delta);
@@ -1589,6 +1628,9 @@ export class BallLevel {
     // the hook. Strictly read-only against the sim (see SlackChain): it moves
     // no body, so every phase mark and invariant above is blind to it.
     this.ball.chainSlack?.step(this.bodies, delta, this.ball.hookInFlight === null);
+    // The authored chains' drapes, as the ball chain's, last and one-way
+    // (`SceneChainDrape`).
+    for (const chain of this.sceneChains) chain.stepDrape(delta);
 
     // Last: everything that could move a body this frame has.
     this.world.settleSleep();
@@ -1797,6 +1839,7 @@ export class BallLevel {
     ball.globalPosition = this.spawn.at;
     ball.spawnBody = (b) => this.spawnBody(b);
     ball.vineFor = old.vineFor;
+    this.wireChainRings(ball);
     this.world.add(ball);
     const at = this.bodies.indexOf(old);
     if (at >= 0) this.bodies[at] = ball;

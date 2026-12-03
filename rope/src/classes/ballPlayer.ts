@@ -24,6 +24,7 @@ import { RopeRod } from "../lib/rod";
 import { RopeEmbed } from "../lib/viscous";
 import { RopeRide } from "../lib/belt";
 import { ringEnd, RopeVineClamp, type VineLine } from "../lib/vineClamp";
+import type { RingableChain, RopeChainRing } from "../lib/chainRing";
 import type { FrameInput } from "../input/frameInput";
 import { Rope } from "./rope";
 import { SlackChain } from "./slackChain";
@@ -330,6 +331,11 @@ export class BallPlayer extends RigidBody2D {
   // biting the link (see `lib/vineClamp.ts`). Null - or a null answer - and
   // a link is bitten as any rigid body is.
   vineFor: ((link: VineLink) => VineLine | null) | null = null;
+  // The authored chains the cuff may thread onto, and the ring a strike on
+  // one becomes (`ChainRingHold.thread`), both set by the level: a chain's
+  // hold is the level's, since it splits the chain the level built.
+  ringables: (() => readonly RingableChain[]) | null = null;
+  threadChain: ((chain: RingableChain, cuff: Vec2) => RopeChainRing | null) | null = null;
   // Scene bodies for the current frame, set by BallLevel before hooks step, so
   // the hook's attach callback can regenerate the chain's wrap path (the hook
   // fires mid-integration, with no bodies list in hand).
@@ -1028,9 +1034,10 @@ export class BallPlayer extends RigidBody2D {
     return chainEndFacing(path, Vec2.RIGHT.rotated(hook.globalRotation));
   }
 
-  // The chain's end as a ring threaded onto something - a rail clamp or a
-  // vine clamp - or null for a bite, a dangling tip or a hook still in flight.
-  private get ringClamp(): RopeClamp | RopeRod | RopeVineClamp | null {
+  // The chain's end as a ring threaded onto something - a rail clamp, a rod,
+  // a vine clamp or an authored chain - or null for a bite, a dangling tip or
+  // a hook still in flight.
+  private get ringClamp(): RopeClamp | RopeRod | RopeVineClamp | RopeChainRing | null {
     const end = this.chain?.end;
     return end ? ringEnd(end) : null;
   }
@@ -1460,7 +1467,50 @@ export class BallPlayer extends RigidBody2D {
     // that still travels outward is still a throw, and one that comes back at
     // the player is not (`deploySpent`).
     hook.registerAttachmentCallback((body, point, struck) => this.onHookAttached(hook, body, point, struck));
+    this.wireThread(hook);
     this.wireDeploy(hook);
+  }
+
+  // A hook may thread onto the level's ringable chains, in flight or dangling.
+  private wireThread(hook: BallHook): void {
+    hook.ringables = () => this.ringables?.() ?? [];
+    hook.registerThreadCallback((chain, cuff) => this.onHookThreaded(hook, chain, cuff));
+  }
+
+  // The cuff has struck a chain it threads onto (`ChainData.ring`): the
+  // chain's end is a ring on it from here (`lib/chainRing.ts`), the chain is
+  // split there into two runs by the level's hold, and the ball hangs from
+  // the ring as from any anchor. Nothing is mounted: the ring is on a chain,
+  // which nothing collides with.
+  private onHookThreaded(hook: BallHook, strung: RingableChain, cuff: Vec2): void {
+    this.hookInFlight = null;
+    this.chainTip = null;
+    this.anchorFacingLocal = null;
+    this.anchorNormalLocal = null;
+    this.anchorBody = null;
+    this.anchorOnRail = false;
+    this.unmountCuff();
+    const chain = this.chain;
+    if (!chain) return;
+    const ring = this.threadChain?.(strung, cuff) ?? null;
+    if (ring === null) {
+      this.releaseChain();
+      return;
+    }
+    chain.end = ring;
+    // The true wrapped length, for the reason `onHookAttached` takes it.
+    chain.syncWraps(this.sceneBodies);
+    const len = chain.getCurrentLength();
+    if (len > BallPlayer.CHAIN_MAX_LENGTH + BallPlayer.ATTACH_SNAP_TOLERANCE) {
+      this.releaseChain();
+      return;
+    }
+    // The cuff faces the way it arrived, in the world - the ring has no body
+    // to turn with - and is read from the ring as any ring is (`ringClamp`).
+    this.anchorFacingLocal = Vec2.RIGHT.rotated(hook.globalRotation);
+    this.anchorOnRail = true;
+    // Grow to what the chain reached, never shrink (see `onHookAttached`).
+    chain.maxRopeLength = Math.max(chain.maxRopeLength, len);
   }
 
   // The chain's end has caught `body` at `point`, on `struck`: anchor there,
@@ -1844,6 +1894,7 @@ export class BallPlayer extends RigidBody2D {
     hook.linearVelocity = carried.add(velocity);
     hook.endFlight();
     hook.registerAttachmentCallback((body, point, struck) => this.onHookAttached(hook, body, point, struck));
+    this.wireThread(hook);
     this.wireDeploy(hook);
     this.spawnBody?.(hook);
     this.dangle(hook);

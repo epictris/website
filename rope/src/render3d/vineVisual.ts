@@ -203,6 +203,9 @@ export class VineLayer {
       else {
         let tube = this.braids.get(vine);
         if (!tube) { tube = new VineTube(vine.rope ?? false); this.braids.set(vine, tube); this.group.add(tube.mesh); }
+        // An authored chain drawn as rope stands in the plane, not set back
+        // with the vines (`VineCord.atPlane`).
+        tube.mesh.position.z = vine.atPlane ? -ANCHOR_Z : 0;
         const restLength = vine.restLength ?? tube.restLengthFor(this.path);
         sampleVineCurve(this.path, this.curve, this.curveStorage, restLength);
         if (this.curve.length < 2) continue;

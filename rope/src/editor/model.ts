@@ -885,6 +885,15 @@ export interface EdChain {
   length: number | null;
   // Hex link colour; null = the renderer's own forged-iron pair.
   color: string | null;
+  // How it is drawn: forged links or a laid rope (`ChainData.look`).
+  look: "chain" | "rope";
+  // How the ball's cuff threads onto it (`ChainData.ring`): "slide" is the
+  // default and is written as nothing; "none" lets the hook pass through.
+  // Means nothing on a tied chain.
+  ring: "slide" | "fixed" | "none";
+  // A sliding ring's Coulomb coefficient; null = the default
+  // (`ChainData.ringFriction`).
+  ringFriction: number | null;
 }
 
 // A vine hanging from ONE anchor item (see `VineData`). Held beside the chains
@@ -1820,6 +1829,9 @@ export function modelFromTree(source: LevelTree): EdModel {
       substeps: c.substeps ?? null,
       length: c.length ?? null,
       color: c.color ?? null,
+      look: c.look ?? "chain",
+      ring: c.ring ?? "slide",
+      ringFriction: c.ringFriction ?? null,
     };
     chains.push(chain);
     const n = edTree.nodes.get(node);
@@ -2402,6 +2414,9 @@ export function toTree(model: EdModel, keep?: (id: string) => boolean): LevelTre
         ...(tied && lengths.length > 0 ? { lengths } : {}),
         ...(tied && c.slack !== null ? { slack: c.slack } : {}),
         ...(tied && c.substeps !== null ? { substeps: c.substeps } : {}),
+        ...(c.look === "rope" ? { look: "rope" } : {}),
+        ...(!tied && c.ring !== "slide" ? { ring: c.ring } : {}),
+        ...(!tied && c.ring === "slide" && c.ringFriction !== null ? { ringFriction: c.ringFriction } : {}),
       });
     } else if (n.vine !== null) {
       const v = vineById.get(n.vine);

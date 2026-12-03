@@ -1,0 +1,9 @@
+{
+  "level": "BALL",
+  "controller": "ball",
+  "checkpoint": "ring",
+  "frames": 360,
+  "holds": [{ "action": "deploy", "from": 60, "to": 330 }],
+  "aim": [{ "from": 1, "to": 360, "x": 57.546, "y": -15.3 }],
+  "asserts": [{ "window": { "from": 200, "to": 330 }, "maxSpeed": 0.15, "maxDrift": 0.05, "maxChainGrowth": 0.01 }]
+}

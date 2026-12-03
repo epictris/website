@@ -1106,7 +1106,8 @@ export class TieSolver {
       for (let i = 0; i < contactRows.length; i++) {
         const row = contactRows[i]!;
         if (row.live) solveContact(row, h, row.hard ? RIGID : contactSoft, !row.hard);
-      }      for (let i = 0; i < bodies.length; i++) {
+      }
+      for (let i = 0; i < bodies.length; i++) {
         const body = bodies[i]!;
         if (body.track !== null) {
           body.track.advance(body, h);

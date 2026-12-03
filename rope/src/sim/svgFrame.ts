@@ -334,7 +334,8 @@ export function renderFrameSVG(level: BallLevel): string {
   // polyline, with the nodes marked, since a chain catching a corner is exactly
   // what a geometric snapshot is opened to check.
   for (const chain of level.sceneChains) {
-    const nodes = chain.rope.path().map((n) => n.contact.globalPosition);
+    // Through the ring, while one holds the chain (`SceneChain.renderPath`).
+    const nodes = chain.renderPath(1);
     for (const n of nodes) grow(box, n.x * M, n.y * M, 4);
     const pts = nodes.map((n) => `${(n.x * M).toFixed(1)},${(n.y * M).toFixed(1)}`).join(" ");
     // Chains dashed: they touch nothing but their own two bodies, so a snapshot

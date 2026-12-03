@@ -279,6 +279,7 @@ import { CUBE_FACES, ViewCube, type CubeFace } from "./viewCube";
 import { headOn } from "./visuals/viewControls";
 import { DECORATION_LABELS, DecorationController, decorationLabel, type SurfaceHit } from "./decorationPanel";
 import { newPrimitive, nodeAt, replaceAt, scaleTree, scaleTreeAxes, type PrimitiveKind } from "../formation/solidTree";
+import { DEFAULT_CHAIN_RING_FRICTION } from "../lib/chainRing";
 import { PAINTED_DECORATIONS, scaleLevelData, type DecorationKind, type PaintStamp, type RawLevelData, type SolidNode, type SolidPrim } from "../level/levelFormat";
 import { PAINT_API } from "../formation/store";
 import {
@@ -10163,6 +10164,50 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
       addLengthField(length, chains);
     }
 
+    // How it is drawn, and whether - and how - the ball's cuff threads onto it
+    // (`ChainData.look`, `ChainData.ring`): independent, either look takes
+    // either ring. A tied chain is a bridge's, solved as segments, and takes
+    // no ring.
+    const look = section(g, "chain/Look", "Look");
+    chainSelect(look, "look", ["chain", "rope"], { chain: "Chain - forged links", rope: "Rope - laid three-strand" }, chains, (c) => c.look, (c, v) => (c.look = v), false);
+    const ring = section(g, "chain/Ring", "Ring");
+    if (chains.some(isTiedChain)) {
+      const hint = el("div", "ed-hint");
+      hint.textContent = "A tied chain takes no ring.";
+      ring.appendChild(hint);
+    } else {
+      const hint = el("div", "ed-hint");
+      hint.textContent =
+        "How the ball's cuff threads onto the chain. Slide (the default): it slides along under the pull, against the friction below, as the cuff slides on a rail. Fixed: it stays where it struck, and the ball's weight pulls on both runs of the chain. None: the hook passes through.";
+      ring.appendChild(hint);
+      chainSelect(
+        ring,
+        "ring",
+        ["slide", "fixed", "none"],
+        { slide: "Slide - slides along it", fixed: "Fixed - stays where it struck", none: "None - the hook passes through" },
+        chains,
+        (c) => c.ring,
+        (c, v) => (c.ring = v),
+        true,
+      );
+      if (chains.every((c) => c.ring === "slide")) {
+        numField(
+          ring,
+          "friction",
+          () => {
+            const first = chains[0]!.ringFriction;
+            return chains.every((c) => c.ringFriction === first) ? (first ?? DEFAULT_CHAIN_RING_FRICTION) : null;
+          },
+          (v) => {
+            for (const c of chains) c.ringFriction = Math.max(0, v);
+          },
+          0.05,
+          true,
+          { placeholder: String(DEFAULT_CHAIN_RING_FRICTION), onEmpty: () => { for (const c of chains) c.ringFriction = null; } },
+        );
+      }
+    }
+
     const color = section(g, "chain/Color", "Color");
     const cw = fieldRow("color");
     const ci = colorInput(chains[0]!.color ?? CHAIN_DEFAULT_COLOR, beginAction, (hex) => {
@@ -10186,6 +10231,46 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
     row.appendChild(button("Delete", () => deleteSelected()));
     g.appendChild(row);
     inspector.appendChild(g);
+  }
+
+  // A select over the selected chains, "mixed" where they disagree.
+  function chainSelect<T extends string>(
+    parent: HTMLElement,
+    label: string,
+    values: readonly T[],
+    labels: Record<T, string>,
+    chains: EdChain[],
+    get: (c: EdChain) => T,
+    set: (c: EdChain, v: T) => void,
+    rebuild: boolean,
+  ): void {
+    const wrap = fieldRow(label);
+    const sel = document.createElement("select");
+    sel.className = "ed-select";
+    const first = get(chains[0]!);
+    const agreed = chains.every((c) => get(c) === first) ? first : null;
+    if (agreed === null) {
+      const o = document.createElement("option");
+      o.value = "";
+      o.textContent = "mixed";
+      sel.appendChild(o);
+    }
+    for (const v of values) {
+      const o = document.createElement("option");
+      o.value = v;
+      o.textContent = labels[v];
+      sel.appendChild(o);
+    }
+    sel.value = agreed ?? "";
+    sel.addEventListener("change", () => {
+      if (!sel.value) return;
+      beginAction();
+      for (const c of chains) set(c, sel.value as T);
+      markDirty();
+      if (rebuild) rebuildInspector();
+    });
+    wrap.appendChild(sel);
+    parent.appendChild(wrap);
   }
 
   // An ordinary chain's one length, in scene pixels, with a slack readout.
@@ -12977,6 +13062,9 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
       substeps: null,
       length: null, // taut as drawn
       color: null,
+      look: "chain",
+      ring: "slide",
+      ringFriction: null,
     };
     model.chains.push(chain);
     setChainSelection([chain.id]);

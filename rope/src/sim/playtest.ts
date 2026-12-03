@@ -18,6 +18,7 @@ import {
   TipHingeMonitor,
   TipRockMonitor,
   TipTeleportMonitor,
+  RingBuzzMonitor,
   TunnelMonitor,
   WallClimbMonitor,
   kineticEnergy,
@@ -496,6 +497,7 @@ function runBallScript(script: PlaytestScript, spec: LevelSpec): PlaytestResult 
   const wallClimb = new WallClimbMonitor();
   const tipRock = new TipRockMonitor();
   const tipTeleport = new TipTeleportMonitor();
+  const ringBuzz = new RingBuzzMonitor();
   const tipHinge = new TipHingeMonitor();
   const stateFirstFrame = new Map<string, number>();
 
@@ -525,6 +527,8 @@ function runBallScript(script: PlaytestScript, spec: LevelSpec): PlaytestResult 
     if (wv) violations.push(wv);
     const kv = tipRock.push(level);
     if (kv) violations.push(kv);
+    const rb = ringBuzz.push(level);
+    if (rb) violations.push(rb);
     const tt = tipTeleport.push(level);
     if (tt) violations.push(tt);
     const th = tipHinge.push(level);

@@ -118,7 +118,7 @@ Rope geometry and surfaces
 - [viscous-surfaces](docs/viscous-surfaces.md) - mud: the cuff sinks, creeps and drops out.
 - [conveyors](docs/conveyors.md) - belts: a static with a surface velocity, the hull of N wheels and its sense, the hollow build, the carry, the ride round the wheels, the tear-out, the band's ring and its scrolling texture.
 - [breakable](docs/breakable.md) - geometry that gives way: the force a hit carries, the hit count, and the debris it leaves.
-- [scene-chains](docs/scene-chains.md) - authored chains, the coupled sweep, the settle, anchors and wrap points; tied chains (a rope bridge) and their substepped island solver, the ball's chain as a row of that island with its winch as a drum, and the parked row an authored chain can be solved as.
+- [scene-chains](docs/scene-chains.md) - authored chains (rows of the island since 2026-10-19), the settle, anchors and wrap points, the ring the cuff threads onto a chain with (`ring`, `look`); tied chains (a rope bridge) and their substepped island solver, the ball's chain as a row of that island with its winch as a drum.
 - [vines](docs/vines.md) - pass-through link chains, the load rope, stiffness, spans, sleep, drawing, authoring.
 - [vine-ring](docs/vine-ring.md) - the manacle threaded onto a vine as a creeping ring.
 - [roots](docs/roots.md) - `+ Root`: trees of tapered curves in one hook-only body, branches kept on their parents, the ring that threads on square and holds, bending roots (hinged segments in one root), the generated root mesh, springing about the base.

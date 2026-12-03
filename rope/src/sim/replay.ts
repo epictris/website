@@ -16,6 +16,7 @@ import {
   TipHingeMonitor,
   TipRockMonitor,
   TipTeleportMonitor,
+  RingBuzzMonitor,
   TunnelMonitor,
   WallClimbMonitor,
   digestsEqual,
@@ -165,6 +166,7 @@ export function replayRecording(rec: Recording, options: ReplayOptions = {}): Re
   const wallClimb = new WallClimbMonitor();
   const tipRock = new TipRockMonitor();
   const tipTeleport = new TipTeleportMonitor();
+  const ringBuzz = new RingBuzzMonitor();
   const tipHinge = new TipHingeMonitor();
   let divergedAtFrame: number | null = null;
   let divergedByStateFork: boolean | null = null;
@@ -201,6 +203,8 @@ export function replayRecording(rec: Recording, options: ReplayOptions = {}): Re
     if (wv) violations.push(wv);
     const kv = tipRock.push(level);
     if (kv) violations.push(kv);
+    const rb = ringBuzz.push(level);
+    if (rb) violations.push(rb);
     const tt = tipTeleport.push(level);
     if (tt) violations.push(tt);
     const th = tipHinge.push(level);

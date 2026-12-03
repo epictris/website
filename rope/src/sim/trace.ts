@@ -262,6 +262,20 @@ export interface CartDigest {
   slip: number;
 }
 
+// The ring on a chain (`level/chainRing.ts`): which chain, how it is split,
+// where J stands and how it moves, and the two runs' warm-started tensions -
+// the state of the hold no body carries.
+export interface RingDigest {
+  chain: number;
+  split: number;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  impulseA: number;
+  impulseB: number;
+}
+
 export interface WorldDigest {
   frame: number;
   bodies: BodyDigest[];
@@ -326,6 +340,11 @@ export interface WorldDigest {
   // the chain snaps on and which carries from frame to frame. Under the rule
   // `aimError` follows.
   chainTension?: number;
+  // THE RING ON A CHAIN (`RingDigest`), written only while one holds, under
+  // `finished`'s rule: absent on both sides compares equal (every bundle
+  // before it, and every frame no ring holds), present on one alone is a
+  // ring one run threaded and the other did not.
+  ring?: RingDigest;
 }
 
 // One scene chain at the end of a frame (see `WorldDigest.chains`), or one
@@ -510,6 +529,21 @@ export function worldDigestBall(level: BallLevel): WorldDigest {
   // Only for a glass ball, so an iron run digests exactly what it always did
   // (see `WorldDigest.shattered`).
   if (level.ball.glass) digest.shattered = level.shatteredFrame !== null;
+  // Only while a ring holds a chain (see `WorldDigest.ring`).
+  const ring = level.chainRing;
+  if (ring !== null) {
+    const v = ring.velocityNow;
+    digest.ring = {
+      chain: level.sceneChains.indexOf(ring.chain),
+      split: ring.split,
+      x: ring.at.x,
+      y: ring.at.y,
+      vx: v.x,
+      vy: v.y,
+      impulseA: ring.impulseA,
+      impulseB: ring.impulseB,
+    };
+  }
   // Only on a level with tracks (see `WorldDigest.carts`).
   if (level.tracks.length > 0) {
     digest.carts = level.tracks.flatMap((t) =>
@@ -725,6 +759,21 @@ export function worldDigestDeltas(
     }
   } else if ((recorded.carts === undefined) !== (replayed.carts === undefined)) {
     out.push({ name: "carts", recorded: null, replayed: null, delta: Infinity });
+  }
+  // The ring on a chain, under `finished`'s rule (see `WorldDigest.ring`).
+  if (recorded.ring !== undefined && replayed.ring !== undefined) {
+    const o = recorded.ring;
+    const r = replayed.ring;
+    compareIdentity(out, "ring.chain", o.chain, r.chain);
+    compareNumber(out, "ring.split", o.split, r.split, tolerance);
+    compareNumber(out, "ring.x", o.x, r.x, tolerance);
+    compareNumber(out, "ring.y", o.y, r.y, tolerance);
+    compareNumber(out, "ring.vx", o.vx, r.vx, tolerance);
+    compareNumber(out, "ring.vy", o.vy, r.vy, tolerance);
+    compareNumber(out, "ring.impulseA", o.impulseA, r.impulseA, tolerance);
+    compareNumber(out, "ring.impulseB", o.impulseB, r.impulseB, tolerance);
+  } else if ((recorded.ring === undefined) !== (replayed.ring === undefined)) {
+    out.push({ name: "ring", recorded: null, replayed: null, delta: Infinity });
   }
   // Scene chains, where both runs digested them. The count is a property of
   // the level and differs only between different levels.
@@ -1318,6 +1367,61 @@ const TIP_TELEPORT_SLACK = 0.005;
 // 1.1 cm slack, the tip slowed, the ball took the slack up and yanked it
 // again: a lurch every eight to thirteen frames for as long as the drag went
 // on, worse the slower the pull.
+// ---- ring-buzz -------------------------------------------------------------
+// The ring on a chain BUZZING: J shaking on the chain faster than anything
+// that moves it. Read off J's second difference frame to frame - its
+// acceleration times dt² - which REVERSES, again and again, when J oscillates
+// at a frequency the frame rate aliases (`session-271f`: half a kilogram of
+// ring on a platform's 2.6 kN chain, a 21 Hz transverse spring nothing damped,
+// 74 mm of second difference and its sign flipping every frame or two), and
+// does not when J swings, or takes one yank as a catch snaps the ball's chain
+// taut (24 mm, once). Reversals of more than `RING_BUZZ_MIN` counted over the
+// last `RING_BUZZ_WINDOW` frames; `RING_BUZZ_REVERSALS` of them is a buzz.
+const RING_BUZZ_MIN = 0.005;
+const RING_BUZZ_WINDOW = 12;
+const RING_BUZZ_REVERSALS = 5;
+
+export class RingBuzzMonitor {
+  private hold: object | null = null;
+  private at: Vec2[] = [];
+  private lastAccel: Vec2 | null = null;
+  private reversals: boolean[] = [];
+
+  push(level: BallLevel): Violation | null {
+    const ring = level.chainRing;
+    if (ring === null || ring !== this.hold) {
+      this.hold = ring;
+      this.at = [];
+      this.lastAccel = null;
+      this.reversals = [];
+      if (ring === null) return null;
+    }
+    this.at.push(ring.at);
+    if (this.at.length > 3) this.at.shift();
+    if (this.at.length < 3) return null;
+    const [a, b, c] = this.at as [Vec2, Vec2, Vec2];
+    const accel = c.sub(b.mul(2)).add(a);
+    const prev = this.lastAccel;
+    this.lastAccel = accel;
+    const reversed =
+      prev !== null &&
+      accel.length() > RING_BUZZ_MIN &&
+      prev.length() > RING_BUZZ_MIN &&
+      accel.dot(prev) < 0;
+    this.reversals.push(reversed);
+    if (this.reversals.length > RING_BUZZ_WINDOW) this.reversals.shift();
+    const count = this.reversals.filter((r) => r).length;
+    if (count < RING_BUZZ_REVERSALS) return null;
+    return {
+      frame: level.frame,
+      kind: "ring-buzz",
+      detail:
+        `the ring on chain#${level.sceneChains.indexOf(ring.chain)} reversed its acceleration ${count} times ` +
+        `in ${RING_BUZZ_WINDOW} frames (${(accel.length() * 1000).toFixed(1)} mm of second difference this frame)`,
+    };
+  }
+}
+
 export class TipTeleportMonitor {
   private tip: BallHook | null = null;
   private prev: Vec2 = Vec2.ZERO;
@@ -2125,6 +2229,34 @@ export function checkBallInvariants(level: BallLevel): Violation[] {
   const b = level.ball;
   const frame = level.frame;
   out.push(...checkBreakables(frame, level.world, b.anchoredTo));
+
+  // THE RING ON A CHAIN (`level/chainRing.ts`): each of the chain's two runs
+  // within the bar every authored chain is held to, J's state finite, and the
+  // block solved - its active set consistent (`solveBlock`), which J's
+  // balance then holds by construction.
+  const ring = level.chainRing;
+  if (ring !== null) {
+    for (const [name, run] of [["A", ring.runA], ["B", ring.runB]] as const) {
+      if (run.overLength > SCENE_CHAIN_OVER_LIMIT) {
+        out.push({
+          frame,
+          kind: "ring-run-over-length",
+          detail: `run ${name} of chain#${level.sceneChains.indexOf(ring.chain)} ${(run.overLength * 1000).toFixed(0)}mm over its length`,
+        });
+      }
+    }
+    const v = ring.velocityNow;
+    if (![ring.at.x, ring.at.y, v.x, v.y, ring.impulseA, ring.impulseB].every(Number.isFinite)) {
+      out.push({ frame, kind: "ring-nan", detail: "the ring on a chain has non-finite state" });
+    }
+    if (ring.inconsistency > 0) {
+      out.push({
+        frame,
+        kind: "ring-unsolved",
+        detail: `the ring's block found no consistent case (${ring.inconsistency.toExponential(2)} off)`,
+      });
+    }
+  }
 
   // MINECARTS (docs/minecarts.md): every cart stands exactly where its arc
   // length puts it, with a velocity on its line, at the end of every frame -

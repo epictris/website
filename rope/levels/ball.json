@@ -20445,8 +20445,8 @@
       "id": "wx13rpnu",
       "name": "lantern2",
       "grouped": true,
-      "x": 6200.260307859034,
-      "y": -1358.3747178459782,
+      "x": 6198.2062744670575,
+      "y": -1016.6813590016694,
       "prefab": "lantern",
       "order": 11868801110786746,
       "children": [
@@ -20515,9 +20515,6 @@
           "shape": {
             "kind": "circle",
             "r": 12
-          },
-          "debug": {
-            "on": true
           }
         }
       ],
@@ -20535,7 +20532,17 @@
       "name": "Chain3",
       "order": 11868801110786748,
       "a": "eq1b84uc",
-      "b": "0gize9dm"
+      "b": "0gize9dm",
+      "look": "rope",
+      "ring": "fixed"
+    },
+    {
+      "type": "Checkpoint2D",
+      "id": "rngck7p2",
+      "name": "ring",
+      "checkpoint": "ring",
+      "x": 5690,
+      "y": -1420
     }
   ]
 }

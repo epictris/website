@@ -31,7 +31,7 @@ import type { TieChain } from "../engine/ties";
 import type { Camera } from "./camera";
 import type { ViewTransform } from "./viewport";
 import type { HeldCamera } from "./cameraController";
-import { CHAIN_LINK_BEND, CHAIN_LINK_LEN, CHAIN_LINK_SIDE, walkChain } from "./chainMetrics";
+import { CHAIN_LINK_BEND, CHAIN_LINK_LEN, CHAIN_LINK_SIDE, sceneChainLinks, walkChain } from "./chainMetrics";
 import { ballChainLayout } from "./ballChainPath";
 import type { ChainRetract } from "./chainRetract";
 import type { ChainSnap } from "./chainSnap";
@@ -39,7 +39,7 @@ import { MANACLE_BAND, MANACLE_HINGE, MANACLE_RADIUS, MANACLE_REACH, MANACLE_WID
 import { railPolyline } from "../lib/rail";
 import { beltBand, beltRenderTime, beltTreadPhase, beltTreadTicks } from "./beltTread";
 import { drawTrainingGrid } from "./trainingGrid";
-import { drawVines } from "./vines";
+import { drawRopeCord, drawVines } from "./vines";
 import { fillAnchor, fillForceArea, fillKillZone, fillWaterArea } from "./areaFill";
 import {
   outlineHalfExtents,
@@ -808,27 +808,37 @@ function drawSceneChains(
   chains: readonly SceneChain[],
   ties: readonly TieChain[],
   alpha: number,
+  time: number,
 ): void {
-  const draw = (path: Vec2[], color: string | null): void => {
+  const draw = (path: Vec2[], color: string | null, links?: { pitch: number; count: number }): void => {
     ctx.save();
     ctx.globalAlpha *= CHAIN_ALPHA;
     drawChainPolyline(
       ctx,
       path,
       color ? { broad: color, narrow: shade(color, 0.65) } : undefined,
+      links?.pitch,
+      links?.count,
     );
     ctx.restore();
   };
+  // An authored chain along the path it is drawn on (`SceneChain.renderPath`:
+  // through the ring, while one holds it), as links or, with `look: "rope"`,
+  // as the laid rope a rope vine is drawn as.
   for (const chain of chains) {
-    const spans = chain.rope.getSpans();
-    if (!spans.length) continue;
-    draw(
-      [
-        spans[0]!.from.contact.renderGlobalPosition(alpha),
-        ...spans.map((s) => s.to.contact.renderGlobalPosition(alpha)),
-      ],
-      chain.color,
-    );
+    const cord = chain.ropeCord();
+    if (cord) {
+      const points: Vec2[] = [];
+      cord.path(alpha, points);
+      ctx.save();
+      ctx.globalAlpha *= CHAIN_ALPHA;
+      drawRopeCord(ctx, cord, points, time);
+      ctx.restore();
+      continue;
+    }
+    // One stretch of the chain's own links (`sceneChainLinks`).
+    const path = chain.renderPath(alpha);
+    if (path.length >= 2) draw(path, chain.color, sceneChainLinks(path, chain.rope.maxRopeLength));
   }
   // A tied chain is its knots, in order: each segment straight between two
   // knots (which is what the solver holds it as), and a run of knots on one
@@ -1043,7 +1053,7 @@ export function renderBall(
 
   if (!overlayOnly) {
     // Chains behind the solid geometry they pass through (see `render`).
-    drawSceneChains(ctx, level.sceneChains, level.tieChains, alpha);
+    drawSceneChains(ctx, level.sceneChains, level.tieChains, alpha, treadTime);
   }
 
   // Hook-only scenery behind the solid geometry it sits among (see `render`).

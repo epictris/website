@@ -39,6 +39,9 @@
 import { Vec2 } from "../engine/vec2";
 import { PX } from "../engine/units";
 import { RopeVineClamp } from "../lib/vineClamp";
+import type { VineCord } from "./vines";
+import { SceneChainDrape, chainIsTaut, type DrapePin } from "../classes/sceneChainDrape";
+import { DEFAULT_CHAIN_RING_FRICTION, RopeChainRing, type ChainRingMode, type RingableChain } from "../lib/chainRing";
 import { RAIL_KINETIC_FRICTION, RAIL_STATIC_FRICTION, RopeClamp } from "../lib/rail";
 import { creepSpeed } from "../lib/viscous";
 import { MANACLE_HINGE, MANACLE_REACH, MANACLE_THICKNESS } from "../lib/manacle";
@@ -106,10 +109,69 @@ export const NOTHING: PhysicsBody2D[] = [];
 // built, so a chain is never without a solver: every caller that builds one -
 // `buildSceneChains`, and the cases that hang a rig by hand - hands it the
 // world it lives in.
-export class SceneChain {
+// What a chain knows of the ring holding it (`ChainRingHold`).
+export interface ChainHold {
+  readonly runA: Rope;
+  readonly runB: Rope;
+  renderDrawPath(alpha: number): Vec2[];
+}
+
+// The seed of a rope-look chain's lay (`ropeLay.ts`): one for every chain, so
+// every rope-look chain is the same rope.
+const CHAIN_ROPE_SEED = 1;
+
+// How finely a rope-look chain's path is resampled for drawing, metres.
+const CHAIN_ROPE_STEP = 0.02;
+
+// `path` resampled into a fixed number of points set by `length` (see
+// `SceneChain.ropeCord`): every node of the path kept, the intervals shared
+// among its spans by their lengths (largest remainder), one at least each.
+export function resampleChainPath(path: readonly Vec2[], length: number, out: Vec2[]): void {
+  out.length = 0;
+  const spans = path.length - 1;
+  if (spans < 1) {
+    for (const p of path) out.push(p);
+    return;
+  }
+  const lens: number[] = [];
+  let total = 0;
+  for (let i = 0; i < spans; i++) {
+    const l = path[i]!.distanceTo(path[i + 1]!);
+    lens.push(l);
+    total += l;
+  }
+  const intervals = Math.max(spans, Math.ceil(length / CHAIN_ROPE_STEP));
+  const share = lens.map((l) => (total > 0 ? (l / total) * (intervals - spans) : 0));
+  const counts = share.map((x) => 1 + Math.floor(x));
+  let left = intervals - counts.reduce((a, b) => a + b, 0);
+  const order = share.map((x, i) => ({ r: x - Math.floor(x), i })).sort((a, b) => b.r - a.r || a.i - b.i);
+  for (let k = 0; left > 0 && k < order.length; k++, left--) counts[order[k]!.i]!++;
+  for (let i = 0; i < spans; i++) {
+    const a = path[i]!;
+    const b = path[i + 1]!;
+    const n = counts[i]!;
+    for (let k = 0; k < n; k++) out.push(a.lerp(b, k / n));
+  }
+  out.push(path[spans]!);
+}
+
+export class SceneChain implements RingableChain {
   readonly rope: Rope;
   // Authored fill for the links; null = the renderer's own chain colours.
   readonly color: string | null;
+  // How it is drawn (`ChainData.look`), render-only.
+  look: "chain" | "rope" = "chain";
+  // Whether the ball's cuff threads onto it, and how it rides it
+  // (`ChainData.ring`); null = the hook passes through, as it always has.
+  ring: ChainRingMode | null = null;
+  // A sliding ring's Coulomb coefficient (`ChainData.ringFriction`).
+  ringFriction = DEFAULT_CHAIN_RING_FRICTION;
+  // The ring holding it (`level/chainRing.ts`), or null. While one does the
+  // chain is its two runs and the hold's block solves them; this chain's own
+  // row stands down (`RopeRow.standDown`) and `rope` keeps the path it had.
+  heldBy: ChainHold | null = null;
+  // The chain drawn as laid rope, as the vine layer draws a rope (`look`).
+  private cord: VineCord | null = null;
   // What this chain's spans may bend around: the level's wrappable bodies for
   // an authored chain (see `buildSceneChains`), `NOTHING` for a chain built
   // with no scene. The scan is broadphased (`World.segmentCandidates`), so
@@ -158,6 +220,100 @@ export class SceneChain {
   // The island's sleep: the row sleeps with the bodies it holds.
   get asleep(): boolean {
     return this.row.asleep;
+  }
+
+  // The chain's path as it stands, for the hook's sweep (`RingableChain`).
+  ringPath(): Vec2[] {
+    return this.rope.path().map((n) => n.contact.globalPosition);
+  }
+
+  // The chain as it is drawn this frame, against the render clock: its drape
+  // (`SceneChainDrape`), pinned where the sim holds it - the two runs through
+  // the ring while one holds it, its own path otherwise - so slack sags and a
+  // V the ring lets go of falls back rather than vanishing. Both renderers
+  // draw it from here, so neither has its own idea of where a chain runs.
+  // Before the drape's first step, the sim's own path.
+  renderPath(alpha: number): Vec2[] {
+    if (this.drape.ready) return this.drape.renderPath(alpha);
+    if (this.heldBy !== null) return this.heldBy.renderDrawPath(alpha);
+    return this.rope.path().map((n) => n.contact.renderGlobalPosition(alpha));
+  }
+
+  // Render-side: the chain's drape a frame on, from where the sim holds it now.
+  // Last in the frame, and nothing it does reaches the sim.
+  readonly drape = new SceneChainDrape();
+  stepDrape(dt: number): void {
+    // Nothing to step: the sim has the chain asleep, no ring holds it, and the
+    // drape has come to rest - every hanging lantern's chain, most frames.
+    if (this.asleep && this.heldBy === null && this.drape.atRest) {
+      this.drape.hold();
+      return;
+    }
+    const length = this.rope.maxRopeLength;
+    const pins: DrapePin[] = [];
+    const path: Vec2[] = [];
+    // A run's nodes, their arcs scaled so the run's points share its length
+    // as the ring's split shares the chain's (by the fraction of the path).
+    const add = (points: readonly Vec2[], from: number, to: number, skipFirst: boolean): number => {
+      let total = 0;
+      for (let i = 0; i + 1 < points.length; i++) total += points[i]!.distanceTo(points[i + 1]!);
+      let arc = 0;
+      for (let i = 0; i < points.length; i++) {
+        if (i > 0) arc += points[i - 1]!.distanceTo(points[i]!);
+        if (i === 0 && skipFirst) continue;
+        pins.push({ arc: from + (total > 0 ? (arc / total) * (to - from) : 0), at: points[i]! });
+        path.push(points[i]!);
+      }
+      return total;
+    };
+    let pathLength: number;
+    const hold = this.heldBy;
+    if (hold !== null) {
+      const a = hold.runA.path().map((n) => n.contact.globalPosition);
+      const b = hold.runB.path().map((n) => n.contact.globalPosition);
+      const split = hold.runA.maxRopeLength;
+      pathLength = add(a, 0, split, false) + add(b, split, length, true);
+    } else {
+      pathLength = add(this.rope.path().map((n) => n.contact.globalPosition), 0, length, false);
+    }
+    this.drape.step(pins, length, dt, chainIsTaut(pathLength, length), path);
+  }
+
+  // A rope-look chain as the cord the vine layer draws a laid rope along
+  // (`VineCord`), or null for a chain drawn as links. Its lay is fixed to the
+  // chain's length, so a ring sliding along it slides along the lay.
+  ropeCord(): VineCord | null {
+    if (this.look !== "rope") return null;
+    this.cord ??= {
+      color: this.color,
+      braidSeed: CHAIN_ROPE_SEED,
+      rope: true,
+      restLength: this.rope.maxRopeLength,
+      attachedAtBothEnds: true,
+      atPlane: true,
+      // Resampled densely along the chain's straight spans: the rope is drawn
+      // through a smoothed curve, which is right for a vine's dense links and
+      // cut the ring's corner by 6 cm on a three-point path - the cord's body
+      // drawn as a U above the strands and the cuff, which were in the V. Every
+      // node of the path is a sample, so no corner is cut, and the count is
+      // the chain's length's and not the path's: the 3D tube rebuilds its mesh
+      // whenever its point count changes, which a sliding ring would otherwise
+      // do every frame.
+      path: (alpha, out) => resampleChainPath(this.renderPath(alpha), this.rope.maxRopeLength, out),
+    };
+    return this.cord;
+  }
+
+  // A ring takes the chain (`ChainRingHold.thread`), and lets it go.
+  hold(hold: ChainHold): void {
+    this.heldBy = hold;
+    this.row.standDown = true;
+  }
+
+  unhold(hold: ChainHold): void {
+    if (this.heldBy !== hold) return;
+    this.heldBy = null;
+    this.row.standDown = false;
   }
 
   // Every rigid body on the chain's path as it currently stands.
@@ -455,8 +611,12 @@ export class RopeRow implements IslandRow, IslandUnit {
     }
   }
 
+  // While a ring holds the chain its two runs are the hold's to solve (see
+  // `SceneChain.heldBy`), and this row has none.
+  standDown = false;
+
   get rows(): readonly IslandRow[] {
-    return [this];
+    return this.standDown ? [] : [this];
   }
 
   beginFrame(dt: number): void {
@@ -706,6 +866,8 @@ export class BallChainRow implements IslandRow, IslandUnit {
   beginFrame(dt: number, contacts: readonly ContactConstraint[]): void {
     this.dt = dt;
     this.substep = 0;
+    const ringEnd = this.rope.end;
+    if (ringEnd instanceof RopeChainRing) ringEnd.hold.beginFrame(dt);
     this.driven = 0;
     this.frameImpulse = 0;
     // Whether the dangling cuff is near enough the ball to touch it this frame
@@ -840,6 +1002,12 @@ export class BallChainRow implements IslandRow, IslandUnit {
       if (!bodies.includes(obj)) bodies.push(obj);
       if (chains.some((chain) => chain.bodies.includes(obj))) this.slats.add(obj);
     }
+    // A ring on an authored chain: the chain's two runs are solved with this
+    // row (`ChainRingHold`), so what they hold is this island's too.
+    const end0 = this.rope.end;
+    if (end0 instanceof RopeChainRing) {
+      for (const body of end0.hold.bodies()) if (!bodies.includes(body)) bodies.push(body);
+    }
     this.bodies = bodies;
     // A ring on a cord keeps its warm start across the links it crosses: the
     // constraint is the same cord, and the tension it carried a link ago is
@@ -848,7 +1016,8 @@ export class BallChainRow implements IslandRow, IslandUnit {
     // chain and was caught at twice the weight: a hitch every twenty
     // centimetres of slide (`session-346f`).
     const end = this.rope.end;
-    const endKey: unknown = end instanceof RopeVineClamp ? end.vine : end.contact.obj;
+    const endKey: unknown =
+      end instanceof RopeVineClamp ? end.vine : end instanceof RopeChainRing ? end.hold : end.contact.obj;
     if (endKey !== this.endKey) {
       this.impulse = 0;
       this.motorImpulse = 0;
@@ -871,6 +1040,10 @@ export class BallChainRow implements IslandRow, IslandUnit {
     if (this.dt > 0) this.rope.carryRidesWithin((this.substep * h) / this.dt);
     const ringRelief = this.advanceRing();
     this.substep++;
+    // A ring on a chain: J moved over the last substep, and the chain's runs
+    // regenerated, before the ball's own path is read against J.
+    const chainRing = this.rope.end;
+    if (chainRing instanceof RopeChainRing) chainRing.hold.prepare(h);
     this.rope.rowPrepare(this.scene());
     // Read at the frame's first substep, with the drivers back where the frame
     // found them (`TieSolver.driven`, the ride's carry above).
@@ -1307,6 +1480,14 @@ export class BallChainRow implements IslandRow, IslandUnit {
   // so the stretch was worth more than the frame's whole turn and every turn
   // was refunded (`session-247f`, winding ignored for 230 frames).
   finishFrame(): number {
+    const end = this.rope.end;
+    if (end instanceof RopeChainRing) {
+      end.hold.finishFrame();
+      // The end of the ring the chain leaves over follows the pull.
+      const nodes = this.rope.path();
+      const prev = nodes[nodes.length - 2];
+      if (prev) end.seat(prev.contact.globalPosition);
+    }
     this.rope.carryRidesWithin(1);
     const ringRelief = this.advanceRing();
     this.takeInTurn();
@@ -1333,6 +1514,8 @@ export class BallChainRow implements IslandRow, IslandUnit {
   private w = 0;
 
   warmStart(): void {
+    const end = this.rope.end;
+    if (end instanceof RopeChainRing) end.hold.warmStart();
     const impulse = this.impulse + this.motorImpulse;
     if (impulse === 0) return;
     this.applyAll(this.rope.rowTerms().terms, impulse);
@@ -1425,8 +1608,31 @@ export class BallChainRow implements IslandRow, IslandUnit {
     // A ring on a cord gives way at the creep's relief (see the class
     // comment), by the whole pull on it, the motor's as well as the hold's.
     const law = this.rope.rowCreepLaw();
+    const end = this.rope.end;
+    const ringTerm = end instanceof RopeChainRing ? terms.find((t) => t.body === end.contact.obj) : undefined;
     let applied: number;
-    if (law !== null && law.along !== 0) {
+    if (end instanceof RopeChainRing && ringTerm !== undefined) {
+      // A RING ON A CHAIN: J is massless, so this row is one of the rows that
+      // meet there and is solved with the chain's two runs as a block
+      // (`ChainRingHold`). What the block is told of this row is what the
+      // row reads with J standing still - J's own term adds nothing to the
+      // rate or the mass above, being on a static frame - and the direction
+      // moving J shortens it.
+      this.heldCreep = null;
+      const next = end.hold.solveWithBall({
+        slack,
+        rate,
+        w,
+        dir: ringTerm.dir.mul(ringTerm.ma),
+        impulse: this.impulse,
+        motor: this.motorImpulse,
+        h,
+        soft,
+        useBias,
+      });
+      applied = next - this.impulse;
+      this.impulse = next;
+    } else if (law !== null && law.along !== 0) {
       applied = viscousRopeImpulse(
         this,
         slack,
@@ -1699,14 +1905,14 @@ function trackTermAlong(t: RopeRowTerm, mount: TrackMount): number {
 }
 
 // The term's share of a row's effective inverse mass on a track body.
-function trackTermResponse(t: RopeRowTerm, mount: TrackMount): number {
+export function trackTermResponse(t: RopeRowTerm, mount: TrackMount): number {
   if (mount.genMass <= 0) return 0;
   const a = t.ma * trackTermAlong(t, mount);
   return (a * a) / mount.genMass;
 }
 
 // Impulse `j` along the rope, delivered to one path body through its term.
-function applyTerm(t: RopeRowTerm, j: number): void {
+export function applyTerm(t: RopeRowTerm, j: number): void {
   const body = t.body;
   if (!(body instanceof RigidBody2D)) return;
   if (body.track !== null) {
@@ -1842,7 +2048,12 @@ function buildOne(
   // between two bodies in the editor means - measured along the path as the
   // anchors and wrap points actually land, so "taut" is taut (see
   // `SceneChain`).
-  return new SceneChain(world, start, end, c.length ?? null, c.color ?? null, scene, wraps);
+  const chain = new SceneChain(world, start, end, c.length ?? null, c.color ?? null, scene, wraps);
+  if (c.look !== undefined) chain.look = c.look;
+  // Absent is a sliding ring (`ChainData.ring`); "none" is no ring at all.
+  chain.ring = c.ring === "none" ? null : (c.ring ?? "slide");
+  if (c.ringFriction !== undefined) chain.ringFriction = c.ringFriction;
+  return chain;
 }
 
 // ---------------------------------------------------------------------------

@@ -30,6 +30,7 @@ import {
   CHAIN_LINK_BAR,
   CHAIN_LINK_BEND,
   CHAIN_LINK_LEN,
+  sceneChainLinks,
   CHAIN_LINK_SIDE,
   walkChain,
 } from "../render/chainMetrics";
@@ -310,14 +311,19 @@ export class ChainLayer {
     this.setGlass(level.ball?.glass === true);
 
     this.target = this.sceneLinks;
+    // An authored chain along the path it is drawn on (`SceneChain.renderPath`:
+    // through the ring, while one holds it). A rope-look chain is the vine
+    // layer's to draw, as the laid rope a rope vine is (`SceneChain.ropeCord`).
     for (const chain of level.sceneChains) {
-      const spans = chain.rope.getSpans();
-      if (!spans.length) continue;
+      if (chain.look === "rope") continue;
+      const path = chain.renderPath(alpha);
+      if (path.length < 2) continue;
       this.path.length = 0;
-      this.path.push(spans[0]!.from.contact.renderGlobalPosition(alpha));
-      for (const s of spans) this.path.push(s.to.contact.renderGlobalPosition(alpha));
+      for (const p of path) this.path.push(p);
       this.tint.set(chain.color ?? DEFAULT_CHAIN_COLOR);
-      this.lay(this.path);
+      // One stretch of the chain's own links (`sceneChainLinks`).
+      const { pitch, count } = sceneChainLinks(this.path, chain.rope.maxRopeLength);
+      this.lay(this.path, false, pitch, count);
     }
     // A tied chain: its knots in order, each segment straight between two
     // (see the 2D renderer).

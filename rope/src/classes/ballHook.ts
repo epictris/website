@@ -21,8 +21,9 @@ import {
   type PhysicsBody2D,
 } from "../engine/body";
 import { PX } from "../engine/units";
-import { nearestSurfacePoint, shapeWorldVertices, type ShapeTransform } from "../engine/shapes";
-import { bodySweepConvex } from "../engine/collision";
+import { nearestSurfacePoint, polyShape, shapeWorldVertices, type ShapeTransform } from "../engine/shapes";
+import { CHAIN_GRAB_RADIUS, type RingableChain } from "../lib/chainRing";
+import { bodySweepConvex, sweepConvex } from "../engine/collision";
 import { shapeContacts } from "../engine/manifold";
 import { CONTACT_SLOP, contactBounce } from "../engine/world";
 import { Mathf } from "../engine/mathf";
@@ -82,6 +83,12 @@ export class BallHook extends RigidBody2D {
     (body: PhysicsBody2D, point: Vec2, piece: CollisionShape2D | null) => void
   > = [];
   private chainOutCallbacks: Array<() => void> = [];
+  // Fired when the cuff threads onto an authored chain (`ChainData.ring`): the
+  // chain, and where the cuff's centre stood when it struck.
+  private threadCallbacks: Array<(chain: RingableChain, cuff: Vec2) => void> = [];
+  // The chains the cuff may thread onto, set by the owner's level: a chain is
+  // no body, so the attach sweep asks for them by name (`sweepChains`).
+  ringables: (() => readonly RingableChain[]) | null = null;
   private bounceCallbacks: Array<
     (point: Vec2, normal: Vec2, vel: Vec2, fromFlight: boolean, piece: CollisionShape2D) => void
   > = [];
@@ -297,6 +304,10 @@ export class BallHook extends RigidBody2D {
     this.attachmentCallbacks.push(onAttach);
   }
 
+  registerThreadCallback(onThread: (chain: RingableChain, cuff: Vec2) => void): void {
+    this.threadCallbacks.push(onThread);
+  }
+
   // Fired when the flight ends by running out of chain: the hook has been
   // seated at the exact point the wrapped path reaches its length, and the
   // owner converts it into the dangling tip (BallPlayer.deployTip).
@@ -439,6 +450,14 @@ export class BallHook extends RigidBody2D {
       hit !== null && hit.t * motionScale <= chainOutT ? hit : null;
     const bite = inReach(anchor);
     const off = inReach(proof);
+    // A chain the cuff can thread onto, struck before any body is: the body
+    // takes a tie, being the surface the cuff stops on.
+    const strung = this.sweepChains(from, motion);
+    const thread = strung !== null && strung.t * motionScale <= chainOutT ? strung : null;
+    if (thread && (!bite || thread.t < bite.t) && (!off || thread.t < off.t)) {
+      this.threadOnto(from, motion, thread);
+      return;
+    }
     // Reached first decides, and an attach takes the tie.
     if (bite && (!off || bite.t <= off.t)) {
       this.anchorTo(from, bite);
@@ -552,6 +571,47 @@ export class BallHook extends RigidBody2D {
       }
     }
     return { anchor, proof };
+  }
+
+  // The cuff's bar swept against every chain it may thread onto, each span of
+  // the chain's path a thin quad `CHAIN_GRAB_RADIUS` either side of the line:
+  // the earliest strike, or null.
+  private sweepChains(from: Vec2, motion: Vec2): { t: number; chain: RingableChain } | null {
+    const chains = this.ringables?.() ?? [];
+    if (chains.length === 0) return null;
+    const bar = this.loopAt(from);
+    let best: { t: number; chain: RingableChain } | null = null;
+    for (const chain of chains) {
+      const path = chain.ringPath();
+      for (let i = 0; i + 1 < path.length; i++) {
+        const a = path[i]!;
+        const b = path[i + 1]!;
+        const along = b.sub(a);
+        const len = along.length();
+        if (!(len > 0)) continue;
+        const across = new Vec2(-along.y, along.x).mul(CHAIN_GRAB_RADIUS / len);
+        const target: ShapeTransform = {
+          globalPosition: Vec2.ZERO,
+          globalRotation: 0,
+          shape: polyShape([a.add(across), b.add(across), b.sub(across), a.sub(across)]),
+        };
+        const hit = sweepConvex(bar, motion, target);
+        if (hit && hit.t <= 1 && (!best || hit.t < best.t)) best = { t: hit.t, chain };
+      }
+    }
+    return best;
+  }
+
+  // Thread onto a chain where the sweep struck it: the cuff put where it
+  // struck before the owner is told, which reads the cuff's centre (as a
+  // vine's ring threads on where the cuff met the cord).
+  private threadOnto(from: Vec2, motion: Vec2, hit: { t: number; chain: RingableChain }): void {
+    const at = from.add(motion.mul(hit.t));
+    this.globalPosition = at;
+    this.armed = false;
+    this.endFlight();
+    for (const cb of this.threadCallbacks) cb(hit.chain, at);
+    this.world?.remove(this);
   }
 
   // Does the bar, centred at `at` with its present rotation, stand inside

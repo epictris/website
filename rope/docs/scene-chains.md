@@ -5,7 +5,7 @@
 **+Chain** (**K**) drags a chain from one body to another: press on the first body, release on the second.
 A chain is a real constraint, not decoration - it is a `Rope` with both ends pinned at load (`src/level/chains.ts`), so a rigid body on either end hangs, swings and is hauled by it while a static is infinite mass and simply holds.
 There is deliberately **no new physics** in the rope itself: `Rope` already models a rope between two `RopeContact`s on arbitrary bodies, and a scene chain is that class with neither end being a hook in flight.
-An authored chain as a row of the world's island solver - solved inside `World.integrate` beside the contacts of the bodies it holds - is implemented and **parked** ([Authored chains as rows](#authored-chains-as-rows) below): every level still runs its chains on the Gauss-Seidel sweep this section describes, until the ball's chain joins the island.
+Every authored chain is a row of the world's island solver, solved inside `World.integrate` beside the contacts of the bodies it holds, and has been since 2026-10-19 ([Authored chains as rows](#authored-chains-as-rows) below); the Gauss-Seidel sweep this section describes is what they ran on before, and what its numbers were measured on.
 
 What a chain is **not** is collision geometry: nothing stands on it and another rope does not wrap it.
 Both would need the chain to be a body per link, which is a different mechanism.
@@ -148,7 +148,7 @@ A chain whose two anchors are in the same body (merged together, say) is refused
 Chains carry their own selection, exclusive with the item and body selections: a chain has no shape, no placement and no properties in common with an item, so a mixed selection would have nothing an inspector panel could say about it.
 A chain is a `Chain` node of its own, a row in the scene tree beside the bodies rather than inside either: its two anchors are under their own bodies, while the chain itself belongs to neither, and it carries a build order key since the sim builds chains in list order. Clicking its row selects that chain; without a row a chain was the one thing in a level findable only by clicking the rope on the canvas.
 They are picked by a screen-space band around their span and edited by two round endpoint handles; dragging one **moves the anchor object**, and re-anchoring onto another body is the same act said differently - the anchor changes which body it is in - so sliding an end along its own body and moving it to a different one are one gesture; landing on another body moves the anchor's node under that body in the tree ([editor-model](editor-model.md#the-node-tree)), which is what the game reads.
-In game they draw with the same forged links the ball & chain hangs on, laid along the wrap path and resolved against the render transforms; the editor draws them **straight**, because a span between wrap nodes *is* straight and a guessed sag would be a drawing of something the level does not contain.
+In game they draw with the same forged links the ball & chain hangs on, laid along the wrap path and resolved against the render transforms; the editor draws them **straight**, because a span between wrap nodes *is* straight and a guessed sag would be a drawing of something the level does not contain; the game draws them along their drape since 2026-12-03 ("The ring on a chain" below).
 
 Links are laid by **one continuous arc length** measured from the anchor end (`drawChainPolyline`), never per span.
 A link straddles a wrap node rather than the run restarting there, which is both what a chain of rigid links does over a corner and the only form that survives a coil: `Rope` re-samples rope wound onto the ball every 0.25 rad, a node every ~3.1 mm on the rim and **shorter than one 3.8 mm link**, so laying links span by span floored every coil step to `floor(3.1 / 3.8)` = zero links.
@@ -181,6 +181,29 @@ Deleting a wrap point's body drops it from the route and keeps the chain (`prune
 
 `cli contacts` `chain-wrap-point` is the crane: a two-piece pivot wheel (chain-through rim, winding hub), a beam with one authored corner, a stone box - the route builds as hub, both top corners, box; the box hangs plumb under the far corner; 4 rad of hub hauls it up by hub radius × angle; unwinding lowers it; the rim is never on the path; and a dead wrap point is skipped.
 `cli render3d` checks `via` and the rim's collision mask through the scale every load applies and through the editor round trip - the rim authored in the retired `wrappable: false` spelling, so the fold into `passes: ["chain"]` ([collision-layers](collision-layers.md)) is asserted on the one gate it runs in.
+
+### The ring on a chain
+
+A chain may let the ball's cuff **thread onto it** (`ChainData.ring`, since 2026-12-03: [plans/chain-ring.md](../plans/chain-ring.md)).
+Absent, the hook passes through a chain as it always has, so nothing made before it changes.
+`"fixed"` is a ring that stays where it struck; `"slide"` is one that slides along the chain under the pull against `ringFriction`, as the cuff slides on a rail.
+How a chain is drawn is its own field (`look`: forged links or a laid rope), and either look takes either ring.
+
+What it is for is the load: the ball's weight goes into the chain at the ring and pulls on whatever the chain holds, so a ball hung from a chain strung level between two hung weights draws them toward each other, and one threaded onto the chain a platform hangs by hangs from the platform's chain.
+
+While the ring holds, the chain is two runs of its own either side of it, each a `Rope` keeping its wrap points, and the chain's `RopeRow` stands down (`level/chainRing.ts`, `ChainRingHold`).
+The ring is a massless point J, never a body of the world, dragged toward the chain's own motion where it stands (`RING_DRAG`; a half-kilogram MASS there buzzed at 21 Hz on a platform's taut chain, `session-271f`, and `ring-buzz` now watches for it): the ball's chain and the two runs meet there, and the three rows are solved as one small block every pass, for their impulses, with J's velocity eliminated and which of them pull settled by trying the cases (a linear complementarity problem of three).
+One row with J folded in cannot hold a platform and a ball both hanging below the ring (two constraints active at once), and three rows solved in turn cannot converge in the island's one pass a substep; the reasons, the two drafts that failed and the numbers are in [plans/chain-ring.md](../plans/chain-ring.md#the-solve).
+The hook strikes a chain through a sweep of its own (`BallHook.sweepChains`, a 5 cm grab either side of the line), and the ring threads on where the cuff met it, as far along the chain as along its drawn path.
+Letting go mends the chain: one rope again, its row warm-started at the smaller run's tension.
+
+A sliding ring is solved in the same block: the two runs' sum held at the chain's length and their difference - the friction - bounded by the rail's Coulomb cone, a mixed complementarity problem of three; it stops a cuff's reach short of either anchor.
+`look: "rope"` draws the chain as a rope vine is drawn (`SceneChain.ropeCord`), the cuff at the ring facing the chain as a vine ring's does (`ringEnd`).
+Both renderers draw every authored chain along its **drape** (`SceneChain.renderPath`, `classes/sceneChainDrape.ts`): a visual-only rope of the chain's length pinned where the sim holds it - anchors, wrap points and the ring - so a chain with slack sags rather than hanging as a straight line, and a V the ring lets go of falls back rather than jumping straight. One-way and cheap: no step at all for a sleeping chain at rest.
+The editor's chain panel sets the look, the ring and a sliding ring's friction; a chain the cuff threads onto is drawn whole rather than dashed.
+
+`cli rings` holds it against closed forms (a fixed ring hangs where the two runs meet, a frictionless sliding ring at the bottom of the chain's ellipse, a ring with friction inside its cone, a sliding ring stopping short of an anchor), Tris's strung chain with either ring, a 200 kg platform and the release; `playtests/ball-chain-ring.json` threads onto `ball.json`'s rope-hung platform from the `ring` checkpoint.
+The digest carries the ring (`WorldDigest.ring`) and the invariants check its runs, its state and its block (`ring-run-over-length`, `ring-nan`, `ring-unsolved`).
 
 ## Tied chains
 
@@ -316,19 +339,12 @@ Measured on the drop rig: 57% of a 0.5 m drop returned on BALL's two clear berri
 
 ## Authored chains as rows
 
-The plan's second stage ([plans/rope-bridge.md](../plans/rope-bridge.md)) is implemented and parked, 2026-10-10: `RopeRow` (`src/level/chains.ts`) solves an authored chain's `Rope` as a row of the island solver, and `buildSceneChains` registers one per chain when it is given a world.
-No level gives it one.
-The drivers build their chains on the sweep, and `cli bridges` `chain-row` is what keeps the row path built and measured: a lantern on a chain, settled asleep at build 0.1 mm over, pushed, hanging 0.1 mm over at 2.5 rad/s and asleep again by frame 390.
-
-The row is the rope's own length constraint moved from position level to velocity level.
-`C = pathLength - constraintLength <= 0` over the whole wrap path, and its Jacobian is one term per path body - the direction a correction moves that body, the mechanical advantage the rope has over it (1 at an end, the bisector's length at a wrap) and the torque arm the pull turns it by - which is exactly what `correctShapePositionAndRotation` splits a positional correction by, read off the path objects (`Rope.rowTerms`).
-The path's rate of shortening is the sum of `ma * (dir . v + arm * w)`, the effective inverse mass the sum of `ma^2 * (1/m + arm^2 / I)`, and the accumulated impulse is clamped at zero like a tie's, speculative while slack and soft while over (`TieTuning`).
-The wrap path is regenerated once a substep against the level's wrappable bodies (`Rope.rowPrepare`: coil, uncross, scan, resolvers, detachment).
-The island integrates every rigid body on the path as built, pivots and spring bodies among them (`islandOwns`).
-The build settle (`settleTiesAtBuild`) takes rows and tied chains alike.
+The plan's second stage ([plans/rope-bridge.md](../plans/rope-bridge.md)): `RopeRow` (`src/level/chains.ts`) solves an authored chain's `Rope` as a row of the island solver, and `buildSceneChains` registers one per chain with the world it is given.
+It was implemented and parked on 2026-10-10 (below), and **every authored chain has run on it since 2026-10-19**, once the ball's chain was a row too and the two were one velocity solve: the positional sweep hauled a lantern back after the ball's island had moved it, and a ball on the lantern's bail ended every frame over its length (`session-77f`, the `RopeRow` comment).
+`cli bridges` `chain-row` keeps it measured: a lantern on a chain, settled asleep at build 0.1 mm over, pushed, hanging 0.1 mm over at 2.5 rad/s and asleep again by frame 390.
 
 Switched on for every level, it did what it says: the lanterns hung and slept, `cli contacts`, `cli spring` and `cli sleep` held where they held before, and the three rules the ball's chain needs at velocity level were found on `hung-anchor` and kept (below).
-What parked it is two corpus bundles of the ball **wound tight onto a chain-hung body** and whirled.
+What parked it on 2026-10-10 was two corpus bundles of the ball **wound tight onto a chain-hung body** and whirled.
 On `session-324f` the hung anchor was spun to 77 rad/s under the ball's rim through their contact rows, its own chain wound onto it in 51 mm topology jumps, the row stretched 54 to 69 mm, and the ball's positional phase - its knot immovable, its guest row gone once the chain wrapped - kicked 32 m/s off the result; on `session-193f-lamp` the lantern was dragged into the hook-only bracket it hangs from, which turned out to be a detector flaw (the embedded invariants now skip statics the world collides nothing with) rather than a solver one.
 That regime is the one the ball's chain phase governs with its spin rollback, its unwind and its lease, split between the sweep and the ball's phase by the coupled sweep, and a scene chain cannot leave the sweep before the ball's chain joins the island: the plan's third stage comes before its second.
 The third stage has since landed for the bridge (the ball's chain as a row, above, gated to a path that touches a tied body); switching it on for every anchor is what would let the scene chains follow, and that measurement is in the plan.

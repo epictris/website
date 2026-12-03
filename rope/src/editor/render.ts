@@ -2494,14 +2494,18 @@ export function drawEditor(
         traceRoute(path);
         ctx.stroke();
       }
-      const color = c.color ?? CHAIN_DEFAULT_COLOR;
+      // A rope-look chain with no colour of its own in the rope's (as a rope
+      // vine is drawn, `ChainData.look`).
+      const color = c.color ?? (c.look === "rope" ? ROPE_COLOR : CHAIN_DEFAULT_COLOR);
       ctx.strokeStyle = color;
-      ctx.lineWidth = worldLine * 2;
+      ctx.lineWidth = worldLine * (c.look === "rope" ? 3 : 2);
       // Chains are drawn broken, the same way every editor marks a thing that is
       // there but cannot be touched: a chain hangs behind the level and passes
-      // through it, the player and the hook (see `SceneChain`). The anchor rings
-      // stay solid - those are still real, editable points.
-      ctx.setLineDash([7 * worldLine, 5 * worldLine]);
+      // through it, the player and the hook (see `SceneChain`). A chain the
+      // cuff threads onto (`ChainData.ring`) is one the hook DOES touch, and is
+      // drawn whole. The anchor rings stay solid - those are still real,
+      // editable points.
+      if (c.ring === "none" || isTiedChain(c)) ctx.setLineDash([7 * worldLine, 5 * worldLine]);
       traceRoute(path);
       ctx.stroke();
       ctx.setLineDash([]);

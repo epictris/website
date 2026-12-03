@@ -1734,6 +1734,28 @@ export interface ChainData {
   // Optional appearance. Absent = the renderer's own chain colours (the same
   // forged-iron links the ball & chain hangs on).
   color?: string;
+  // How the chain is DRAWN: forged links (`"chain"`, the default) or a laid
+  // three-strand rope (`"rope"`, the look a vine can wear, `render/ropeLay.ts`).
+  // Render-only: the sim reads nothing of it, so a chain and a rope with the
+  // same `ring` behave alike.
+  look?: "chain" | "rope";
+  // How the ball's cuff THREADS ONTO the chain, and rides it once it has
+  // (docs/scene-chains.md, "The ring on a chain"):
+  //   "slide" - the ring slides along the chain under the pull, against
+  //             `ringFriction`, as the cuff slides on a rail. ABSENT is this:
+  //             a chain is something the hook catches, as Tris asked for it
+  //             from the start (2026-12-03: opt-in at first, and a throw
+  //             passed through a lantern's chain, `session-161f`).
+  //   "fixed" - the ring stays where it struck: the chain is split there into
+  //             two runs of their own lengths, and the ball's weight pulls on
+  //             both.
+  //   "none"  - the hook passes through the chain, as every chain did before.
+  // Independent of `look`: either look takes either ring. Means nothing on a
+  // tied chain (`through`), which takes no ring.
+  ring?: "slide" | "fixed" | "none";
+  // The Coulomb coefficient a sliding ring rides the chain with (`"slide"`
+  // only). Absent = `DEFAULT_CHAIN_RING_FRICTION`. A ratio, so not scaled.
+  ringFriction?: number;
   // WRAP POINTS, in order from `a` to `b`: anchor ids the chain is routed over.
   // Each is an anchor object on a body exactly as the two ends are, and at load
   // it becomes a wrap node on the nearest corner (or rim point) of the piece it
@@ -4043,7 +4065,8 @@ export function scaleNormalized(data: LevelData, factor: number): LevelData {
     x: c.x * factor,
     y: c.y * factor,
   }));
-  // A chain's LENGTH is a length; its two anchor ids and its colour are not. The
+  // A chain's LENGTH is a length; its two anchor ids, its colour, its look and
+  // its ring are not. The
   // anchor POINTS are no longer here at all - they are objects on their bodies
   // and scale with every other placement, through `scaleObject`.
   const chains = data.chains?.map((c) => ({
@@ -4051,6 +4074,10 @@ export function scaleNormalized(data: LevelData, factor: number): LevelData {
     b: c.b,
     ...(c.length !== undefined ? { length: c.length * factor } : {}),
     ...(c.color !== undefined ? { color: c.color } : {}),
+    // Its look, its ring and the ring's friction are not lengths.
+    ...(c.look !== undefined ? { look: c.look } : {}),
+    ...(c.ring !== undefined ? { ring: c.ring } : {}),
+    ...(c.ringFriction !== undefined ? { ringFriction: c.ringFriction } : {}),
     ...(c.via !== undefined ? { via: [...c.via] } : {}),
     // A tied chain's segment lengths are lengths; its tie ids, its slack (a
     // ratio) and its substep count are not.
