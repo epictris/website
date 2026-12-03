@@ -19,6 +19,7 @@ import { isPicture, joinDepthPrepass, joinPictureDepth } from "./depthPrepass";
 import { wearMossSurface } from "./mossSurface";
 import { drawMossInOnePass, isPrintedMoss, wearMossMound } from "./mossMound";
 import { MODEL_ASSETS, modelFile } from "./models";
+import { mergeStaticParts } from "./mergeParts";
 
 // Someone else's work shipped inside an export: a texture Blender packed into
 // it. `name` is the image (or set) as the credits list it. Resolved by the
@@ -74,8 +75,13 @@ const files = new Map<string, Promise<THREE.Object3D | null>>();
 // when there is one; an export not yet published is fetched unweighted, which
 // only means the bar does not count it (the preload list says the same, see
 // `levelStoredFiles`).
+// Merged as it lands: one mesh per material for the parts that draw alike
+// (`mergeParts.ts`), every one of them otherwise a draw call three times a frame.
 export function loadModelFile(model: string): Promise<THREE.Object3D | null> {
-  return loadExportFile(modelFile(model), MODEL_ASSETS[model]?.bytes ?? 0, `model "${model}"`);
+  return loadExportFile(modelFile(model), MODEL_ASSETS[model]?.bytes ?? 0, `model "${model}"`, (scene, label) => {
+    const { from, to } = mergeStaticParts(scene);
+    if (from > 0) console.log(`[render3d] ${label}: ${from} parts merged into ${to} meshes`);
+  });
 }
 
 // The decoded file, if it has landed: undefined while it has not (or was never
@@ -104,13 +110,20 @@ export function forgetFiles(matches: (file: string) => boolean): void {
 
 // Load one export of `scene_export.py` (a model, a formation's baked tier or a
 // decoration) and prepare its meshes for the game. `label` names it in the log.
-export function loadExportFile(file: string, bytes: number, label: string): Promise<THREE.Object3D | null> {
+export function loadExportFile(
+  file: string,
+  bytes: number,
+  label: string,
+  // Anything to do to the decoded scene before its meshes are prepared.
+  before?: (scene: THREE.Object3D, label: string) => void,
+): Promise<THREE.Object3D | null> {
   const cached = files.get(file);
   if (cached) return cached;
   const loading = gltfLoader();
   const p = trackPending(
     withDownload(file, bytes, (href) => loading.then((loader) => loader.loadAsync(href)))
       .then((gltf) => {
+        before?.(gltf.scene, label);
         prepareExportMeshes(gltf.scene, label);
         return gltf.scene as THREE.Object3D;
       })

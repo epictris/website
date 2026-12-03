@@ -83,6 +83,23 @@ const surfaceCache = new Map<string, SurfaceArrays>();
 // types many of them from growing without end.
 const SURFACE_CACHE_LIMIT = 256;
 
+// THE SURFACES' RESOLUTION, rows down each surface and sides round it: as fine
+// as the shape it samples and no finer. The cap is a smooth dome whose finest
+// detail round the edge is the 13-cycle ripple of `edgeY` (96 sides, seven a
+// cycle; the paint, bump and spots are a texture, not geometry), the rim a
+// half-round roll of the same edge, the gills 48 ridges round (288 sides, six
+// a ridge), and the stem a bent tube. They were 48x192, 10x192, 24x384 and
+// 40x64 - 45,824 triangles a mushroom, drawn in the depth prepass, the colour
+// pass and every shadow map, so BALL's 30 mushrooms put 1.33 million triangles
+// into each of them (`session-298f`, 2026-12-03). Now 8,064.
+const CAP_ROWS = 16;
+const CAP_SIDES = 96;
+const RIM_ROWS = 4;
+const GILL_ROWS = 12;
+const GILL_SIDES = 288;
+const STEM_ROWS = 12;
+const STEM_SIDES = 32;
+
 /**
  * Organic bell with rounded rim, luminous gills and fibrous stem. `glow` is the
  * level's `mushroomGlow` (`mushroomGlowOf`), a multiplier on how brightly every
@@ -179,7 +196,7 @@ export function proceduralMushroom(p: MushroomParameters, glow = 1): THREE.Group
     group.add(mesh);
     return mesh;
   }
-  const cap = surface(48, 192, (t, a) => {
+  const cap = surface(CAP_ROWS, CAP_SIDES, (t, a) => {
     const angle = t*Math.PI/2, r = Math.sin(angle), crown = Math.cos(angle);
     const thickness = lipAt(a);
     const radius = (edgeRadius(a)-thickness)*r;
@@ -207,7 +224,7 @@ export function proceduralMushroom(p: MushroomParameters, glow = 1): THREE.Group
   cap.material.roughnessMap = capDetail!;
   cap.material.roughness = 1;
   // The rolled edge uses the cap's paint, bump and roughness continuously.
-  const rim = surface(10,192,(t,a) => {
+  const rim = surface(RIM_ROWS, CAP_SIDES, (t,a) => {
     const thickness = lipAt(a);
     const arc = t*Math.PI, radius = edgeRadius(a)-thickness+thickness*Math.sin(arc);
     return { point: [radius*Math.cos(a),edgeY(a)+thickness*Math.cos(arc),radius*Math.sin(a)], color: purple };
@@ -222,15 +239,15 @@ export function proceduralMushroom(p: MushroomParameters, glow = 1): THREE.Group
   const capNormals = cap.geometry.getAttribute('normal');
   const rimNormals = rim.geometry.getAttribute('normal');
   const normal = new THREE.Vector3(), other = new THREE.Vector3();
-  for (let i = 0; i <= 192; i++) {
-    const last = 48*193+i;
+  for (let i = 0; i <= CAP_SIDES; i++) {
+    const last = CAP_ROWS*(CAP_SIDES+1)+i;
     normal.fromBufferAttribute(capNormals,last);
     other.fromBufferAttribute(rimNormals,i);
     normal.add(other).normalize();
     capNormals.setXYZ(last,normal.x,normal.y,normal.z);
     rimNormals.setXYZ(i,normal.x,normal.y,normal.z);
   }
-  surface(24,384,(t,a) => {
+  surface(GILL_ROWS, GILL_SIDES, (t,a) => {
     const thickness = lipAt(a);
     const radius = (edgeRadius(a)-thickness)*t;
     const ridge = (.5+.5*Math.cos(a*48+.35*Math.sin(t*5)))**6;
@@ -240,7 +257,7 @@ export function proceduralMushroom(p: MushroomParameters, glow = 1): THREE.Group
   // The gills glow by their paint: the cyan ridges bright, the dark troughs
   // between them barely, so the folds read in light of their own.
   },MUSHROOM_EMISSION.gills * glow);
-  surface(40,64,(t,a) => {
+  surface(STEM_ROWS, STEM_SIDES, (t,a) => {
     const fiber = Math.sin(a*27+t*7)*Math.sin(a*11-t*13);
     const radius = p.width*(.026+.022*(1-t)**5+.038*t**8)*(1+.008*fiber+.025*Math.sin(a*3+t*4));
     const bend = Math.sin(t*Math.PI);
