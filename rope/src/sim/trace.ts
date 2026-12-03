@@ -26,6 +26,7 @@ import { isSeamVertex, type Rope } from "../classes/rope";
 import type { RopeNode } from "../lib/ropeContact";
 import { RopeRide } from "../lib/belt";
 import { cuffEnd } from "../lib/rod";
+import { RopeClamp } from "../lib/rail";
 import { shapeCrossesSpan, spanMotionBox, type Pose, type SpanMotion } from "../lib/spanSweep";
 import { WrapDirection } from "../lib/types";
 import { CONTACT_SLOP, GRAVITY, type ContactConstraint, type World } from "../engine/world";
@@ -996,6 +997,11 @@ const CHAIN_LEASE_HELD_FRAMES_TOLERANCE = 120;
 // through the scene. Same 3 cm slack as the embed check.
 const CHAIN_CLIP_TOLERANCE = 0.03;
 const CHAIN_CLIP_SAMPLES = 24;
+// How deep an end of a cuff's ring may stand inside its own body
+// (`ring-in-body`), metres: the rule allows `RING_CLEAR_SLOP` (1 mm) and the
+// tilt follows its target at a bounded rate, so a few millimetres for a frame
+// or two is the ring on its way out.
+const RING_IN_BODY_TOLERANCE = 0.005;
 // How deep a span may cut into a circle it is wrapped round
 // (`chain-cuts-circle`), metres. A span leaving a wrap on a circle leaves along
 // the tangent, so the cut is how far the wrap lags the tangent: the rope keeps
@@ -2432,6 +2438,17 @@ export function checkBallInvariants(level: BallLevel): Violation[] {
     const statics = level.world.bodies.filter(
       (body): body is StaticBody2D => body instanceof StaticBody2D && body.hasShape() && body.isSolid,
     );
+    // And every body that MOVES, by the pieces the rope wraps (`wrappable`):
+    // a lantern, a cart, a swinging platform is as solid as a wall, and the
+    // chain is wrapped round it by the same scan. Static-only, this was blind
+    // to the chain cutting 38.7 mm through the base of the lantern its own
+    // cuff was clamped to for 265 frames (`session-539f` f275-539). Not the
+    // ball the chain is wound on, whose coil is the ball's, nor the hook,
+    // which the chain threads into.
+    const movers = level.world.bodies.filter(
+      (body) =>
+        !(body instanceof StaticBody2D) && body !== b && !(body instanceof BallHook) && body.isSolid,
+    );
     let clip: { depth: number; name: string } | null = null;
     // The chain's end as a CUFF round a bar (a rail ring, a rod): its last
     // span runs to the cuff's centre and the chain leaves it at the rim, so
@@ -2458,6 +2475,18 @@ export function checkBallInvariants(level: BallLevel): Violation[] {
             break;
           }
         }
+        for (const body of clip ? [] : movers) {
+          if (cuff !== null && body === cuff.body && cuff.covers(p)) continue;
+          for (const shape of body.getShapes()) {
+            if (!shape.wrappable) continue;
+            const ov = circleOverlap(p, 0, shape);
+            if (ov && ov.depth > CHAIN_CLIP_TOLERANCE) {
+              clip = { depth: ov.depth, name: body.name || body.constructor.name };
+              break;
+            }
+          }
+          if (clip) break;
+        }
       }
     }
     if (clip) {
@@ -2466,6 +2495,23 @@ export function checkBallInvariants(level: BallLevel): Violation[] {
         kind: "chain-clip",
         detail: `chain span ${clip.depth.toFixed(2)}m inside ${clip.name}`,
       });
+    }
+    // Ring-in-body: a cuff closed round a rail keeps its metal out of the body
+    // the rail is part of. Its rim is where the chain leaves it and where the
+    // slack drape is pinned, so a ring hung into its own body pins the drape
+    // in solid, and the drape thrashes there for as long as the cuff stays:
+    // red on `session-591f`, 18.2 mm into the lantern's glass on all 480
+    // clamped frames, the ring jammed square to the handle where it enters
+    // the lid (`RopeClamp.clearTilt`).
+    if (b.chain.end instanceof RopeClamp) {
+      const depth = b.chain.end.ringDepthAt();
+      if (depth > RING_IN_BODY_TOLERANCE) {
+        out.push({
+          frame,
+          kind: "ring-in-body",
+          detail: `the cuff's ring stands ${(depth * 1000).toFixed(1)} mm inside its own body`,
+        });
+      }
     }
     // Chain-cuts-circle: no span may cut into a circle one of its ends is
     // wrapped on, static or not - a ladder's rungs swing on a rigid body,

@@ -295,6 +295,22 @@ const CUFF_OPEN_COS_MAX = 0.2588190451025208;
 // bound only ever shows on a throw or a catch. A guess to be PLAYED.
 export const RAIL_TILT_RATE = 12;
 
+// How deep an end of the ring may stand in another piece of its body before
+// its pose counts as inside it (`RopeClamp.ringClearAt`), metres: a ring
+// jammed against a lid touches it, and touching is not inside.
+const RING_CLEAR_SLOP = 0.001;
+// How finely the tilt is searched for a clear pose (`RopeClamp.clearTilt`):
+// over the whole swing, 64 steps of about 2.6 degrees on a 1.43 rad swing.
+const CLEAR_TILT_STEPS = 64;
+// The spacing the bar is sampled at for where the ring is buried
+// (`RopeClamp.buriedStretches`), metres: a centimetre, a fifth of the ring.
+const BURIED_STEP = 0.01;
+// How finely an edge of a buried stretch is found (`buriedStretches`), metres.
+const BURIED_EDGE = 1e-4;
+// The step the clear stretch at the ring's tilt is walked out in
+// (`RopeClamp.clearSlide`), metres.
+const SLIDE_STEP = 0.005;
+
 // The pull under which the ring is left hanging where it is rather than
 // re-seated: a span this short has no direction worth reading.
 const SEAT_EPSILON = 1e-9;
@@ -409,6 +425,18 @@ export class RopeClamp extends RopeAttachment {
   // inside a solid static body - the rock wall a root grows out of (measured
   // when the hook threads on, `rootWalls`). Empty for an authored rail.
   readonly stops: readonly { readonly min: number; readonly max: number }[];
+  // An authored rail's stretches where the ring stands inside another piece
+  // of its own body at every tilt it can take (`buriedStretches`), measured
+  // once when the cuff closes, in the body's frame, so they hold however the
+  // body moves. The cuff closes clear of them and its range stops at them.
+  // Empty on a root, whose `stops` already ask the same of the rock.
+  private buried: readonly { readonly min: number; readonly max: number }[] = [];
+  // The pieces the range sweep left out when the cuff closed (`overlappedPieces`):
+  // what the slide is bounded against at the ring's own tilt (`clearSlide`),
+  // since nothing else keeps the ring out of them. The stretch of bar that is
+  // clear at the last tilt asked, kept while the tilt is the same.
+  private skipped: readonly ShapeTransform[] = [];
+  private slideCache: { tilt: number; lo: number; hi: number } | null = null;
 
   private constructor(
     contact: RopeContact,
@@ -443,7 +471,7 @@ export class RopeClamp extends RopeAttachment {
     const local = world.sub(body.globalPosition).rotated(-body.globalRotation);
     const { lo, hi } = endInset(curve);
     const stops = curve.root === null ? [] : unionStretches(curve.root.blocked, rootWalls(body, curve, ignore));
-    const s = clearOf(curve, stops, Mathf.clamp(projectOntoPolyline(curve, local).s, lo, hi));
+    let s = clearOf(curve, stops, Mathf.clamp(projectOntoPolyline(curve, local).s, lo, hi));
     const contact = RopeContact.restore(body, pointAtArcLength(curve, s), pieceAt(curve, s));
     const clamp = new RopeClamp(contact, curve, s, { min: lo, max: hi, openMin: false, openMax: false }, stops);
     const bite = local.sub(pointAtArcLength(curve, s)).dot(leftNormal(tangentAtArcLength(curve, s)));
@@ -451,6 +479,23 @@ export class RopeClamp extends RopeAttachment {
     clamp.setParam(s);
     clamp.seat(toward, Infinity);
     clamp.rimHeld = curve.root !== null;
+    // An authored rail's own stops: where its ring cannot stand clear, at any
+    // tilt, of the pieces the range sweep is about to leave out - asked once
+    // the ring is seated, from where the sweep will be measured - and the cuff
+    // closes at the nearest point of the bar it can (`buriedStretches`).
+    if (curve.root === null) {
+      clamp.skipped = clamp.overlappedPieces();
+      clamp.buried = clamp.buriedStretches(lo, hi, clamp.skipped);
+      for (const stop of clamp.buried) {
+        if (s <= stop.min || s >= stop.max) continue;
+        if (stop.min <= lo) s = stop.max;
+        else if (stop.max >= hi) s = stop.min;
+        else s = s - stop.min <= stop.max - s ? stop.min : stop.max;
+        clamp.setParam(s);
+        clamp.seat(toward, Infinity);
+        break;
+      }
+    }
     clamp.range = clamp.measureRange(ignore);
     return clamp;
   }
@@ -515,11 +560,70 @@ export class RopeClamp extends RopeAttachment {
   // OPEN end takes the rest point to the bar's very end and lets the ring lean
   // out over it, since it runs off there anyway.
   private restMin(): number {
-    return this.range.openMin ? this.range.min : this.range.min + Math.max(0, -this.reach());
+    const base = this.range.openMin ? this.range.min : this.range.min + Math.max(0, -this.reach());
+    return this.skipped.length === 0 ? base : Math.max(base, this.clearSlide().lo);
   }
 
   private restMax(): number {
-    return this.range.openMax ? this.range.max : this.range.max - Math.max(0, this.reach());
+    const base = this.range.openMax ? this.range.max : this.range.max - Math.max(0, this.reach());
+    return this.skipped.length === 0 ? base : Math.min(base, this.clearSlide().hi);
+  }
+
+  // The stretch of the bar the ring may slide along at the tilt it has: where
+  // it stands clear of the pieces the range sweep left out (`skipped`), found
+  // outward from where it is in `SLIDE_STEP` steps and to `BURIED_EDGE` at
+  // each edge. The tilt's own half of the same rule is `tiltBand`: between
+  // them the ring neither slides nor swings into its body, which on
+  // `ring-square-322f` it did both ways - held at its tilt it was carried
+  // along the bar into the lantern's box, and held on the bar it swung through
+  // the box to the pull's side. A ring already inside may slide only out,
+  // toward the nearer clear stretch; with none, anywhere.
+  private clearSlide(): { lo: number; hi: number } {
+    const tilt = this.tilt;
+    const c = this.slideCache;
+    if (c !== null && c.tilt === tilt && this.s >= c.lo && this.s <= c.hi) return c;
+    const buried = (at: number): boolean => this.ringDepthAt(tilt, at, this.skipped) > RING_CLEAR_SLOP;
+    const min = this.range.min;
+    const max = this.range.max;
+    const edge = (clear: number, deep: number): number => {
+      let a = clear;
+      let b = deep;
+      while (Math.abs(b - a) > BURIED_EDGE) {
+        const m = 0.5 * (a + b);
+        if (buried(m)) b = m;
+        else a = m;
+      }
+      return a;
+    };
+    const out = (sign: 1 | -1): number => {
+      let x = this.s;
+      const end = sign > 0 ? max : min;
+      while (sign > 0 ? x < end : x > end) {
+        const y = sign > 0 ? Math.min(end, x + SLIDE_STEP) : Math.max(end, x - SLIDE_STEP);
+        if (buried(y)) return edge(x, y);
+        x = y;
+      }
+      return sign > 0 ? Infinity : -Infinity;
+    };
+    let result: { tilt: number; lo: number; hi: number };
+    if (!buried(this.s)) {
+      result = { tilt, lo: out(-1), hi: out(1) };
+    } else {
+      // Inside: the nearer side it comes clear on, searched outward.
+      let up: number | null = null;
+      let down: number | null = null;
+      for (let d = SLIDE_STEP; up === null && down === null && (this.s + d <= max || this.s - d >= min); d += SLIDE_STEP) {
+        if (this.s + d <= max && !buried(this.s + d)) up = this.s + d;
+        if (this.s - d >= min && !buried(this.s - d)) down = this.s - d;
+      }
+      if (up !== null && (down === null || up - this.s <= this.s - down)) result = { tilt, lo: this.s, hi: Infinity };
+      else if (down !== null) result = { tilt, lo: -Infinity, hi: this.s };
+      else result = { tilt, lo: -Infinity, hi: Infinity };
+      this.slideCache = null;
+      return result;
+    }
+    this.slideCache = result;
+    return result;
   }
 
   // The normal from the centreline to the surface the ring rests on, in the
@@ -646,7 +750,13 @@ export class RopeClamp extends RopeAttachment {
   // (`session-153f`). A rule whose answer the ring's own hang decides is a
   // race, however it is written.
   covers(world: Vec2): boolean {
-    return world.distanceTo(this.restPoint()) < MANACLE_REACH + BORE_RADIUS;
+    return world.distanceTo(this.restPoint()) < RopeClamp.COVER_RADIUS;
+  }
+
+  // The disc `covers` asks about, as a circle (see `Rope.cutOutsideCover`).
+  static readonly COVER_RADIUS = MANACLE_REACH + BORE_RADIUS;
+  coverCentre(): Vec2 {
+    return this.restPoint();
   }
 
   // The axis the bar runs through the cuff on, in the BODY's frame - the
@@ -721,6 +831,7 @@ export class RopeClamp extends RopeAttachment {
     if (away >= 0) target = Mathf.clamp(dmath.atan2(along, away), -this.tiltMax, this.tiltMax);
     else if (along !== 0) target = along > 0 ? this.tiltMax : -this.tiltMax;
     else target = this.tilt;
+    const wanted = target;
     // A ring pressed against the lid cannot lean INTO it: the lean would stand
     // its far side inside the lid. Its tilt toward an end that ends in
     // something is bounded by the room the rest point has left there.
@@ -728,6 +839,21 @@ export class RopeClamp extends RopeAttachment {
       target = Math.min(target, dmath.asin(Mathf.clamp((this.range.max - this.s) / BORE_RADIUS, 0, 1)));
     } else if (target < 0 && !this.range.openMin) {
       target = Math.max(target, -dmath.asin(Mathf.clamp((this.s - this.range.min) / BORE_RADIUS, 0, 1)));
+    }
+    // That bound is the rule for a lid square to the bar, and the general one
+    // is that the ring's metal stays out of the body it is threaded on. Where
+    // the bounded tilt would stand an end of the ring inside another piece of
+    // the body, the ring takes the tilt nearest the pull's that keeps both its
+    // ends clear (`clearTilt`). On `session-591f` the cuff bit the lantern's
+    // handle where it enters the lid, its disc touched the lid both ways, the
+    // range collapsed to a point and the bound held the tilt at 0 - square to
+    // the bar, which there points into the lantern: the rim, where the chain
+    // leaves the ring and the drape is pinned, stood 18.2 mm inside the glass
+    // for all 480 clamped frames, and the drape pinned in solid thrashed.
+    if (!this.ringClearAt(this.tilt)) {
+      if (!this.ringClearAt(target)) target = this.clearTilt(wanted);
+    } else {
+      target = this.tiltBand(target);
     }
     // Within a step of the target the ring is AT the target - the closed form
     // `tilt + (target - tilt)` is an ulp off it in floats, and the jam is an
@@ -738,6 +864,105 @@ export class RopeClamp extends RopeAttachment {
     this.tilt = next;
     this.setParam(this.s);
     return true;
+  }
+
+  // `target`, or as far toward it from the tilt the ring has as it can swing
+  // without an end of the ring entering another piece of its body: the
+  // ring cannot swing THROUGH its body (see `clearSlide` for the slide's
+  // half). Walked in steps of the clear-tilt search and bisected to
+  // `BURIED_EDGE` radians at the first buried one; a swing that meets nothing
+  // is `target` exactly.
+  private tiltBand(target: number): number {
+    if (target === this.tilt) return target;
+    const sign = target > this.tilt ? 1 : -1;
+    const step = (2 * this.tiltMax) / CLEAR_TILT_STEPS;
+    let x = this.tilt;
+    while (sign > 0 ? x < target : x > target) {
+      const y = sign > 0 ? Math.min(target, x + step) : Math.max(target, x - step);
+      if (!this.ringClearAt(y)) {
+        let a = x;
+        let b = y;
+        while (Math.abs(b - a) > BURIED_EDGE) {
+          const m = 0.5 * (a + b);
+          if (this.ringClearAt(m)) a = m;
+          else b = m;
+        }
+        return a;
+      }
+      x = y;
+    }
+    return target;
+  }
+
+  // Whether both ends of the ring - its band's mean radius out along its long
+  // axis, where the hinge and the lock are - stand clear of every piece of
+  // its body but the bar it is threaded on, at `tilt`, to `RING_CLEAR_SLOP`.
+  private ringClearAt(tilt: number): boolean {
+    return this.ringDepthAt(tilt) <= RING_CLEAR_SLOP;
+  }
+
+  // How deep the deeper end of the ring stands inside another piece of its
+  // body at `tilt` (the ring's own by default), metres; 0 when clear. What the
+  // `ring-in-body` invariant reads.
+  ringDepthAt(tilt = this.tilt, at = this.s, pieces: readonly ShapeTransform[] | null = null): number {
+    const t = tangentAtArcLength(this.curve, at);
+    const nRest = leftNormal(t).mul(this.side);
+    const sin = dmath.sin(tilt);
+    const cos = dmath.cos(tilt);
+    const p = pointAtArcLength(this.curve, at);
+    // As `centreLocal` places it: a push fit sits on the centreline.
+    const centreLocal =
+      this.curve.total <= 0 || this.tiltMax <= 0
+        ? p
+        : p.add(t.mul(BORE_RADIUS * sin)).sub(nRest.mul(BORE_RADIUS * cos - this.curve.halfWidth));
+    const hangLocal = nRest.mul(-cos).add(t.mul(sin));
+    const rot = this.body.globalRotation;
+    const centre = this.body.globalPosition.add(centreLocal.rotated(rot));
+    const out = hangLocal.rotated(rot).mul(MANACLE_RADIUS);
+    const ends = [centre.add(out), centre.sub(out)];
+    let depth = 0;
+    for (const piece of pieces ?? this.body.getShapes()) {
+      if ((piece as { rail?: unknown }).rail === this.curve) continue;
+      for (const end of ends) {
+        const ov = circleOverlap(end, 0, piece);
+        if (ov && ov.depth > depth) depth = ov.depth;
+      }
+    }
+    return depth;
+  }
+
+  // The tilt nearest `wanted` within the swing at which the ring is clear
+  // (`ringClearAt`), searched outward from it in `CLEAR_TILT_STEPS` steps over
+  // the whole swing; of two as near, the one nearer the tilt the ring has.
+  // If none is clear, the least buried of them, which is the same rule where
+  // the bar leaves the ring no clean pose: on `ring-square-322f` the ring
+  // pressed to the end of its range is 1.1 mm in at its best tilt and was
+  // left at the jam's 8.4 mm.
+  private clearTilt(wanted: number): number {
+    if (this.ringClearAt(wanted)) return wanted;
+    const step = (2 * this.tiltMax) / CLEAR_TILT_STEPS;
+    let least = wanted;
+    let leastDepth = this.ringDepthAt(wanted);
+    for (let k = 1; k <= CLEAR_TILT_STEPS; k++) {
+      const lo = wanted - k * step;
+      const hi = wanted + k * step;
+      const dLo = lo >= -this.tiltMax ? this.ringDepthAt(lo) : Infinity;
+      const dHi = hi <= this.tiltMax ? this.ringDepthAt(hi) : Infinity;
+      const okLo = dLo <= RING_CLEAR_SLOP;
+      const okHi = dHi <= RING_CLEAR_SLOP;
+      if (okLo && okHi) return Math.abs(lo - this.tilt) <= Math.abs(hi - this.tilt) ? lo : hi;
+      if (okLo) return lo;
+      if (okHi) return hi;
+      if (dLo < leastDepth) {
+        least = lo;
+        leastDepth = dLo;
+      }
+      if (dHi < leastDepth) {
+        least = hi;
+        leastDepth = dHi;
+      }
+    }
+    return least;
   }
 
   // Where a ring that has run off the end of the bar in `sign`'s direction is
@@ -912,10 +1137,84 @@ export class RopeClamp extends RopeAttachment {
       // clamped right at a joint with the lid is that case: leave the piece to
       // the pull, which will move the ring away from it.
       .filter((s) => !circleOverlap(here, MANACLE_REACH, s));
-    if (!others.length) return { min: minEnd, max: maxEnd, openMin, openMax };
-    const min = this.sweepBound(-1, minEnd, others);
-    const max = this.sweepBound(1, maxEnd, others);
-    return { min: min.s, max: max.s, openMin: openMin && !min.hit, openMax: openMax && !max.hit };
+    const swept = !others.length
+      ? { min: minEnd, max: maxEnd, openMin, openMax }
+      : (() => {
+          const min = this.sweepBound(-1, minEnd, others);
+          const max = this.sweepBound(1, maxEnd, others);
+          return { min: min.s, max: max.s, openMin: openMin && !min.hit, openMax: openMax && !max.hit };
+        })();
+    // And it stops where the ring would be buried in the body (`buried`): the
+    // sweep above leaves out a piece the cuff's disc already overlapped when
+    // it closed, to the pull, and on `ring-square-322f` the pull held the
+    // ring where the handle runs into the lantern's box, 20 mm inside it.
+    for (const stop of this.buried) {
+      if (stop.max <= this.s && stop.max > swept.min) {
+        swept.min = stop.max;
+        swept.openMin = false;
+      } else if (stop.min >= this.s && stop.min < swept.max) {
+        swept.max = stop.min;
+        swept.openMax = false;
+      }
+    }
+    return swept;
+  }
+
+  // The pieces of the body the range sweep leaves out (`measureRange`): every
+  // one but the bar's own that the cuff's disc already overlaps where it
+  // closes. The sweep cannot see them, so they are what `buried` is asked of;
+  // everything else the sweep and the end's jam (`restMax`) already keep the
+  // ring out of, and asked of those too, a ring jammed against a closed end
+  // had its jam moved (`session-934f`, 9 mm).
+  private overlappedPieces(): ShapeTransform[] {
+    const here = this.contact.globalPosition;
+    return this.body
+      .getShapes()
+      .filter((piece) => piece.rail !== this.curve && circleOverlap(here, MANACLE_REACH, piece) !== null);
+  }
+
+  // The stretches of `[lo, hi]` where no tilt of the ring keeps both its ends
+  // clear of `pieces` (`ringDepthAt`), sampled every `BURIED_STEP` along the
+  // bar and over the swing in `CLEAR_TILT_STEPS`, each edge between a clear
+  // and a buried sample found to `BURIED_EDGE` by bisection. None if the whole
+  // bar is buried, where there is nowhere better to be and the ring is left as
+  // it always was.
+  private buriedStretches(lo: number, hi: number, pieces: readonly ShapeTransform[]): { min: number; max: number }[] {
+    if (hi <= lo || pieces.length === 0) return [];
+    const tilts: number[] = [0];
+    if (this.tiltMax > 0) {
+      for (let k = 0; k <= CLEAR_TILT_STEPS; k++) tilts.push(-this.tiltMax + (2 * this.tiltMax * k) / CLEAR_TILT_STEPS);
+    }
+    const clearAt = (at: number): boolean => tilts.some((tilt) => this.ringDepthAt(tilt, at, pieces) <= RING_CLEAR_SLOP);
+    const edge = (clear: number, buried: number): number => {
+      let a = clear;
+      let b = buried;
+      while (Math.abs(b - a) > BURIED_EDGE) {
+        const m = 0.5 * (a + b);
+        if (clearAt(m)) a = m;
+        else b = m;
+      }
+      return b;
+    };
+    const n = Math.max(1, Math.ceil((hi - lo) / BURIED_STEP));
+    const step = (hi - lo) / n;
+    const out: { min: number; max: number }[] = [];
+    let clearAny = false;
+    let prevClear: boolean | null = null;
+    let open: number | null = null;
+    for (let i = 0; i <= n; i++) {
+      const at = lo + i * step;
+      const clear = clearAt(at);
+      if (clear) clearAny = true;
+      if (!clear && open === null) open = prevClear === true ? edge(at - step, at) : at;
+      if (clear && open !== null) {
+        out.push({ min: open, max: edge(at, at - step) });
+        open = null;
+      }
+      prevClear = clear;
+    }
+    if (open !== null) out.push({ min: open, max: hi });
+    return clearAny ? out : [];
   }
 
   // A root branch's range (see `RootRail`): from a half-width in from its first

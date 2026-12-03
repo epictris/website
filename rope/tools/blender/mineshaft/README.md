@@ -72,6 +72,13 @@ contains the overview floor, lights, camera, hook and extra display lantern only
 | mine-pickaxe | Tapered iron head, ground pivot |
 | minecart | Open tapered iron hopper, four spoked wheels, steel push grips at both ends; tread-height pivot |
 
+The closed wooden box is exported as `mine-crate` in the editor's **+ Model**
+library. Its source is `assets-src/models/mine-crate.blend`, with a centre
+pivot and the kit's existing painted wood. Re-export from `rope` with
+`bun run model:export mine-crate`, then refresh the editor. Its eight small
+iron pins use the material's constant roughness in glTF; the exporter reports
+their unsupported procedural roughness ramps. Collision is authored separately.
+
 Build the short tiling track segments the track prefabs draw (two sleepers 1.3 m
 apart, the spacing measured on Tris's reference, and 0.65 m of rail beyond each;
 2.6 m long), from the kit's straight and broken track files:

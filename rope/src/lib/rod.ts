@@ -96,6 +96,12 @@ export class RopeRod extends RopeAttachment {
     return world.distanceTo(this.contact.globalPosition) < RopeRod.CUFF_RADIUS;
   }
 
+  // The disc `covers` asks about, as a circle (see `Rope.cutOutsideCover`).
+  static readonly COVER_RADIUS = RopeRod.CUFF_RADIUS;
+  coverCentre(): Vec2 {
+    return this.contact.globalPosition;
+  }
+
   // Which way the hinge points, in the world: along the chain's path from the
   // axis (see the file note).
   facing(): Vec2 {
