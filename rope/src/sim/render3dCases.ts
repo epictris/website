@@ -221,7 +221,7 @@ import {
 } from "../render3d/depthPrepass";
 import { formationSlateMaterial } from "../render3d/formationSlate";
 import { stopAtLoop } from "../render3d/chainVisual";
-import { CHAIN_LINK_LEN, walkChain } from "../render/chainMetrics";
+import { CHAIN_LINK_LEN, walkChain, type ChainLink } from "../render/chainMetrics";
 import { BallPlayer } from "../classes/ballPlayer";
 
 export interface CaseResult {
@@ -3755,22 +3755,30 @@ function glassBallChainEnd(): CaseResult[] {
     coil.push(centre.add(new Vec2(Math.cos(a), Math.sin(a)).mul(radius)));
   }
   coil.push(centre.add(new Vec2(0, loopArm)));
-  const links = (points: Vec2[]): Vec2[] => {
-    const mids: Vec2[] = [];
-    walkChain(points, ({ mid }) => mids.push(mid));
-    return mids;
+  const links = (points: Vec2[]): ChainLink[] => {
+    const laid: ChainLink[] = [];
+    walkChain(points, (link) => laid.push(link));
+    return laid;
   };
   // Every link up to the loop is laid, at the same place: the cut is past it.
   const wound = links(coil);
   const woundRun = [...coil, centre];
   stopAtLoop(woundRun, radius);
   const laid = links(woundRun);
-  const onSurface = wound.filter((m) => m.distanceTo(centre) < loopArm).length;
-  const allLaid = wound.length <= laid.length && wound.every((m, i) => m.distanceTo(laid[i]!) < 1e-12);
-  // Nothing laid past the loop reaches deeper than its inner edge.
-  const deepest = (mids: Vec2[], from: number) =>
-    Math.min(...mids.slice(from).map((m) => m.distanceTo(centre) - CHAIN_LINK_LEN / 2));
-  const woundDeepest = laid.length > wound.length ? deepest(laid, wound.length) : Infinity;
+  const onSurface = wound.filter((l) => l.mid.distanceTo(centre) < loopArm).length;
+  const allLaid = wound.length <= laid.length && wound.every((l, i) => l.mid.distanceTo(laid[i]!.mid) < 1e-12);
+  // Nothing laid past the loop reaches deeper than its inner edge. A link is
+  // drawn `CHAIN_LINK_LEN` long inside along its own heading, centred on its
+  // chord (`ChainLayer.lay`), so its inner ends are `mid ± dir * LEN / 2`.
+  // The link hooked through the loop off a coil leaves the surface at a slant,
+  // not pointing at the centre: bounding it as if it did (`|mid| - LEN / 2`)
+  // put an end 11 mm deeper than the link reaches.
+  const deepest = (run: ChainLink[], from: number) =>
+    Math.min(
+      ...run.slice(from).flatMap((l) => [-1, 1].map((s) => l.mid.add(l.dir.mul((s * CHAIN_LINK_LEN) / 2)).distanceTo(centre))),
+    );
+  const past = laid.length - wound.length;
+  const woundDeepest = past > 0 ? deepest(laid, wound.length) : Infinity;
   // A plain hang, anchor → loop → centre, as the report that made the cut.
   const hang = [new Vec2(0, -1), centre.add(new Vec2(0, -loopArm)), centre];
   stopAtLoop(hang, radius);
@@ -3785,7 +3793,9 @@ function glassBallChainEnd(): CaseResult[] {
     {
       name: "glass chain: ...and none past the loop reaches deeper than its inner edge",
       pass: woundDeepest >= edge - 1e-12 && hangDeepest >= edge - 1e-12 && hung.length > 0,
-      detail: `inner ends at ${(Math.min(woundDeepest, hangDeepest) * 1000).toFixed(2)} mm from the centre, edge ${(edge * 1000).toFixed(2)} mm`,
+      detail:
+        `inner ends at ${(Math.min(woundDeepest, hangDeepest) * 1000).toFixed(2)} mm from the centre, edge ${(edge * 1000).toFixed(2)} mm ` +
+        `(${past} past the loop off the coil, ${hung.length} hung)`,
     },
   ];
 }

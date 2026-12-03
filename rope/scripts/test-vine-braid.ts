@@ -155,7 +155,14 @@ for (const i of used) {
   assert.ok(Math.abs(moved.getY(i) - original[i * 3 + 1]! - 1) < 1e-5);
 }
 const leaves = scene.getObjectByName("vine-leaves") as THREE.InstancedMesh;
-assert.equal(scene.children.filter(n => (n as THREE.InstancedMesh).isInstancedMesh).length, 2,
+// Every instanced mesh anywhere under the scene: the layer draws under its own
+// "vines" group (set back to `ANCHOR_Z`), not straight under what it was given.
+function instancedMeshes(target: THREE.Object3D): THREE.InstancedMesh[] {
+  const found: THREE.InstancedMesh[] = [];
+  target.traverse(n => { if ((n as THREE.InstancedMesh).isInstancedMesh) found.push(n as THREE.InstancedMesh); });
+  return found;
+}
+assert.equal(instancedMeshes(scene).length, 2,
   "only plain cords and blades are instanced; there is no leaf-stalk mesh");
 // Measure rendered blade origins against the rendered tube triangles, rather
 // than asserting the attachment helper against its own formula.
@@ -245,7 +252,8 @@ leaves.getMatrixAt(0, leafA); leaves.getMatrixAt(1, leafB);
 assert.notDeepEqual(leafA.elements.slice(0, 12), leafB.elements.slice(0, 12), "seeded leaves have varied orientations");
 assert.ok(leaves.geometry.getAttribute("uv"), "midrib and vein coordinates travel with the blade");
 assert.ok(leaves.customDepthMaterial && leaves.customDistanceMaterial, "deformed leaves have matching directional and point-shadow materials");
-layer.clear(); assert.ok(!braid.visible && scene.children.filter(n => (n as THREE.InstancedMesh).isInstancedMesh).every(n => (n as THREE.InstancedMesh).count === 0));
+layer.clear(); assert.ok(!braid.visible && instancedMeshes(scene).length === 2 && instancedMeshes(scene).every(n => n.count === 0),
+  "clearing hides the tubes and empties both instanced meshes");
 layer.sync([cord], 1); assert.ok(braid.visible, "cleared tubes can be shown again");
 layer.sync([], 1); assert.equal(scene.getObjectByName("vine-braid-tube"), undefined, "removed vines release their tubes");
 layer.dispose(); assert.equal(scene.children.length, 0);
