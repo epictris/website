@@ -1879,7 +1879,7 @@ function caseWhirlAnchor(): SpringResult {
 // equilibrium (263 N·m of spring against 133 N·m of ball weight, still
 // creeping). The linear spring under the same chain load reaches its closed
 // form (`chain-load`); the pivot must reach its own: I·w²·θ* = m·g·armX(θ*).
-function caseHangSettle(): SpringResult {
+export function caseHangSettle(): SpringResult {
   const details: string[] = [];
   let passed = true;
   const check = (claim: string, got: boolean): void => {
@@ -2073,10 +2073,19 @@ function caseHangSettle(): SpringResult {
   // Against the FINAL value, not the tail mean: a monotone ramp's peak is its
   // last sample, which beats the mean of the window it is still climbing
   // through - a false overshoot.
-  const peak2 = Math.max(...rots2);
+  //
+  // Read as the first crest's fall rather than against the final sample:
+  // driven by the steered ball (the spin motor holds its aim on the tip, so the
+  // ball's turn is coupled to the swing), the loaded bar rings at about 200
+  // frames a period and is still a few hundredths off its balance at frame 899,
+  // where one sample is wherever the ring's phase put it. A crest the bar comes
+  // back down from by 0.02 is a bounce; a monotone crawl never comes back.
+  const peakAt2 = rots2.indexOf(Math.max(...rots2.slice(0, 300)));
+  const peak2 = rots2[peakAt2]!;
+  const fall2 = peak2 - Math.min(...rots2.slice(peakAt2));
   check(
-    `the approach bounces rather than crawling (peak ${peak2.toFixed(3)} overshoots the final ${rots2[899]!.toFixed(3)} by ${(peak2 - rots2[899]!).toFixed(3)}, need 0.02)`,
-    peak2 - rots2[899]! >= 0.02,
+    `the approach bounces rather than crawling (its first crest, ${peak2.toFixed(3)} at f${peakAt2}, falls back ${fall2.toFixed(3)}, need 0.02)`,
+    fall2 >= 0.02,
   );
   // Holding is the MEAN standing still, not two samples agreeing: at damping
   // 0.1 the bar is still ringing about its balance a few hundredths of a
@@ -2085,10 +2094,22 @@ function caseHangSettle(): SpringResult {
   // one, both ringing at the same amplitude - where the march this guards
   // (`session-333f`) moves the mean. Two windows of 150 frames, each more than
   // a period of the 0.5 Hz spring.
+  //
+  // The windows are the ring's own periods, measured off the run (upward
+  // crossings of the late mean), since the loaded bar does not ring at the
+  // bare spring's 0.5 Hz and a window that is not a whole period reads phase.
   const mean = (xs: readonly number[]): number => xs.reduce((a, b) => a + b, 0) / xs.length;
-  const drift2 = Math.abs(mean(rots2.slice(750, 900)) - mean(rots2.slice(600, 750)));
+  const level2Mean = mean(rots2.slice(300));
+  const ups: number[] = [];
+  for (let f = 301; f < rots2.length; f++) {
+    if (rots2[f - 1]! < level2Mean && rots2[f]! >= level2Mean) ups.push(f);
+  }
+  const last = ups.length >= 3 ? ups.slice(-3) : null;
+  const drift2 = last
+    ? Math.abs(mean(rots2.slice(last[1]!, last[2]!)) - mean(rots2.slice(last[0]!, last[1]!)))
+    : Infinity;
   check(
-    `and holds there (its mean moved ${drift2.toFixed(4)} rad between frames 600-749 and 750-899, tol 0.015)`,
+    `and holds there (its mean moved ${drift2.toFixed(4)} rad between the last two periods, f${last?.[0]}-${last?.[1]} and f${last?.[1]}-${last?.[2]}, tol 0.015)`,
     drift2 <= 0.015,
   );
 

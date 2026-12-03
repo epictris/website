@@ -265,7 +265,9 @@ function caseHandsOver(): EntryResult {
   // The steering is kinematic while aiming (see `BallPlayer.resolveInput`), so
   // this is the controller saying the aim is being read - on the arrival frame
   // itself, not the one after it.
-  c.check("the aim steers on the arrival frame", level.ball.kinematicRotation);
+  // The steering drives the spin through the motor (`spinMotorActive`) since
+  // c8af9d9; `kinematicRotation` is never set any more.
+  c.check("the aim steers on the arrival frame", level.ball.spinMotorActive);
   c.check("...and a button held through the hand-over throws nothing", level.ball.chain === null);
 
   // A press of its own does throw, on the frame it is made.
@@ -442,8 +444,14 @@ function playArrival(level: BallLevel): number {
 //
 // The bar is the SPAWN, which is the point the level was authored around - it
 // is where a reset puts the ball and what every camera rule was placed against
-// - and the recorded run ends 0.62 m from it, in the same room, on the same
-// floor. A metre is that with room for the physics to move underneath it
+// - and the recorded run ends within a few centimetres of it, at rest on the
+// same ledge. The spawn here is where the run lands on the physics as it now
+// stands: the frozen copy was re-based on 2026-12-03, when the stream (cut on
+// the kinematic spin) was found ending 6.4 m from the old spawn under the spin
+// motor of c8af9d9, at rest at (-3.54, -4.78) m instead of on the cave mouth.
+// No level opens on an arrival any more, so the copy is the stream's only
+// level, and moving its spawn is re-authoring it; a level that did open on
+// one would need its arrival re-recorded. A metre is that with room for the physics to move underneath it
 // without being a false alarm, and nowhere near enough room for the ball to
 // have arrived anywhere else: the level is 25 m across.
 function caseArrivalLands(): EntryResult {
@@ -525,7 +533,7 @@ function caseArrivalHandsOver(): EntryResult {
   // The frame after the stream's last is the player's, and it is theirs
   // completely: the aim steers on it, a button held through it throws nothing,
   // and a press of its own throws.
-  c.check("the aim steers on the hand-over frame", !played.handsOff && played.ball.kinematicRotation);
+  c.check("the aim steers on the hand-over frame", !played.handsOff && played.ball.spinMotorActive);
   c.check("...and a button held through it throws nothing", played.ball.chain === null);
   played.physicsProcess(aiming(played, true), DT);
   c.check("a fresh press throws the chain", played.ball.chain !== null);

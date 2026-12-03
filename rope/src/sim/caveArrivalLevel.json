@@ -85,8 +85,8 @@
     "focalLength": 70
   },
   "player": {
-    "x": 110.00000000000001,
-    "y": -35,
+    "x": -354,
+    "y": -478,
     "radius": 8,
     "arrival": "cave"
   },

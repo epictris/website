@@ -456,6 +456,18 @@ export function islandOwns(body: PhysicsBody2D): body is RigidBody2D {
 class ContactRow {
   // The contact as last gathered, where the frame's impulses are written back.
   c: ContactConstraint;
+  // A contact between the ball and a free body on its own chain's path: the
+  // chain squeezes the pair together through it, and it is solved at the
+  // chain row's stiffness (`TieTuning.hertz`) rather than the contacts' 30 Hz.
+  // A soft constraint's stiffness is its effective mass times omega squared,
+  // so a light holder's contact is soft in proportion: a 1.5 kg block hung on
+  // a chain, squeezed against the ball by the spin motor's 3 kN through the
+  // 60 Hz row, gave 4 cm at 30 Hz (`ball-winch-hung-anchor`, `session-324f`)
+  // and the ball's coil was read as buried in it. At the row's own hertz the
+  // two soft corrections agree and the contact holds the squeeze the row
+  // makes. The squeeze lease once let the chain give instead, which under a
+  // driven spin pumps (`BallLevel.closeBallRowFrame`).
+  squeezed = false;
   readonly a: RigidBody2D;
   readonly b: PhysicsBody2D;
   la: Vec2;
@@ -943,6 +955,10 @@ export class TieSolver {
                 ? (normal: Vec2) => tipPress(normal.neg())
                 : null;
       const row = new ContactRow(c, pairFriction(c), hard, press, c.a === this.hardBody, gravity);
+      row.squeezed =
+        this.hardBody !== null &&
+        ((c.a === this.hardBody && this.hardHolders.includes(c.b as RigidBody2D)) ||
+          (c.b === this.hardBody && this.hardHolders.includes(c.a)));
       const cached = this.contactCache.get(row.key);
       if (cached) {
         row.n = cached.n;
@@ -1105,7 +1121,7 @@ export class TieSolver {
       solveRows(rows, h, tieSoft, true, s % 2 === 1);
       for (let i = 0; i < contactRows.length; i++) {
         const row = contactRows[i]!;
-        if (row.live) solveContact(row, h, row.hard ? RIGID : contactSoft, !row.hard);
+        if (row.live) solveContact(row, h, row.hard ? RIGID : row.squeezed ? tieSoft : contactSoft, !row.hard);
       }
       for (let i = 0; i < bodies.length; i++) {
         const body = bodies[i]!;
