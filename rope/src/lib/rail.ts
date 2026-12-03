@@ -307,6 +307,9 @@ const CLEAR_TILT_STEPS = 64;
 const BURIED_STEP = 0.01;
 // How finely an edge of a buried stretch is found (`buriedStretches`), metres.
 const BURIED_EDGE = 1e-4;
+// The step the clear stretch at the ring's tilt is walked out in
+// (`RopeClamp.clearSlide`), metres.
+const SLIDE_STEP = 0.005;
 
 // The pull under which the ring is left hanging where it is rather than
 // re-seated: a span this short has no direction worth reading.
@@ -428,6 +431,12 @@ export class RopeClamp extends RopeAttachment {
   // body moves. The cuff closes clear of them and its range stops at them.
   // Empty on a root, whose `stops` already ask the same of the rock.
   private buried: readonly { readonly min: number; readonly max: number }[] = [];
+  // The pieces the range sweep left out when the cuff closed (`overlappedPieces`):
+  // what the slide is bounded against at the ring's own tilt (`clearSlide`),
+  // since nothing else keeps the ring out of them. The stretch of bar that is
+  // clear at the last tilt asked, kept while the tilt is the same.
+  private skipped: readonly ShapeTransform[] = [];
+  private slideCache: { tilt: number; lo: number; hi: number } | null = null;
 
   private constructor(
     contact: RopeContact,
@@ -475,7 +484,8 @@ export class RopeClamp extends RopeAttachment {
     // the ring is seated, from where the sweep will be measured - and the cuff
     // closes at the nearest point of the bar it can (`buriedStretches`).
     if (curve.root === null) {
-      clamp.buried = clamp.buriedStretches(lo, hi, clamp.overlappedPieces());
+      clamp.skipped = clamp.overlappedPieces();
+      clamp.buried = clamp.buriedStretches(lo, hi, clamp.skipped);
       for (const stop of clamp.buried) {
         if (s <= stop.min || s >= stop.max) continue;
         if (stop.min <= lo) s = stop.max;
@@ -550,11 +560,70 @@ export class RopeClamp extends RopeAttachment {
   // OPEN end takes the rest point to the bar's very end and lets the ring lean
   // out over it, since it runs off there anyway.
   private restMin(): number {
-    return this.range.openMin ? this.range.min : this.range.min + Math.max(0, -this.reach());
+    const base = this.range.openMin ? this.range.min : this.range.min + Math.max(0, -this.reach());
+    return this.skipped.length === 0 ? base : Math.max(base, this.clearSlide().lo);
   }
 
   private restMax(): number {
-    return this.range.openMax ? this.range.max : this.range.max - Math.max(0, this.reach());
+    const base = this.range.openMax ? this.range.max : this.range.max - Math.max(0, this.reach());
+    return this.skipped.length === 0 ? base : Math.min(base, this.clearSlide().hi);
+  }
+
+  // The stretch of the bar the ring may slide along at the tilt it has: where
+  // it stands clear of the pieces the range sweep left out (`skipped`), found
+  // outward from where it is in `SLIDE_STEP` steps and to `BURIED_EDGE` at
+  // each edge. The tilt's own half of the same rule is `tiltBand`: between
+  // them the ring neither slides nor swings into its body, which on
+  // `ring-square-322f` it did both ways - held at its tilt it was carried
+  // along the bar into the lantern's box, and held on the bar it swung through
+  // the box to the pull's side. A ring already inside may slide only out,
+  // toward the nearer clear stretch; with none, anywhere.
+  private clearSlide(): { lo: number; hi: number } {
+    const tilt = this.tilt;
+    const c = this.slideCache;
+    if (c !== null && c.tilt === tilt && this.s >= c.lo && this.s <= c.hi) return c;
+    const buried = (at: number): boolean => this.ringDepthAt(tilt, at, this.skipped) > RING_CLEAR_SLOP;
+    const min = this.range.min;
+    const max = this.range.max;
+    const edge = (clear: number, deep: number): number => {
+      let a = clear;
+      let b = deep;
+      while (Math.abs(b - a) > BURIED_EDGE) {
+        const m = 0.5 * (a + b);
+        if (buried(m)) b = m;
+        else a = m;
+      }
+      return a;
+    };
+    const out = (sign: 1 | -1): number => {
+      let x = this.s;
+      const end = sign > 0 ? max : min;
+      while (sign > 0 ? x < end : x > end) {
+        const y = sign > 0 ? Math.min(end, x + SLIDE_STEP) : Math.max(end, x - SLIDE_STEP);
+        if (buried(y)) return edge(x, y);
+        x = y;
+      }
+      return sign > 0 ? Infinity : -Infinity;
+    };
+    let result: { tilt: number; lo: number; hi: number };
+    if (!buried(this.s)) {
+      result = { tilt, lo: out(-1), hi: out(1) };
+    } else {
+      // Inside: the nearer side it comes clear on, searched outward.
+      let up: number | null = null;
+      let down: number | null = null;
+      for (let d = SLIDE_STEP; up === null && down === null && (this.s + d <= max || this.s - d >= min); d += SLIDE_STEP) {
+        if (this.s + d <= max && !buried(this.s + d)) up = this.s + d;
+        if (this.s - d >= min && !buried(this.s - d)) down = this.s - d;
+      }
+      if (up !== null && (down === null || up - this.s <= this.s - down)) result = { tilt, lo: this.s, hi: Infinity };
+      else if (down !== null) result = { tilt, lo: -Infinity, hi: this.s };
+      else result = { tilt, lo: -Infinity, hi: Infinity };
+      this.slideCache = null;
+      return result;
+    }
+    this.slideCache = result;
+    return result;
   }
 
   // The normal from the centreline to the surface the ring rests on, in the
@@ -781,7 +850,11 @@ export class RopeClamp extends RopeAttachment {
     // the bar, which there points into the lantern: the rim, where the chain
     // leaves the ring and the drape is pinned, stood 18.2 mm inside the glass
     // for all 480 clamped frames, and the drape pinned in solid thrashed.
-    if (!this.ringClearAt(target)) target = this.clearTilt(wanted);
+    if (!this.ringClearAt(this.tilt)) {
+      if (!this.ringClearAt(target)) target = this.clearTilt(wanted);
+    } else {
+      target = this.tiltBand(target);
+    }
     // Within a step of the target the ring is AT the target - the closed form
     // `tilt + (target - tilt)` is an ulp off it in floats, and the jam is an
     // exact angle.
@@ -791,6 +864,34 @@ export class RopeClamp extends RopeAttachment {
     this.tilt = next;
     this.setParam(this.s);
     return true;
+  }
+
+  // `target`, or as far toward it from the tilt the ring has as it can swing
+  // without an end of the ring entering another piece of its body: the
+  // ring cannot swing THROUGH its body (see `clearSlide` for the slide's
+  // half). Walked in steps of the clear-tilt search and bisected to
+  // `BURIED_EDGE` radians at the first buried one; a swing that meets nothing
+  // is `target` exactly.
+  private tiltBand(target: number): number {
+    if (target === this.tilt) return target;
+    const sign = target > this.tilt ? 1 : -1;
+    const step = (2 * this.tiltMax) / CLEAR_TILT_STEPS;
+    let x = this.tilt;
+    while (sign > 0 ? x < target : x > target) {
+      const y = sign > 0 ? Math.min(target, x + step) : Math.max(target, x - step);
+      if (!this.ringClearAt(y)) {
+        let a = x;
+        let b = y;
+        while (Math.abs(b - a) > BURIED_EDGE) {
+          const m = 0.5 * (a + b);
+          if (this.ringClearAt(m)) a = m;
+          else b = m;
+        }
+        return a;
+      }
+      x = y;
+    }
+    return target;
   }
 
   // Whether both ends of the ring - its band's mean radius out along its long
