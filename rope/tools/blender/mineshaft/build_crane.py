@@ -7,6 +7,8 @@ from pathlib import Path
 import math
 import random
 import sys
+import json
+import subprocess
 
 import bpy
 import numpy as np
@@ -27,6 +29,10 @@ TAU = math.tau
 MODEL_SCALE = .6
 CRANE_HEIGHT_M = 3.0
 PLATFORM_LENGTH_M = 2.5
+PLATFORM_WIDTH_M = 2.1
+# Game depth (Z) is Blender Y. Keep timber and cord gauges unchanged.
+PLATFORM_WIDTH_SCALE = PLATFORM_WIDTH_M / (1.82 * PLATFORM_LENGTH_M / 4.1)
+PLATFORM_RIM_Y = .82 * PLATFORM_WIDTH_SCALE
 scene.unit_settings.system = 'METRIC'
 scene.unit_settings.scale_length = 1
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -62,8 +68,28 @@ wood, edgewood, endwood = dest.materials
 darkwood = mat('Oak • worn recessed joints', (.10,.060,.025))
 iron = mat('Iron • charcoal forged bands', (.075,.085,.087), metallic=.45, rough=.73)
 ironedge = mat('Iron • worn warm edges', (.20,.18,.135), metallic=.55, rough=.62)
-rope_mats = [mat('Flax • twisted strand '+str(i), c) for i,c in enumerate([
-    (.48,.325,.135), (.58,.405,.185), (.40,.255,.099)])]
+# Export the actual runtime fibre maps and lay constants, avoiding a second
+# approximation of the game's rope material in Python.
+rope_maps = OUT / 'rope-material'
+subprocess.run(['bun', 'run', str(ROOT / 'scripts/export-rope-material.ts'),
+                str(rope_maps)], cwd=ROOT, check=True)
+rope_style = json.loads((rope_maps / 'material.json').read_text())
+rope_color = bpy.data.images.load(str(rope_maps / 'color.png'), check_existing=True)
+rope_color['generated_by'] = 'scripts/export-rope-material.ts'
+rope_color.pack()
+rope_normal = bpy.data.images.load(str(rope_maps / 'normal.png'), check_existing=True)
+rope_normal['generated_by'] = 'scripts/export-rope-material.ts'
+rope_normal.colorspace_settings.name = 'Non-Color'
+rope_normal.pack()
+rope_mat = mat('Manila • game rope fibres', (1, 1, 1), texture=rope_color,
+               rough=rope_style['roughness'])
+rope_shader = rope_mat.node_tree.nodes.get('Principled BSDF')
+rope_shader.inputs['Specular IOR Level'].default_value = .5
+normal_tex = rope_mat.node_tree.nodes.new('ShaderNodeTexImage')
+normal_tex.image = rope_normal
+normal_map = rope_mat.node_tree.nodes.new('ShaderNodeNormalMap')
+rope_mat.node_tree.links.new(normal_tex.outputs['Color'], normal_map.inputs['Color'])
+rope_mat.node_tree.links.new(normal_map.outputs['Normal'], rope_shader.inputs['Normal'])
 kit = None
 
 
@@ -178,13 +204,16 @@ def bolt(x,y,z,r=.035):
     cylinder('Hand-forged round pin',(x,y+.016,z),(x,y-.025,z),r,ironedge,10)
 
 
-def tube(name, points, radius, materials, sides=6):
+def tube(name, points, radius, materials, sides=6, crowns=None, fibre_tile=None):
     points=[Vector(p) for p in points]
-    verts=[];faces=[]
+    verts=[];faces=[];uv=[];distances=[0.]
     previous=None
     for i,p in enumerate(points):
         tangent=(points[min(i+1,len(points)-1)]-points[max(0,i-1)]).normalized()
-        if previous is None:
+        if i: distances.append(distances[-1] + (p-points[i-1]).length)
+        if crowns is not None:
+            normal=(crowns[i]-tangent*crowns[i].dot(tangent)).normalized()
+        elif previous is None:
             axis=Vector((0,1,0)) if abs(tangent.y)<.9 else Vector((1,0,0))
             normal=tangent.cross(axis).normalized()
         else:
@@ -195,18 +224,26 @@ def tube(name, points, radius, materials, sides=6):
     for i in range(len(points)-1):
         for j in range(sides):
             faces.append((i*sides+j,i*sides+(j+1)%sides,(i+1)*sides+(j+1)%sides,(i+1)*sides+j))
+            if fibre_tile:
+                v0,v1=distances[i]/fibre_tile,distances[i+1]/fibre_tile
+                uv.append([(j/sides,v0),((j+1)/sides,v0),((j+1)/sides,v1),(j/sides,v1)])
     faces.extend([tuple(reversed(range(sides))),tuple((len(points)-1)*sides+j for j in range(sides))])
-    o=mesh(name,verts,faces,materials)
-    for p in o.data.polygons:p.use_smooth=True
+    if fibre_tile:
+        uv.extend([[(.5,.5)]*sides,[(.5,.5)]*sides])
+    o=mesh(name,verts,faces,materials,uv=uv)
+    for p in o.data.polygons:p.use_smooth=p.index < (len(points)-1)*sides
     return o
 
 
 def rope(name, points, radius=.033):
-    """Three modeled helical strands, following a continuous load-bearing path."""
+    """Runtime rope proportions, crown-oriented UVs and shared fibre maps."""
+    strand_radius = radius / (1 + rope_style['strandOffsetRatio'])
+    offset = strand_radius * rope_style['strandOffsetRatio']
+    lay = radius * rope_style['layRadiusRatio']
     path=[]
     for a,b in zip(points,points[1:]):
         a,b=Vector(a),Vector(b)
-        n=max(1,math.ceil((b-a).length/.018))
+        n=max(1,math.ceil((b-a).length/(lay/24)))
         path.extend(a+(b-a)*i/n for i in range(n))
     path.append(Vector(points[-1]))
     frames=[];distance=0;normal=None
@@ -219,11 +256,14 @@ def rope(name, points, radius=.033):
         if i:distance+=(p-path[i-1]).length
         frames.append((normal.copy(),side,distance))
     for strand in range(3):
-        centers=[]
+        centers=[];crowns=[]
         for p,(n,s,d) in zip(path,frames):
-            ang=TAU*(d/(radius*4.8)+strand/3)
-            centers.append(p+radius*.48*(n*math.cos(ang)+s*math.sin(ang)))
-        tube(name+' / strand '+str(strand+1),centers,radius*.57,[rope_mats[strand]])
+            ang=TAU*(d/lay+strand/3)
+            crown=n*math.cos(ang)+s*math.sin(ang)
+            centers.append(p+offset*crown)
+            crowns.append(crown)
+        tube(name+' / strand '+str(strand+1),centers,strand_radius,[rope_mat],
+             sides=16,crowns=crowns,fibre_tile=strand_radius*rope_style['fibreTileRadiusRatio'])
 
 
 def coil(name, center, radius, turns, rise, axis='Z', thickness=.029):
@@ -264,7 +304,7 @@ def wheel(name,x,y,z,r,width):
 
 
 crane=collection('mine-wooden-crane')
-crane.asset_data.description='Muted painted oak crane with braced mast, hand winch, grooved pulley and modeled flax rope. Ground pivot beneath mast; Z up, -Y front.'
+crane.asset_data.description='Muted painted oak crane with braced mast, hand winch, grooved pulley and modeled manila rope. Ground pivot beneath mast; Z up, -Y front.'
 crane['pivot']='Ground beneath mast'
 # Foot skids, cross sill, mast and four sturdy triangular foot braces.
 for y in [-.48,.48]:
@@ -315,34 +355,31 @@ for y in [-.195,.195]:
 path=[(wx-.22,0,wz+.05),(-.40,0,4.50),(-.33,0,4.65),(-.18,0,4.72),(.02,0,4.69),(.38,0,4.62),(2.6,0,4.54),(4.20,0,4.47),(px,0,pz+.39)]
 path += [(px+.39*math.cos(a),0,pz+.39*math.sin(a)) for a in np.linspace(math.pi/2,0,18)[1:]]
 DROP_X=px+.39
-path += [(DROP_X,0,2.53)]
 rope('Continuous hoisting line',path,.033)
-coil('Hoist eye seizing',(DROP_X,0,2.57),.045,3,.14,thickness=.023)
-# Socket is the top of the platform ring in the arranged study.
+# The live hoist starts at this exit from the sheave; no baked dangling tail.
 socket=bpy.data.objects.new('socket.load',None);crane.objects.link(socket)
-socket.location=(DROP_X,0,2.46);socket.empty_display_type='ARROWS';socket.empty_display_size=.18
-rope('Hoist tied eye',[(DROP_X,0,2.65),(DROP_X-.065,0,2.47),(DROP_X,0,2.43),(DROP_X+.065,0,2.47),(DROP_X,0,2.65)],.026)
+socket.location=(DROP_X,0,pz);socket.empty_display_type='ARROWS';socket.empty_display_size=.18
 
 platform=collection('mine-wooden-platform')
-platform.asset_data.description='Painted oak lifting platform with four twisted flax slings and forged suspension ring. Pivot at ring crown; 2.5 x 1.11 m deck. Z up, -Y front.'
+platform.asset_data.description='Painted oak lifting platform with four twisted manila slings and forged suspension ring. Pivot at ring crown; 2.5 x 2.1 m deck. Z up, -Y front.'
 platform['pivot']='Top of suspension ring'
-platform['deck_size_m']=[4.1*MODEL_SCALE,1.82*MODEL_SCALE]
+platform['deck_size_m']=[PLATFORM_LENGTH_M,PLATFORM_WIDTH_M]
 # Model is authored at the hanging pivot, so it can swing as one independent asset.
 DECK=-2.0
 ring('Forged suspension ring',(0,0,-.17),.17,.037,ironedge)
-for y in [-.82,.82]:
+for y in [-PLATFORM_RIM_Y,PLATFORM_RIM_Y]:
     beam('Heavy long platform rim',(-2.04,y,DECK-.12),(2.04,y,DECK-.12),.19,.24)
 for x in [-1.97,1.97]:
-    beam('Platform end bearer',(x,-.90,DECK-.12),(x,.90,DECK-.12),.20,.24)
+    beam('Platform end bearer',(x,-.90*PLATFORM_WIDTH_SCALE,DECK-.12),(x,.90*PLATFORM_WIDTH_SCALE,DECK-.12),.20,.24)
 for x in [-1.0,1.0]:
-    beam('Under-deck cross batten',(x,-.82,DECK-.245),(x,.82,DECK-.245),.15,.14)
+    beam('Under-deck cross batten',(x,-PLATFORM_RIM_Y,DECK-.245),(x,PLATFORM_RIM_Y,DECK-.245),.15,.14)
 for i in range(12):
     x=-1.80+i*3.60/11
-    beam('Individual deck plank %02d'%(i+1),(x,-.76,DECK-.034),(x,.76,DECK-.034+rng.uniform(-.008,.008)),.315,.12)
-    for y in [-.64,.64]:
+    beam('Individual deck plank %02d'%(i+1),(x,-PLATFORM_RIM_Y+.06,DECK-.034),(x,PLATFORM_RIM_Y-.06,DECK-.034+rng.uniform(-.008,.008)),.315,.12)
+    for y in [-PLATFORM_RIM_Y+.18,PLATFORM_RIM_Y-.18]:
         cylinder('Recessed deck nail',(x,y,DECK+.023),(x,y,DECK+.030),.018,iron,6)
 for x in [-1.92,1.92]:
-    for y in [-.83,.83]:
+    for y in [-.83*PLATFORM_WIDTH_SCALE,.83*PLATFORM_WIDTH_SCALE]:
         beam('Corner timber binding post',(x,y,DECK-.28),(x,y,DECK+.22),.20,.20)
         bolt(x,y-.11,DECK-.1,.042)
         # All four load ropes attach at the ring rather than floating above it.
@@ -400,7 +437,7 @@ for o in platform.objects:
     o.location*=factor
     if o.type=='MESH':
         for v in o.data.vertices:v.co*=factor
-platform['deck_size_m']=[PLATFORM_LENGTH_M,1.82*MODEL_SCALE*factor]
+platform['deck_size_m']=[PLATFORM_LENGTH_M,PLATFORM_WIDTH_M]
 platform['deck_below_pivot_m']=2*MODEL_SCALE*factor
 
 
@@ -438,7 +475,7 @@ cam.location*=MODEL_SCALE
 for c in list(cam.users_collection):c.objects.unlink(cam)
 guide.objects.link(cam)
 cam.rotation_euler=(target-cam.location).to_track_quat('-Z','Y').to_euler()
-cam.data.type='ORTHO';cam.data.ortho_scale=10.4*MODEL_SCALE;scene.camera=cam
+cam.data.type='ORTHO';cam.data.ortho_scale=11.6*MODEL_SCALE;scene.camera=cam
 scene.render.engine='CYCLES';scene.cycles.samples=48
 scene.cycles.use_denoising=True
 scene.render.threads_mode='FIXED';scene.render.threads=12

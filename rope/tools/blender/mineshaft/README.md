@@ -9,8 +9,10 @@ smoked ochre timber, flat painted grain, blue charcoal iron and warm emissive la
 assets using the same muted ochre timber, soft grain, cut ends and baked edge
 wear as `mine-support`. Their materials are appended from that model's retained
 authoring shaders and use the kit's `paint_coords`, `end_coords` and
-`sleeper_seed` attributes. Forged pins and three-strand modeled flax rope
-complete the rig. Rebuild and export with:
+`sleeper_seed` attributes. Forged pins and three-strand modeled manila rope
+complete the rig. The builder runs `scripts/export-rope-material.ts` with Bun
+to reuse the game’s fibre colour and normal maps, lay proportions and roughness.
+Strand UVs follow their crowns and arc lengths, including the lashings. Rebuild and export with:
 
 ```sh
 blender -b -noaudio --factory-startup --python-exit-code 1 --python rope/tools/blender/mineshaft/build_crane.py
@@ -21,10 +23,11 @@ bun run model:export mine-wooden-platform
 
 Sources are `assets-src/models/mine-wooden-{crane,platform}.blend`. Refresh the
 editor's **+ Model** library after export. The crane includes its braced mast,
-base, hand winch, pulley and hoisting line. Its origin is ground height under
-the mast; `socket.load` marks the ring attachment in Blender.
+base, hand winch, pulley and hoisting line ending at the pulley exit, without
+a dangling rope or tied eye. Its origin is ground height under the mast;
+`socket.load` marks the exit for a live hoist attachment in Blender.
 The crane is exactly 3 m tall, with the bottom of its feet at Z=0. The platform's
-origin is the crown of its suspension ring. Its 2.5 × 1.11 m nominal deck lies
+origin is the crown of its suspension ring. Its 2.5 × 2.1 m nominal deck lies
 1.22 m below that origin; four slings and their corner lashings move with the
 platform. The lashing posts project slightly beyond the deck. Both start from
 the kit's 0.6 in-game size, then fit these agreed dimensions directly in their
