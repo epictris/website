@@ -27,13 +27,17 @@ base, hand winch, pulley and hoisting line ending at the pulley exit, without
 a dangling rope or tied eye. Its origin is ground height under the mast;
 `socket.load` marks the exit for a live hoist attachment in Blender.
 The crane is exactly 3 m tall, with the bottom of its feet at Z=0. The platform's
-origin is the crown of its suspension ring. Its 2.5 × 2.1 m nominal deck lies
+origin is the crown of its suspension ring. Its 2.1 × 2.1 m square deck lies
 1.22 m below that origin; four slings and their corner lashings move with the
 platform. The lashing posts project slightly beyond the deck. Both start from
 the kit's 0.6 in-game size, then fit these agreed dimensions directly in their
 geometry: place them at **scale 1**, with
 Blender set to metres, Z up, -Y front. These are appearance assets;
 collision and any moving hoist rig are authored separately in the level editor.
+The platform's slings, corner lashings and tucked tails use the runtime rope's
+6.3 cm outer diameter, compensated for the asset's final scale. Narrowing the
+deck preserves its hanging height; the ropes are generated after the deck fit
+so their cross-sections remain round. The fine ring whipping stays thinner.
 
 `assets-src/studies/mineshaft/wooden-crane-and-platform.blend` arranges both
 assets together, with an inspection render at `wooden-crane-and-platform.png`.

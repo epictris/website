@@ -35,6 +35,7 @@ forEachRopeSection(0, 0, (across, depth) => { offset = Math.hypot(across, depth)
 writeFileSync(join(out, "material.json"), JSON.stringify({
   color: ROPE_COLOR,
   roughness: .88, // vineTube.ts MeshStandardMaterial
+  radiusM: offset + ROPE_STRAND_RADIUS,
   strandOffsetRatio: offset / ROPE_STRAND_RADIUS,
   layRadiusRatio: ROPE_LAY / (offset + ROPE_STRAND_RADIUS),
   fibreTileRadiusRatio: ROPE_FIBRE_TILE / ROPE_STRAND_RADIUS,

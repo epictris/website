@@ -12,7 +12,7 @@ import subprocess
 
 import bpy
 import numpy as np
-from mathutils import Vector
+from mathutils import Matrix, Vector
 
 ROOT = Path(__file__).resolve().parents[3]
 MODELS = ROOT / 'assets-src/models'
@@ -28,10 +28,12 @@ TAU = math.tau
 # Bake this into geometry: the new assets are placed at scale 1 in the editor.
 MODEL_SCALE = .6
 CRANE_HEIGHT_M = 3.0
-PLATFORM_LENGTH_M = 2.5
+PLATFORM_LENGTH_M = 2.1
 PLATFORM_WIDTH_M = 2.1
-# Game depth (Z) is Blender Y. Keep timber and cord gauges unchanged.
-PLATFORM_WIDTH_SCALE = PLATFORM_WIDTH_M / (1.82 * PLATFORM_LENGTH_M / 4.1)
+# Preserve the hanging height and timber gauge when narrowing the deck.
+PLATFORM_SCALE = 2.5 / 4.1
+# Game depth (Z) is Blender Y.
+PLATFORM_WIDTH_SCALE = PLATFORM_WIDTH_M / (1.82 * PLATFORM_SCALE)
 PLATFORM_RIM_Y = .82 * PLATFORM_WIDTH_SCALE
 scene.unit_settings.system = 'METRIC'
 scene.unit_settings.scale_length = 1
@@ -361,12 +363,13 @@ socket=bpy.data.objects.new('socket.load',None);crane.objects.link(socket)
 socket.location=(DROP_X,0,pz);socket.empty_display_type='ARROWS';socket.empty_display_size=.18
 
 platform=collection('mine-wooden-platform')
-platform.asset_data.description='Painted oak lifting platform with four twisted manila slings and forged suspension ring. Pivot at ring crown; 2.5 x 2.1 m deck. Z up, -Y front.'
+platform.asset_data.description='Painted oak lifting platform with four twisted manila slings and forged suspension ring. Pivot at ring crown; 2.1 x 2.1 m square deck. Z up, -Y front.'
 platform['pivot']='Top of suspension ring'
 platform['deck_size_m']=[PLATFORM_LENGTH_M,PLATFORM_WIDTH_M]
 # Model is authored at the hanging pivot, so it can swing as one independent asset.
 DECK=-2.0
 ring('Forged suspension ring',(0,0,-.17),.17,.037,ironedge)
+deck_start=set(platform.objects)
 for y in [-PLATFORM_RIM_Y,PLATFORM_RIM_Y]:
     beam('Heavy long platform rim',(-2.04,y,DECK-.12),(2.04,y,DECK-.12),.19,.24)
 for x in [-1.97,1.97]:
@@ -378,16 +381,29 @@ for i in range(12):
     beam('Individual deck plank %02d'%(i+1),(x,-PLATFORM_RIM_Y+.06,DECK-.034),(x,PLATFORM_RIM_Y-.06,DECK-.034+rng.uniform(-.008,.008)),.315,.12)
     for y in [-PLATFORM_RIM_Y+.18,PLATFORM_RIM_Y-.18]:
         cylinder('Recessed deck nail',(x,y,DECK+.023),(x,y,DECK+.030),.018,iron,6)
-for x in [-1.92,1.92]:
-    for y in [-.83*PLATFORM_WIDTH_SCALE,.83*PLATFORM_WIDTH_SCALE]:
+# Fit the actual hewn deck bounds, including the end bearers, to a square.
+# Transform the timber before constructing ropes so their sections stay round.
+bpy.context.view_layer.update()
+deck_objects=set(platform.objects)-deck_start
+points=[o.matrix_world @ v.co for o in deck_objects for v in o.data.vertices]
+deck_scale=[size / PLATFORM_SCALE / (max(p[k] for p in points)-min(p[k] for p in points))
+            for k,size in enumerate((PLATFORM_LENGTH_M,PLATFORM_WIDTH_M))]
+deck_transform=Matrix.Diagonal((*deck_scale,1,1))
+for o in deck_objects:
+    world=o.matrix_world.copy()
+    o.data.transform(world.inverted() @ deck_transform @ world)
+platform_rope_radius=rope_style['radiusM']/PLATFORM_SCALE
+platform['rope_diameter_m']=2*rope_style['radiusM']
+for x in [-1.92*deck_scale[0],1.92*deck_scale[0]]:
+    for y in [-.83*PLATFORM_WIDTH_SCALE*deck_scale[1],.83*PLATFORM_WIDTH_SCALE*deck_scale[1]]:
         beam('Corner timber binding post',(x,y,DECK-.28),(x,y,DECK+.22),.20,.20)
         bolt(x,y-.11,DECK-.1,.042)
         # All four load ropes attach at the ring rather than floating above it.
         top=(math.copysign(.13,x),math.copysign(.025,y),-.25)
         endp=(x,y,DECK+.16)
-        rope('Four-point sling', [top,((top[0]+x)*.5,y*.50,(top[2]+endp[2])*.5-.022),endp],.032)
-        coil('Corner lashing',(x,y,DECK+.10),.126,2.5,.13,thickness=.028)
-        rope('Lashing tucked tail',[(x,y-.12,DECK+.13),(x+.065,y-.16,DECK-.02),(x+.04,y-.13,DECK-.13)],.023)
+        rope('Four-point sling', [top,((top[0]+x)*.5,y*.50,(top[2]+endp[2])*.5-.022),endp],platform_rope_radius)
+        coil('Corner lashing',(x,y,DECK+.08),.17,2.5,.27,thickness=platform_rope_radius)
+        rope('Lashing tucked tail',[(x,y-.17,DECK+.13),(x+.065,y-.21,DECK-.02),(x+.04,y-.18,DECK-.13)],platform_rope_radius)
         coil('Ring sling whipping',(math.copysign(.155,x),math.copysign(.027,y),-.28),.046,2,.07,thickness=.019)
 socket=bpy.data.objects.new('socket.deck',None);platform.objects.link(socket)
 socket.location=(0,0,DECK);socket.empty_display_type='ARROWS';socket.empty_display_size=.16
@@ -432,7 +448,7 @@ for o in crane.objects:
     if o.type=='MESH':
         for v in o.data.vertices:v.co*=factor
 crane['height_m']=CRANE_HEIGHT_M
-factor=PLATFORM_LENGTH_M/(4.1*MODEL_SCALE)
+factor=PLATFORM_SCALE/MODEL_SCALE
 for o in platform.objects:
     o.location*=factor
     if o.type=='MESH':
