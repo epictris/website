@@ -588,6 +588,7 @@ function composite(renderer: THREE.WebGLRenderer, sun: THREE.DirectionalLight, d
     });
     compositeQuad = new THREE.Mesh(geometry, material);
     compositeQuad.frustumCulled = false;
+    compositeScene.add(compositeQuad);
   }
   const material = compositeQuad.material;
   material.uniforms["staticDepth"]!.value = depth;
@@ -595,9 +596,26 @@ function composite(renderer: THREE.WebGLRenderer, sun: THREE.DirectionalLight, d
   const target = renderer.getRenderTarget();
   const face = renderer.getActiveCubeFace();
   const mip = renderer.getActiveMipmapLevel();
+  const autoClear = renderer.autoClear;
+  const autoReset = renderer.info.autoReset;
   renderer.setRenderTarget(live as THREE.WebGLRenderTarget);
-  renderer.renderBufferDirect(compositeCamera, compositeScene, compositeQuad.geometry, material, compositeQuad, null as unknown as THREE.GeometryGroup);
-  renderer.setRenderTarget(target, face, mip);
+  // Through three's own `render`, nested in the frame's, and not straight to
+  // `renderBufferDirect`: only `render` uploads a geometry's buffers
+  // (`WebGLObjects.update`), and a quad drawn straight from an attribute that
+  // was never uploaded draws nothing - which the composite did, unnoticed,
+  // from 30baed4 until 2026-12-04 (every static caster's shadow gone once it
+  // settled: BALL's cave lit bright in the editor's ▶ Test). Not cleared
+  // first: it draws over the live pass, and it leaves the frame's draw counts
+  // (`renderer.info`, the perf HUD's) as they were.
+  renderer.autoClear = false;
+  renderer.info.autoReset = false;
+  try {
+    renderer.render(compositeScene, compositeCamera);
+  } finally {
+    renderer.autoClear = autoClear;
+    renderer.info.autoReset = autoReset;
+    renderer.setRenderTarget(target, face, mip);
+  }
 }
 
 // Wrap three's shadow pass so a sun whose fit has a static map

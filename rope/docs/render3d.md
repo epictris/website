@@ -174,7 +174,11 @@ The replay itself runs at ~35 fps in the last row, so most frames there carry a 
   A caster still for 30 frames (600 for one that has moved before) goes into a static depth map on the live map's own texel grid, a quarter of the frame wider on every side and under the same light position and depth range; each frame draws only the rest and lays the static depth in at a whole-texel offset (the nearer of the two).
   Redrawn when the view leaves its margin, a member moves, hides or goes, a caster rises past its light position, a receiver lies past its far plane, or enough casters have settled outside it.
   The fit tracks each mesh's world box and re-boxes only what moved.
-  The shadow pass went from 714 draws to ~36, and the frame is the same to the pixel: 0 pixels differ from the per-frame map at frames 120, 156 and 200 of 385f, with the casters near the ball forced live over the static map too; the `sun shadows (static):` cases hold what the fit decides.
+  The shadow pass went from 714 draws to ~36; the `sun shadows (static):` cases hold what the fit decides.
+  As first merged (30baed4) the composite drew nothing, and every caster's shadow went once it settled (2026-12-04, Tris: BALL's cave lit bright a third of a second into a ▶ Test): it drew its quad with `renderBufferDirect`, which never uploads a geometry's buffers - only `render` does (`WebGLObjects.update`) - so it now goes through a nested `render`.
+  The check that passed it was blind: 385f's platform is behind a shelter, where the sun is the bake's (shelterSun.ts), so hiding all 628 static casters there changed no pixel at all.
+  Checked again where the sun's shadow is seen, BALL's spawn in the editor's ▶ Test, static map against the per-frame map: 2 of 1.44 M pixels differ by more than 3 levels (up to 29), shadow-edge texels the static map's wider projection rasterises a texel apart; the background's brightness is the same (50.88 either way, 58.57 with the bug).
+  No GPU step in `bun run test` draws a shadow, so nothing there would have caught it.
 - **The depth prepass is for big meshes and the views drawn at size** (`depthPrepass.ts`).
   A mesh under `PREPASS_MIN_TRIANGLES` (2000) lays no depth first: 96 of the view's 120 stand-ins were crate planks and rail chairs of 44-500 triangles, one more draw each for no fill saved.
   The stand-ins are on `PREPASS_LAYER`, which only `Scene3D`'s two lenses enable, so the probe (and the mirror) draw none.
