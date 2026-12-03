@@ -541,6 +541,24 @@ export class BallHook extends RigidBody2D {
   // reason the header gives: a bounce is "nothing happened, keep going" and an
   // attach is the throw being over, so a single earliest-hit scan would let
   // build order decide both. The caller ranks them.
+  // The launch: the cuff is swept out of the thrower's rim to where it was
+  // spawned (`from` to here), and set down on the first surface it meets on
+  // the way, so its first flight step strikes that surface. Spawned past it
+  // instead, a cuff straddling a surface thinner than itself never met it: a
+  // throw straight down at a 6 cm hook-proof strip the ball rode on, its
+  // stowed cuff resting on the strip's top, came out with the cuff through
+  // the strip and bit the floor under it, and the chain, wrapped round the
+  // strip's far end, was dropped as too long (`hook-sparks`' drag). Nothing
+  // in the way, the cuff stays exactly where it was spawned.
+  clearLaunch(from: Vec2): void {
+    const to = this.globalPosition;
+    const motion = to.sub(from);
+    if (motion.lengthSquared() <= 0) return;
+    const { anchor, proof } = this.sweepPath(from, motion);
+    const t = Math.min(anchor?.t ?? Infinity, proof?.t ?? Infinity);
+    if (t < 1) this.globalPosition = from.add(motion.mul(Math.max(0, t)));
+  }
+
   private sweepPath(from: Vec2, motion: Vec2): { anchor: SweepHit | null; proof: SweepHit | null } {
     let anchor: SweepHit | null = null;
     let proof: SweepHit | null = null;

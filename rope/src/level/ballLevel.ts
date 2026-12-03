@@ -870,9 +870,18 @@ export class BallLevel {
     // corrections pumping 15-39 J a frame into the pair. The scenery is not
     // named here: leased against a face, a ball whirled wound tight to a
     // ceiling ratcheted its chain 5.4 cm (`ball-wind-up`).
+    // Not while the spin motor is winding against the chain: the over-length
+    // that stands then is the row's stretch under the motor's torque on the
+    // rim, which turning back would take out, and the motor is an actuator,
+    // not a surface. Leased as a squeeze, every frame's stretch became chain:
+    // a ball wound up a slab it was chained to ran 196 mm over its 1.1 m at
+    // 0.8 mm a frame, the motor at its full rating the whole time
+    // (`wound-tight`).
     const path = chain.path();
     const holders: Vec2[] = [];
-    for (const c of this.world.frameContacts) {
+    const motorWinding =
+      this.ball.spinMotorActive && this.ball.spinMotorTorque * chain.lengthPerRadian(this.ball) > 0;
+    for (const c of motorWinding ? [] : this.world.frameContacts) {
       if (c.normalImpulse <= 0 || !(c.b instanceof RigidBody2D)) continue;
       if (c.a === this.ball && path.some((n) => n.contact.obj === c.b)) holders.push(c.normal);
       else if (c.b === this.ball && path.some((n) => n.contact.obj === c.a)) holders.push(c.normal.neg());

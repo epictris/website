@@ -1245,6 +1245,21 @@ export class RigidBody2D extends PhysicsBody2D {
   // The pawl's accumulated impulse this step (N·m·s, in the ratchet's
   // direction, never negative).
   spinRatchetImpulse = 0;
+  // The pawl's BACKLASH, radians: how far the drum may turn back before a
+  // tooth catches it, as a real ratchet's tooth pitch lets it. The pawl holds
+  // the angle of its tooth, not a zero spin: one that refused every backward
+  // velocity kept each forward wobble of a stalled drum and took away each
+  // backward one, so a ball wound tight against a slab ratcheted its chain's
+  // tension from the motor's 3 kN to 7.3 kN with the drum standing still
+  // (`wound-tight`). Behind the pitch the wobble is free, and the tooth
+  // follows the drum forward one pitch behind it (`beginSpinMotorStep`). The
+  // pitch is the winch's (`BallPlayer.PAWL_PITCH`), as turn at the spool.
+  spinRatchetBacklash = 0;
+  // The angle the tooth holds, and the direction it was set for.
+  spinRatchetTooth = 0;
+  spinRatchetSide = 0;
+  // The backward spin the gap to the tooth allows this step, rad/s.
+  spinRatchetGive = 0;
   // How much of a kinematic spin's traction the contact solve may fund this
   // frame, 0..1. A steered ball's spin is written before the frame knows
   // whether the chain will refuse it, and the contact solve sells the whole
@@ -1845,8 +1860,18 @@ export function beginSpinMotorStep(body: RigidBody2D, h: number): void {
   if (!body.spinMotorActive || invI <= 0 || h <= 0) {
     body.spinMotorImpulse = body.spinMotorLow = body.spinMotorHigh = 0;
     body.spinMotorTorque = 0;
+    body.spinRatchetSide = 0;
+    body.spinRatchetGive = 0;
     return;
   }
+  // The tooth: set a pitch behind the drum when the pawl engages, and carried
+  // forward with the drum, a pitch behind it, as the drum winds on.
+  const r = body.spinMotorRatchet;
+  const angle = body.globalRotation;
+  const tooth = angle - r * body.spinRatchetBacklash;
+  if (r !== body.spinRatchetSide || r * (tooth - body.spinRatchetTooth) > 0) body.spinRatchetTooth = tooth;
+  body.spinRatchetSide = r;
+  body.spinRatchetGive = r === 0 ? 0 : Math.max(0, r * (angle - body.spinRatchetTooth)) / h;
   const w = body.angularVelocity;
   const torque = body.spinMotorMaxTorque;
   const drive = w === 0 ? torque : Math.min(torque, body.spinMotorPower / Math.abs(w));
@@ -1874,7 +1899,7 @@ export function solveSpinMotor(body: RigidBody2D): void {
   const r = body.spinMotorRatchet;
   if (r === 0) return;
   const held = body.spinRatchetImpulse;
-  const pawl = Math.max(0, held - (body.angularVelocity * r) / invI);
+  const pawl = Math.max(0, held - (body.angularVelocity * r + body.spinRatchetGive) / invI);
   body.spinRatchetImpulse = pawl;
   body.angularVelocity += invI * r * (pawl - held);
 }

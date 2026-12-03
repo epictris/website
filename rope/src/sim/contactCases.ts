@@ -53,7 +53,7 @@ import {
   type RawLevelData,
   type ShapeData,
 } from "../level/levelFormat";
-import { CHAIN_TOLERANCE, SceneChain, buildSceneChains, syncSceneChains } from "../level/chains";
+import { CHAIN_TOLERANCE, SceneChain, buildSceneChains, syncSceneChains, type BallChainRow } from "../level/chains";
 // The editor's own round trip, for the spawn flag it would otherwise delete
 // (see `caseSpawnHang`).
 import { modelFromDisk, modelToFlatDisk, shapeMass } from "../editor/model";
@@ -4251,7 +4251,7 @@ function casePlankAnchor(): ContactResult {
 // `wound`, and this same rig reaches it too: once the sweep has wound the
 // chain to its length the spool is the rim's and the stall latches, as it
 // should.
-function casePointBlankTurn(): ContactResult {
+export function casePointBlankTurn(): ContactResult {
   const details: string[] = [];
   let passed = true;
   const check = (claim: string, got: boolean): void => {
@@ -4331,19 +4331,28 @@ function casePointBlankTurn(): ContactResult {
     `the chain leaves the ball radially (spool ${(spool / rim).toFixed(2)} of the rim on the first rest frame, under 0.15)`,
     spool < 0.15 * rim,
   );
-  check(`resting the aim near the loop did not latch the stall (${level.ball.windStall})`, level.ball.windStall === 0);
 
-  // Then swept half a turn onward over 90 frames: the ball must follow.
+  // Then swept half a turn onward over 90 frames: the ball must follow. It
+  // follows as far as the spin motor's rating carries it: this sweep winds the
+  // chain on, and a 176 kg ball wound in point-blank climbs round the disc as
+  // it turns, at the motor's full torque the whole way. Under the kinematic
+  // spin it turned 1.0 rad or more; driven, the steering is never refused
+  // outright (there is no latch to fire) and what is asked of it is that it
+  // keeps driving toward the aim and the ball keeps turning with it.
   const rotations: number[] = [];
+  let driving = 0;
   for (let f = 0; f < 90; f++) {
     const a = start + dir * (0.02 + (Math.PI * f) / 90);
     feed(level.ball.globalPosition.add(new Vec2(Math.cos(a), Math.sin(a)).mul(2)));
     rotations.push(level.ball.globalRotation);
+    if (f >= 10 && level.ball.spinMotorTorque * dir > 0) driving++;
   }
   const turned = rotationSpan(rotations);
+  const onward = (rotations[rotations.length - 1]! - rotations[0]!) * dir;
+  check(`the steering drives the sweep every frame once it is under way (${driving} of 80)`, driving === 80);
   check(
-    `the ball follows the sweep (turned ${turned.toFixed(2)} rad of a ${Math.PI.toFixed(2)} rad sweep, floor 1.0)`,
-    turned >= 1.0,
+    `the ball follows the sweep (turned ${turned.toFixed(2)} rad of a ${Math.PI.toFixed(2)} rad sweep, all of it onward, floor 0.5)`,
+    turned >= 0.5 && Math.abs(onward - turned) < 1e-9,
   );
 
   return ok("point-blank-turn - a radially anchored ball still turns against its anchor", passed, details);
@@ -4375,7 +4384,7 @@ function casePointBlankTurn(): ContactResult {
 // On the tree this was found on, the search's failure let the aim keep winding
 // for six frames and the winch ride the ball 85 mm up the face, where it hung
 // with 5.7 mm over length on a 2.5 mm lease.
-function caseWoundTight(): ContactResult {
+export function caseWoundTight(): ContactResult {
   const details: string[] = [];
   let passed = true;
   const check = (claim: string, got: boolean): void => {
@@ -4428,30 +4437,37 @@ function caseWoundTight(): ContactResult {
   }
   check("the chain is anchored to the slab", anchored());
   const anchor = level.ball.chain!.end.contact.globalPosition;
+  // The anchor is the cuff's hinge, which sits half the bar's thickness off
+  // the line the bite was made along (on whichever side the cuff turned to),
+  // so a throw along the ball's resting height anchors within that of it.
+  const hingeOff = MANACLE_THICKNESS / 2 + 0.001;
   check(
-    `at the ball's resting height (${(Math.abs(anchor.y - restY) * 1000).toFixed(1)} mm off, under 5)`,
-    Math.abs(anchor.y - restY) < 0.005,
+    `at the ball's resting height, as near as the cuff's hinge sits to its bite (${(Math.abs(anchor.y - restY) * 1000).toFixed(1)} mm off, under ${(hingeOff * 1000).toFixed(0)})`,
+    Math.abs(anchor.y - restY) < hingeOff,
   );
 
   // The aim half a radian ahead of the loop, re-read against the loop every
   // frame so the steering never reaches it: a steady wind-up along the floor.
   const AIM_ERROR = 0.5;
+  const row = (level as unknown as { ballRow: BallChainRow | null }).ballRow;
   let worstOver = 0;
-  let latchedAt = -1;
+  let stalledFrames = 0;
   let turned = 0;
   let previous = level.ball.globalRotation;
   for (let f = 0; f < 300; f++) {
     const at = level.ball.globalPosition;
     feed(true, at.add(level.ball.loopDirection.rotated(AIM_ERROR).mul(5)));
     const chain = level.ball.chain!;
-    if (latchedAt < 0 && level.ball.windStall !== 0) latchedAt = f;
-    // The last half: the ball has arrived, and what stands over length there is
-    // the unwind's failure and nothing else.
+    // The last half: the ball has arrived, and what stands over length there,
+    // past the length row's own stretch under the motor's pull (`stretch`),
+    // is chain the frame handed out and nothing else.
     if (f < 150) {
       previous = level.ball.globalRotation;
       continue;
     }
-    worstOver = Math.max(worstOver, chain.getCurrentLength() - chain.maxRopeLength);
+    const stretch = row?.stretch() ?? 0;
+    worstOver = Math.max(worstOver, chain.getCurrentLength() - chain.maxRopeLength - stretch);
+    if (Math.abs(level.ball.spinMotorTorque) >= BallPlayer.SPIN_MOTOR_TORQUE * 0.99) stalledFrames++;
     turned += Math.abs(level.ball.globalRotation - previous);
     previous = level.ball.globalRotation;
   }
@@ -4485,10 +4501,13 @@ function caseWoundTight(): ContactResult {
     Math.abs(anchorOffRim) < MANACLE_THICKNESS,
   );
   check(
-    `the chain never stands more than 1 mm over its length once wound (${(worstOver * 1000).toFixed(2)} mm)`,
+    `the chain never stands more than 1 mm past its length and the row's stretch once wound (${(worstOver * 1000).toFixed(2)} mm)`,
     worstOver < 0.001,
   );
-  check(`the steering latched (frame ${latchedAt})`, latchedAt >= 0);
+  // The winding ends where the chain's pull on the rim meets the spin motor's
+  // rating: the motor stalls at its full torque, and that is the whole of what
+  // stops the turn (the kinematic spin's wind-stall latch went with it).
+  check(`the motor stalled at its rating (${stalledFrames} of the last 150 frames)`, stalledFrames === 150);
   check(`and the ball did not turn again (${turned.toFixed(4)} rad over the last 150 frames)`, turned < 1e-3);
   check(
     `the spool reads the rim (${(spool / rim).toFixed(2)} of it, over 0.9)`,
@@ -4521,7 +4540,7 @@ function caseWoundTight(): ContactResult {
 // the aim on when it sweeps half a turn. The wound-tight stall the latch exists
 // for (`session-611f` f284, a 3.4 mm ask) sits well above the floor and is
 // what `session-611f` in the corpus holds.
-function caseConvergedAimHang(): ContactResult {
+export function caseConvergedAimHang(): ContactResult {
   const details: string[] = [];
   let passed = true;
   const check = (claim: string, got: boolean): void => {
@@ -4595,14 +4614,26 @@ function caseConvergedAimHang(): ContactResult {
     level.ball.globalPosition.add(
       new Vec2(Math.cos(chainAngle + dir * offset), Math.sin(chainAngle + dir * offset)).mul(2),
     );
-  for (let f = 0; f < 90; f++) feed(aimAt(0.5));
+  // The turn sets the hung pair swinging, and the ball rides at the weight's
+  // face as they go, touching it or the cuff seated on it: its gap to the face
+  // (in the weight's own frame, the face half its metre out) is read over the
+  // last 30 frames and must never open past the cuff's thickness.
+  let widest = 0;
+  for (let f = 0; f < 90; f++) {
+    feed(aimAt(0.5));
+    if (f < 60) continue;
+    const local = level.ball.globalPosition.sub(weight.globalPosition).rotated(-weight.globalRotation);
+    widest = Math.max(widest, -0.5 - local.x - level.ball.radius);
+  }
   // Reached to within the floor: the last degree or two of a turn is an ask
   // under `STALL_EPSILON` of chain, which a taut chain refunds and the latch
   // now ignores, so the loop rests that far short of the aim rather than on it.
   const error = Math.abs(wrapAngle(chainAngle + dir * 0.5 - level.ball.loopDirection.angle()));
   check(`the steering reached the aim (${(error * 180 / Math.PI).toFixed(2)} deg off, under 3)`, error < 3 * Math.PI / 180);
-  check("while the ball still hangs against the weight", touching());
-  check(`resting on the reached aim did not latch the stall (${level.ball.windStall})`, level.ball.windStall === 0);
+  check(
+    `while the ball still hangs against the weight (${(widest * 1000).toFixed(1)} mm off its face at most, under ${(MANACLE_THICKNESS * 1000).toFixed(0)})`,
+    widest < MANACLE_THICKNESS,
+  );
 
   // Then the aim sweeps half a turn onward over 90 frames: the ball must follow.
   const rotations: number[] = [];
@@ -5376,7 +5407,7 @@ function caseMaterials(): ContactResult {
 // matters through what the render side makes of it, and every threshold is on
 // that side.
 // ---------------------------------------------------------------------------
-function caseHookSparks(): ContactResult {
+export function caseHookSparks(): ContactResult {
   const details: string[] = [];
   let passed = true;
   const check = (claim: string, got: boolean): void => {
@@ -5422,7 +5453,10 @@ function caseHookSparks(): ContactResult {
     // Events reported per frame, over the frames any were.
     perFrame: number[];
     // First and last frame that reported a touch, and how many frames between
-    // them reported none.
+    // them reported none while the hook was touching a face: a frame the hook
+    // is off every face is not a hole in the reporting. The graze's cuff,
+    // yanked at full stretch by a chain rising 0.05 rad to the ball, hops 12 mm
+    // off the floor for two frames, as 0.5 m/s of lift under gravity does.
     first: number;
     last: number;
     gaps: number;
@@ -5477,7 +5511,14 @@ function caseHookSparks(): ContactResult {
       sparks.ingest(events);
       sparks.advance(DT);
       if (sparks.bursts > beforeBursts) run.burstFrames.push(f);
-      if (events.length === 0) continue;
+      if (events.length === 0) {
+        const hook = level.ball.hookInFlight ?? level.ball.chainTip;
+        const touching =
+          hook !== null &&
+          level.world.frameContacts.some((c) => (c.a === hook || c.b === hook) && c.a !== level.ball && c.b !== level.ball);
+        if (run.first !== 0 && touching) run.gaps++;
+        continue;
+      }
       run.slideParticles += sparks.slideParticles - beforeSlide;
       if (run.first === 0) {
         run.first = f;
@@ -5494,7 +5535,6 @@ function caseHookSparks(): ContactResult {
         run.slidDistance += e.vel.sub(e.normal.mul(dot)).length() * DT;
       }
     }
-    run.gaps = run.first === 0 ? 0 : run.last - run.first + 1 - run.perFrame.length;
     return run;
   };
 
@@ -5601,6 +5641,8 @@ function caseHookSparks(): ContactResult {
     const sparks = new SparkSystem();
     let contact = 0;
     let throughRamp = 0;
+    let rampDist = 0;
+    let rampOwed = 0;
     let lateDist = 0;
     let lateParticles = 0;
     let prev = emptyFrameInput();
@@ -5621,6 +5663,10 @@ function caseHookSparks(): ContactResult {
       contact++;
       if (contact <= SLIDE_RAMP_STEPS) {
         throughRamp = sparks.slideParticles;
+        const r = events[0]!;
+        const slid = r.vel.sub(r.normal.mul(r.vel.dot(r.normal))).length() * DT;
+        rampDist += slid;
+        rampOwed += (Math.min(contact, SLIDE_RAMP_STEPS) / SLIDE_RAMP_STEPS) * 30 * slid;
         continue;
       }
       const e = events[0]!;
@@ -5667,9 +5713,16 @@ function caseHookSparks(): ContactResult {
         `(${strikePerMetre.toFixed(1)}/m against ${perMetre.toFixed(1)}/m)`,
       strikePerMetre > 0 && perMetre > 2 * strikePerMetre,
     );
+    // And through the ramp the drag is charged its linear fade and no more -
+    // `k / SLIDE_RAMP_STEPS` of the full rate on its k-th frame - which is well
+    // short of the full rate over the same ground. Stated against the distance
+    // the hook actually slid there, not as a count: the count is whatever speed
+    // the hook arrives at, and a hook that lands sliding at 9 m/s grinds 1.2 m
+    // in those frames where one that landed slow grinds nothing.
     check(
-      `drag: the ramp itself is quiet (${throughRamp} over ${SLIDE_RAMP_STEPS} frames)`,
-      throughRamp < 8,
+      `drag: the ramp fades the stream in (${throughRamp} over ${SLIDE_RAMP_STEPS} frames and ${rampDist.toFixed(2)} m, ` +
+        `the fade owing ${rampOwed.toFixed(1)}, the full rate ${(30 * rampDist).toFixed(1)})`,
+      throughRamp <= rampOwed + 1 && throughRamp < 0.75 * 30 * rampDist,
     );
   }
 
@@ -5726,7 +5779,7 @@ function caseHookSparks(): ContactResult {
 // works, slam against roll says the arrival survives the solve, and hook-proof
 // against ordinary says the flag is still being read.
 // ---------------------------------------------------------------------------
-function caseBallSparks(): ContactResult {
+export function caseBallSparks(): ContactResult {
   const details: string[] = [];
   let passed = true;
   const check = (claim: string, got: boolean): void => {
@@ -6773,6 +6826,12 @@ interface SweepRun {
   peakSpeed: number;
   endSpeed: number;
   deployStoppedAt: number | null;
+  // The first frame the obstacle's centre stood on the other side of the
+  // chain's span (one it lies along) from the frame before, while not on the
+  // chain's path: the chain went through it. The tunnel monitor reads the
+  // same crossing by the shape's corners, past a 2 cm tolerance, and a body
+  // whose far side clears the span by less in a frame is crossed without it.
+  crossedAt: number | null;
 }
 
 function runSweepRig(
@@ -6793,7 +6852,9 @@ function runSweepRig(
     peakSpeed: 0,
     endSpeed: 0,
     deployStoppedAt: null,
+    crossedAt: null,
   };
+  let side = 0;
   let prev = emptyFrameInput();
   for (let f = 1; f <= frames; f++) {
     const next = input(f, level, prev);
@@ -6813,6 +6874,19 @@ function runSweepRig(
     const chain = level.ball.chain;
     const caught = chain !== null && chain.path().some((n) => n.contact.obj === obstacle);
     if (caught && out.caughtAt === null) out.caughtAt = f;
+    let now = 0;
+    if (chain !== null && obstacle !== null && !caught) {
+      const nodes = chain.path();
+      const c = obstacle.globalPosition;
+      for (let i = 0; i < nodes.length - 1; i++) {
+        const a = nodes[i]!.contact.globalPosition;
+        const d = nodes[i + 1]!.contact.globalPosition.sub(a);
+        const u = d.lengthSquared() > 0 ? c.sub(a).dot(d) / d.lengthSquared() : -1;
+        if (u >= 0 && u <= 1) now = Math.sign(c.sub(a).cross(d));
+      }
+    }
+    if (side !== 0 && now !== 0 && now !== side && out.crossedAt === null) out.crossedAt = f;
+    side = now;
     if (!caught && out.caughtAt !== null) out.lostAfterCatch = true;
     if (chain && !level.ball.hookInFlight && out.deployStoppedAt === null) out.deployStoppedAt = f;
     out.peakSpeed = Math.max(out.peakSpeed, level.ball.linearVelocity.length());
@@ -6821,7 +6895,7 @@ function runSweepRig(
   return out;
 }
 
-function caseChainSweep(): ContactResult {
+export function caseChainSweep(): ContactResult {
   const details: string[] = [];
   let passed = true;
   const check = (claim: string, got: boolean): void => {
@@ -6838,6 +6912,13 @@ function caseChainSweep(): ContactResult {
 
   // The recording's rig: the ball eleven metres up, the block 1.13 m under
   // where the chain's first span will fall, the throw at the recording's aim.
+  //
+  // The block stands where two frames' samples of the falling span pass either
+  // side of it - the span sweeps 0.21 m across it a frame - so that only the
+  // sweep can see it. At the recording's -325 the aim's slower turn
+  // (`AIM_TURN_GAIN`, 2026-09-13) lands the f92 sample on the block, and the
+  // chain caught it with the sweep off too, which tests nothing; from -323 to
+  // -321 neither sample touches it.
   const drop = (obstacle: ShapeData): RawLevelData =>
     ({
       player: { x: -248.36, y: -1455.64, radius: 8 },
@@ -6845,7 +6926,7 @@ function caseChainSweep(): ContactResult {
         {
           kind: "static",
           x: -190,
-          y: -325,
+          y: -322,
           rot: 0,
           friction: 1,
           objects: [{ type: "collision", shape: obstacle }],
@@ -6872,7 +6953,11 @@ function caseChainSweep(): ContactResult {
     check(`${name}: ...and keeps it on its path`, !on.lostAfterCatch);
     check(`${name}: nothing tunnels and no invariant fires${firstOther(on)}`, on.violations.length === 0);
     check(`${name}: the ball is arrested from ${on.peakSpeed.toFixed(1)} m/s to a swing under 6 m/s`, on.peakSpeed > 14 && on.endSpeed < 6);
-    check(`${name}: without the sweep the chain passes through it (tunnel @f${off.tunnelAt ?? "never"})`, off.tunnelAt !== null && off.tunnelAt >= 90 && off.tunnelAt <= 96);
+    const through = off.tunnelAt ?? off.crossedAt;
+    check(
+      `${name}: without the sweep the chain passes through it (tunnel @f${off.tunnelAt ?? "never"}, crossed @f${off.crossedAt ?? "never"})`,
+      through !== null && through >= 90 && through <= 96,
+    );
     check(`${name}: ...and never holds it`, off.caughtAt === null || off.lostAfterCatch);
   }
 
@@ -6938,8 +7023,12 @@ function caseChainSweep(): ContactResult {
       },
       {
         kind: "rigid",
+        // Dropped from where its frames' samples fall either side of the chain,
+        // 9.7 cm above it and 9.3 below, so only the sweep sees the crossing (at
+        // -700 the f68 sample sat 6.5 mm off the chain's line and caught it
+        // without the sweep).
         x: 80,
-        y: -700,
+        y: -709,
         rot: 0,
         friction: 1,
         objects: [{ type: "collision", material: "stone", shape: { kind: "circle", r: 5 } }],

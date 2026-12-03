@@ -209,6 +209,16 @@ export class BallPlayer extends RigidBody2D {
   // Spool rate (m per radian) below which turning does not wind chain and the
   // stall has nothing to limit.
   static readonly STALL_MIN_SPOOL = 0.001;
+  // The winch pawl's tooth pitch, metres of chain: how far the drum may be
+  // driven back before the pawl catches it (`RigidBody2D.spinRatchetBacklash`).
+  // It has to clear the chain row's own stretch under the motor's rated pull
+  // (1.4 mm at 3 kN on `wound-tight`): a stalled drum relaxing that stretch
+  // must never reach its tooth, or it chatters on it - at a 0.5 or 1 mm pitch
+  // the ball wound against `ball-sparks`' post hit the tooth every 18 frames
+  // and ground sparks off the steel, and from 2 mm up it stands still. Five
+  // millimetres, so nothing a swing does to the drum gets more than that of
+  // chain back out of it (`session-224f` paid out 15 cm with no pawl at all).
+  static readonly PAWL_PITCH = 0.005;
   // Share of the aim's turn the unwind must give back for the turn to count
   // as refused outright: what latches `windStall`, and what stops the aim
   // steering carrying a lap (see `resolveInput`).
@@ -1211,6 +1221,9 @@ export class BallPlayer extends RigidBody2D {
       const spool = this.chain && this.chainAnchored ? this.chain.lengthPerRadian(this) : 0;
       this.spinMotorRatchet =
         Math.abs(spool) > BallPlayer.STALL_MIN_SPOOL && spool * demand > 0 ? Math.sign(demand) : 0;
+      // The pawl's pitch, as turn: `PAWL_PITCH` of chain at the spool.
+      this.spinRatchetBacklash =
+        this.spinMotorRatchet !== 0 ? BallPlayer.PAWL_PITCH / Math.abs(spool) : 0;
     } else {
       this.spinMotorTorque = 0;
       this.aimError = null;
@@ -1432,6 +1445,8 @@ export class BallPlayer extends RigidBody2D {
     hook.addCollisionExceptionWith(this);
     this.hookInFlight = hook;
     this.spawnBody?.(hook);
+    // From the cuff's bar wholly inside the ball, out to the muzzle.
+    hook.clearLaunch(muzzle.sub(dir.mul(2 * MANACLE_REACH)));
 
     // Chain origin on the ball's edge, in the ball's local frame — it rotates
     // with the ball.
