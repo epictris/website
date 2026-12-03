@@ -565,22 +565,145 @@ console.log("PASS growing, placing, sliding and removing berries in the editor")
 // Measured on BALL's three berries: hanging sags them 83, 94 and 197 mm and a
 // slow wind holds 75, 90 and 182 of it; rolled back, the same wind let them
 // spring to 7, 15 and 37 mm ABOVE the unloaded rest.
+//
+// These cases were written against BALL's two berry plants, and BALL is
+// authored live: its re-authoring of 2026-10-15 (2bed329) took the plants out
+// and left the cases reaching into a level without them. So they carry the
+// plants themselves, as BALL had them (`git show 2bed329~1:rope/levels/ball.json`):
+// the boulder they hang from, its two anchors, the two plants, and the pool
+// the second plant's tail lies in. The pool is part of the plant: its 7.15 m
+// cord reaches into it, and without its drag the plant settles 5 mm off where
+// its berries were placed. With it, the legs BALL had are BALL's own: the
+// whip runs on them end bit-identical to the same runs on BALL at 2bed329~1.
 
-import ballJson from "../levels/ball.json";
+// BALL's boulder-5 outline, in its own frame (pixels), and where it stood.
+const BOULDER: readonly (readonly [number, number])[] = [
+  [-216.49592439856482, 218.7924190115313], [-261.9863054553314, 170.00076776554286],
+  [-292.9670675688645, 176.34051372769835], [-391.8901160229972, 245.00076776554272],
+  [-430.191386212219, 278.66102180338686], [-492.1529104392853, 291.34051372769807],
+  [-563.8035455338965, 217.23797334925447], [-594.9637995717404, 183.26683017895473],
+  [-770.7650697609627, -21.229901823921466], [-896.4349427420403, -248.89650680787562],
+  [-1035.2746887041956, -509.3740009242853], [-899.8804970797636, -604.8643819810513],
+  [-497.3581762443108, -877.6752711135069], [-335.9351277901779, -838.0823496782964],
+  [-613.7331299822764, -689.2426037161408], [-752.2971945877866, -609.242603716141],
+  [-831.8901160229966, -517.1015875647635], [-859.7010051554527, -495.2714605458414],
+  [-866.3516402500635, -456.7906984323083], [-778.6721483257526, -264.9253636375758],
+  [-709.3420213068304, -154.8420611455988], [-665.6817672689858, -99.22028288068813],
+  [-559.7010051554529, 24.343781724822087], [-433.9478296823968, -7.845329142722587],
+  [-187.13058960383285, -150.3453291427222], [-83.20754114969986, -210.3453291427225],
+  [-10.265254809100627, -264.00558318056653], [21.875761342277205, -288.33571019948903],
+  [65.48792066395445, -382.7972344265554], [137.93982594778728, -407.30685336978905],
+  [179.1000799856317, -356.0152021238002], [232.76033402347608, -283.0729157832007],
+  [254.76995296670944, -214.95113751828998], [258.11931787209846, -159.14986732906803],
+  [219.14817470179875, -136.6498673290681], [185.84690451257688, -94.3293592533794],
+  [190.35652345581013, -56.51847012092397], [173.70588836119916, -35.358216083079505],
+  [117.05525326658818, -83.47999434799019], [59.42385605844406, -73.30050242367903],
+  [12.95271288814425, -63.79088348044559], [-22.848557301077516, -25.800502423679077],
+  [-31.32931941461076, 19.510386708776277], [-52.310081528143805, 43.170640746620656],
+  [-50.97033556598836, 65.49114882230944], [-61.951097679521396, 106.4719109358426],
+  [-48.78122469844367, 139.28280006829797], [-60.431859793054635, 169.10330814398677],
+  [-53.9126219065878, 240.39495938997499], [-71.72351103904296, 279.5455944845858],
+  [-120.02478122826498, 295.8853404467414], [-167.83567036072043, 283.0744513142865],
+];
 
-// BALL is authored live, and since 2026-10-12 a plain vine hangs 0.6 m under
-// its first plant's first berry, so a hook thrown from 0.95 m below catches
-// that vine's link instead; the legs are berries with a clear line of fire.
+// BALL's berry plants as flat level data, in pixels.
+const berryPlants = (): RawLevelData => ({
+  format: 2,
+  player: { x: 935, y: 370, radius: 8 },
+  bodies: [
+    {
+      kind: "static",
+      name: "boulder-5",
+      x: 1343.0514467528617,
+      y: -334.99999999999994,
+      rot: 0.5235987755982987,
+      friction: 1,
+      objects: [
+        {
+          type: "collision",
+          x: 676.0424048598352,
+          y: 653.2683270925718,
+          shape: { kind: "poly", verts: BOULDER.map(([x, y]) => ({ x, y })) },
+          impermeable: true,
+        },
+        { type: "anchor", id: 15, x: 48.58916264461447, y: -28.05296613256666 },
+        { type: "anchor", id: 18, x: -85.76364479765778, y: 55.03368178228144 },
+      ],
+    },
+    {
+      kind: "water",
+      x: 3325,
+      y: 354.9999999999996,
+      rot: 0,
+      friction: 1,
+      flow: 0,
+      drag: 5,
+      objects: [{ type: "collision", x: -1859.9999999999995, y: -7.499999999999929, shape: { kind: "rect", w: 770, h: 45 } }],
+    },
+  ],
+  vines: [
+    {
+      anchor: 15,
+      length: 675,
+      density: 40,
+      stiffness: 0.4,
+      starberry: {
+        radius: 25,
+        stemLength: 38,
+        sway: 0.3,
+        glow: 1.5,
+        seed: 1701,
+        offsets: [
+          { x: -27.567923359038105, y: 36.02540626501976 },
+          { x: 35.84262098200508, y: 44.750248707344234 },
+        ],
+        radii: [15, 15],
+        along: [343.9745937349802, 416.6848541250868],
+        berryDensity: 2000,
+        stretch: 0.5,
+      },
+    },
+    {
+      anchor: 18,
+      length: 715,
+      stiffness: 0.4,
+      braidSeed: 1701,
+      starberry: {
+        along: [313.10751393319845, 214.45153942000306, 107.90308694575215],
+        offsets: [
+          { x: 43.73888925419589, y: 32.113741978385825 },
+          { x: -46.261110745804146, y: 30.76971649158118 },
+          { x: -46.261110745804146, y: 27.31816896583208 },
+        ],
+        radius: 15,
+        stemLength: 38,
+        sway: 0.3,
+        glow: 1.5,
+        seed: 1701,
+        radii: [15, 15, 15],
+        berryDensity: 2000,
+      },
+    },
+  ],
+});
+
+// The berries with a clear line of fire from below. In BALL a plain vine hung
+// 0.6 m under the first plant's first berry (since 2026-10-12), a hook thrown
+// from 0.95 m below caught that vine's link instead, and that berry was no
+// leg; the plants carried here hang alone, so it is one. The second plant's
+// highest berry is not: it hangs 1.1 m straight above that plant's middle
+// one, so a ball 0.95 m under it would start inside the middle berry.
 const BALL_LEGS: readonly (readonly [number, number])[] = [
+  [0, 0],
   [0, 1],
   [1, 0],
   [1, 1],
 ];
 
-// BALL with the ball placed `below` metres under one of its berries, and a
-// feed that holds fire with the aim wherever it is told.
+// The plants with the ball placed `below` metres under one of their berries,
+// and a feed that holds fire with the aim wherever it is told.
 function underBerry(plant: number, which: number, below: number) {
-  const level = new BallLevel(flatLevelOf(structuredClone(ballJson) as LevelSource));
+  const level = new BallLevel(berryPlants());
   const berry = level.vines.filter((v) => v.starberry)[plant]!.berries[which]!;
   const rest = berry.fruit.globalPosition;
   level.ball.globalPosition = rest.add(new Vec2(0, below));
@@ -638,7 +761,16 @@ console.log("PASS a wind-up keeps bearing down on the berry it hangs from");
 // a berry carried the chain's cuff round at 2 m/s and wound 10 cm of coil a
 // frame onto a ball whose aim had stalled, and the stall lease paid it out
 // until a 30 cm chain flew a 2.7 m path at 46 m/s (plans/berry-whip.md). The
-// lease bar is the other half of that: 2.4 m then, under 12 cm now.
+// lease bar is the other half of that: 2.4 m then, under 12 cm now. It is
+// also the spin motor's (c8af9d9) squeeze lease: wound tight against the
+// berry it hangs from, the ball pressed it with the motor at its full 360
+// N·m, and the over-length the motor's own pull stood was leased as the
+// berry refusing the chain, 0.8 mm a frame, which the motor wound straight
+// onto the ball: 349 mm on every leg at either pace, the same ball wound into
+// the same 15 cm berry on the same 0.29 m of chain, until the ball's contacts
+// with the berry fell from two to one and the refusal they measured (343 mm)
+// fell below the lease. No lease while the motor winds against the chain
+// (b8e2932): under 0.1 mm.
 for (const [period, ballBar, berryBar] of [
   [48, 5, 5],
   [24, 8, 8],
@@ -691,7 +823,7 @@ console.log("PASS a berry cannot be whipped into a slingshot, and never spins");
 // sweep's cord 7 to 14 cm shorter for a second, and the rows' within 16 mm.
 {
   const measure = (plant: number, which: number): { back: number; unit: boolean; after: boolean } => {
-    const data = flatLevelOf(structuredClone(ballJson) as LevelSource);
+    const data = berryPlants();
     for (const v of data.vines ?? []) {
       if (!v.starberry) continue;
       v.starberry.sway = 0.5;
