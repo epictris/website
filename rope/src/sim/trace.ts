@@ -19,6 +19,7 @@ import {
 } from "../engine/body";
 import { bodyOverlapCircle, circleOverlap, shapeRadius } from "../engine/collision";
 import { shapeContacts } from "../engine/manifold";
+import { polyEdgeNormal } from "../engine/shapes";
 import { BallHook } from "../classes/ballHook";
 import { button, emptyFrameInput, type FrameInput } from "../input/frameInput";
 import { isSeamVertex, type Rope } from "../classes/rope";
@@ -2477,8 +2478,63 @@ export function checkBallInvariants(level: BallLevel): Violation[] {
   out.push(...checkTieChains(frame, level.tieChains));
   out.push(...checkRootBends(frame, level.world));
   out.push(...checkSleepers(frame, level.world));
+  out.push(...checkContactDepths(frame, level.world));
   return out;
 }
+
+// ---- contact depth ------------------------------------------------------------
+// A polygon contact is made against a face of one of its two pieces, and no
+// contact against a face lies deeper than that piece reaches behind it: past
+// the piece's far side, the incident point is outside it. `session-732f`'s
+// lantern was held for the rest of the run by a contact 5.15 m deep through a
+// sliver of its outline 6 cm thick, and replayed HEALTHY on every invariant -
+// `chain-body-embedded`, asking the manifold how deep it was, was told the
+// same thing and believed it. This asks the frame's own contacts (the world's
+// and the island's) what no manifold can say about itself.
+//
+// The reference face is the one whose outward normal is the contact's: `b`'s
+// along it, `a`'s against it. A pair of parallel faces both qualify, and the
+// thicker answers, so only a contact through every face it could have been
+// made against is reported.
+export function checkContactDepths(frame: number, world: World): Violation[] {
+  const out: Violation[] = [];
+  for (const c of world.frameContacts) {
+    if (c.depth <= CONTACT_THROUGH_LIMIT) continue;
+    const sa = c.a.getShapes()[c.shapeA];
+    const sb = c.b.getShapes()[c.shapeB];
+    if (!sa || !sb || sa.shape.kind === "circle" || sb.shape.kind === "circle") continue;
+    const thickness = Math.max(
+      thicknessBehind(sb.worldVertices(), c.normal),
+      thicknessBehind(sa.worldVertices(), c.normal.neg()),
+    );
+    if (thickness === -Infinity || c.depth <= thickness + CONTACT_THROUGH_LIMIT) continue;
+    out.push({
+      frame,
+      kind: "contact-through-piece",
+      detail:
+        `body#${c.a.buildIndex}[${c.shapeA}] on body#${c.b.buildIndex}[${c.shapeB}] ` +
+        `${(c.depth * 1000).toFixed(0)}mm deep against a piece ${(thickness * 1000).toFixed(0)}mm thick`,
+    });
+  }
+  return out;
+}
+
+// How far a piece reaches behind its face whose outward normal is `n`, or
+// -Infinity when it has no such face.
+function thicknessBehind(verts: readonly Vec2[], n: Vec2): number {
+  let best = -Infinity;
+  for (let i = 0; i < verts.length; i++) {
+    if (polyEdgeNormal(verts, i).dot(n) < 1 - 1e-6) continue;
+    let reach = 0;
+    for (const v of verts) reach = Math.max(reach, -n.dot(v.sub(verts[i]!)));
+    best = Math.max(best, reach);
+  }
+  return best;
+}
+
+// Metres past a piece's far side a contact may report before it is one made
+// through it: well over float noise, well under any thin piece authored.
+const CONTACT_THROUGH_LIMIT = 0.005;
 
 // ---- scene chains -----------------------------------------------------------
 // What `session-235f` replayed HEALTHY with: nine slats of a rope bridge

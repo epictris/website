@@ -3,6 +3,45 @@
 Original Blender geometry and materials for the game's cool slate cave palette:
 smoked ochre timber, flat painted grain, blue charcoal iron and warm emissive lantern globes.
 
+## Wooden crane and suspended platform
+
+`mine-wooden-crane` and `mine-wooden-platform` are independent reference-led
+assets using the same muted ochre timber, soft grain, cut ends and baked edge
+wear as `mine-support`. Their materials are appended from that model's retained
+authoring shaders and use the kit's `paint_coords`, `end_coords` and
+`sleeper_seed` attributes. Forged pins and three-strand modeled flax rope
+complete the rig. Rebuild and export with:
+
+```sh
+blender -b -noaudio --factory-startup --python-exit-code 1 --python rope/tools/blender/mineshaft/build_crane.py
+cd rope
+bun run model:export mine-wooden-crane
+bun run model:export mine-wooden-platform
+```
+
+Sources are `assets-src/models/mine-wooden-{crane,platform}.blend`. Refresh the
+editor's **+ Model** library after export. The crane includes its braced mast,
+base, hand winch, pulley and hoisting line. Its origin is ground height under
+the mast; `socket.load` marks the ring attachment in Blender.
+The crane is exactly 3 m tall, with the bottom of its feet at Z=0. The platform's
+origin is the crown of its suspension ring. Its 2.5 × 1.11 m nominal deck lies
+1.22 m below that origin; four slings and their corner lashings move with the
+platform. The lashing posts project slightly beyond the deck. Both start from
+the kit's 0.6 in-game size, then fit these agreed dimensions directly in their
+geometry: place them at **scale 1**, with
+Blender set to metres, Z up, -Y front. These are appearance assets;
+collision and any moving hoist rig are authored separately in the level editor.
+
+`assets-src/studies/mineshaft/wooden-crane-and-platform.blend` arranges both
+assets together, with an inspection render at `wooden-crane-and-platform.png`.
+The source meshes remain individually named and editable. All painted
+maps and colour bakes are packed, with no external texture dependencies. The
+rebuild requires `mine-support.blend`; the resulting models are self-contained.
+The overview's studio
+floor, camera and lighting are excluded from the standalone model sources.
+
+## Base kit
+
 Rebuild sources and the overview render from the repository root:
 
 ```sh
@@ -21,8 +60,8 @@ contains the overview floor, lights, camera, hook and extra display lantern only
 | --- | --- |
 | mine-rail-straight | 4 m straight; start at origin, along +X |
 | mine-rail-curve | 45° turn, 5 m centre radius; start at origin, along +X |
-| mine-rail-curve-90-left | 90° left turn, 2.5 m centre radius; start at origin along +X, exit (2.5, 2.5, 0) along +Y |
-| mine-rail-curve-90-right | 90° right turn, 2.5 m centre radius; start at origin along +X, exit (2.5, -2.5, 0) along -Y |
+| mine-rail-curve-90-left | 90° left turn, 0.828 m centre radius; start at origin along +X, exit (0.828, 0.828, 0) along +Y |
+| mine-rail-curve-90-right | 90° right turn, 0.828 m centre radius; start at origin along +X, exit (0.828, -0.828, 0) along -Y |
 | mine-rail-broken | 4 m damaged straight; offset rail fractures |
 | mine-ladder | Nine rungs, ground pivot |
 | mine-crate | Closed box, centre pivot |
@@ -61,12 +100,21 @@ bun run model:export mine-rail-curve-90-left
 bun run model:export mine-rail-curve-90-right
 ```
 
-Both use the existing rail section, 1.14 m gauge and 0.242 m rail-head height,
-with three of the kit's individual oak sleepers 1.3 m apart along the curve.
+Both use the existing rail section, 1.14 m gauge and 0.242 m rail-head height.
 Left/right is from a traveller entering along +X, looking down from +Z.
-The radius is 2.5 m in the source (1.5 m at the track prefabs' 0.6 scale,
-matching the cart's default `exitRadius`). The entry pivot is at ground
-height, and both files include start/end sockets with the exit heading.
+The quarter arc is one sleeper pitch long: its centre radius is 2 x 1.3 / pi
+= 0.828 m in the source (0.497 m at the track prefabs' 0.6 scale), so its one
+sleeper sits at 45°, 1.3 m along the centre line from the nearest sleeper of a
+straight segment butted to either end.
+That sleeper is broken away, its chairs, clips and nails over torn oak stubs
+(`broken_sleeper.py`, shared with the missing-sleeper spans; splinter pattern B
+on the left curve, C on the right), because the slats are what the ball grabs:
+every whole slat in a run stays square to the play plane or along it, and none
+crosses the plane at a slant (Tris, 2026-12-02).
+The radius no longer matches the cart's default `exitRadius` (1.5 m); that bend
+happens inside the rock and does not draw these rails.
+The entry pivot is at ground height, and both files include start/end sockets
+with the exit heading.
 The curves lie on the horizontal ground plane and can be yawed into place
 using the model's `rotY` in the editor. Refresh the editor after exporting.
 Sources are `assets-src/models/mine-rail-curve-90-{left,right}.blend`;

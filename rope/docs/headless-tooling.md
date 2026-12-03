@@ -119,6 +119,11 @@ static geometry; the chain solve is the one thing that hauls those into the
 scenery, and `session-133f`'s plank tunnelled through a post HEALTHY without it)
 and `chain-tunnel` (a wrappable body a chain span passed *through* between two
 frames without the chain bending round it - see [**Continuous wrap detection**](wrap-detection.md)).
+Every run also checks `contact-through-piece` on the frame's contacts, the world's
+and the island's: a polygon contact more than 5 mm deeper than the piece whose
+face it is made against reaches behind that face, which no real contact can be
+(`session-732f`'s lantern was held 5.15 m deep through a sliver 6 cm thick and
+replayed HEALTHY, see [**A compound body's surface**](contact-solver.md#a-compound-bodys-surface-not-its-pieces)).
 `rope-solve-kick` exists because `runaway-speed` is a 1000 m/s ceiling and so
 never saw a 96 m/s one-frame launch.
 It is measured against what the frame's own **winding** entitles the solve to:

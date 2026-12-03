@@ -12,7 +12,7 @@
 
 import { Vec2 } from "../engine/vec2";
 import { StaticBody2D, type CollisionObject2D } from "../engine/body";
-import { circleShape, isExposedCorner, rectShape, type ShapeTransform } from "../engine/shapes";
+import { circleShape, isExposedCorner, polyShape, rectShape, type ShapeTransform } from "../engine/shapes";
 import { cullDetachedNodes } from "../lib/nodeDetachment";
 import { RopeAttachment, RopeContact, RopeWrap } from "../lib/ropeContact";
 import { WrapDirection } from "../lib/types";
@@ -35,6 +35,26 @@ const BAR = rect(-6, 3, 4, 0.6);
 const POST = rect(-4.3, 1.8, 0.6, 3);
 const L = [BAR, POST];
 
+const poly = (pts: [number, number][]): ShapeTransform => ({
+  globalPosition: Vec2.ZERO,
+  globalRotation: 0,
+  shape: polyShape(pts.map(([x, y]) => new Vec2(x, y))),
+});
+
+// The oil lantern's cap (`prefabs/lantern.json`), the pieces its outline is
+// cut into round its top right corner, in the body's frame, in metres
+// (`session-732f`). Four pieces fan out from the corner, a quarter turn
+// between them, and the sliver beside them (1.5 cm wide, 25 cm long) ends
+// 31.8 mm short of it with both its long edges' lines inside 1.4 mm of it.
+const CAP_CORNER = new Vec2(0.05257, -0.21486);
+const LANTERN_CAP = [
+  poly([[0.05302, -0.18308], [0.05702, -0.08415], [0.04154, 0.07066]]),
+  poly([[0.05302, -0.18308], [0.04154, 0.07066], [-0.04319, 0.09537], [-0.04363, 0.07022], [0.05257, -0.21486]]),
+  poly([[-0.04363, 0.07022], [-0.08643, 0.02829], [-0.08202, -0.04143], [-0.05687, -0.08512], [0.05257, -0.21486]]),
+  poly([[0.05257, -0.21486], [-0.05687, -0.08512], [-0.05113, -0.18176]]),
+  poly([[-0.05113, -0.18176], [-0.05245, -0.2153], [0.05257, -0.21486]]),
+];
+
 export interface CornerCase {
   name: string;
   vertex: Vec2;
@@ -51,6 +71,10 @@ export const CORNER_CASES: CornerCase[] = [
   { name: "L far corner of the bar", vertex: new Vec2(-8, 3.3), shapes: L, exposed: true },
   { name: "L top corner of the post", vertex: new Vec2(-4, 0.3), shapes: L, exposed: true },
   { name: "lone rect corner", vertex: new Vec2(1, 1), shapes: [rect(0, 0, 2, 2)], exposed: true },
+  // A point near a piece's edge LINES is not near the piece: past the tip of
+  // a sliver it is near both, and the cap corner was called buried
+  // (`session-732f`, the lantern hung on the rock above).
+  { name: "lantern cap corner, a sliver's tip 32 mm off", vertex: CAP_CORNER, shapes: LANTERN_CAP, exposed: true },
   {
     name: "corner buried inside a sibling",
     vertex: new Vec2(1, 1),

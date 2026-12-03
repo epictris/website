@@ -33,7 +33,7 @@ export const WORKSPACE_TITLES: Record<Workspace, string> = {
   "2d":
     "The gameplay plane, at any angle (Align camera to plane faces it): collision outlines, chains, vines, roots, mushrooms, lights, camera regions and notes (1)",
   formations: "Free 3D view: solid and collision guides, and generating rock from them (2)",
-  decorations: "Free 3D view: placing, painting and growing moss, ivy, ferns, vines and mushrooms on the rocks, the point and spot lights that light them, and the fog regions' air (3)",
+  decorations: "Free 3D view: placing, painting and growing moss, ivy, ferns, vines and mushrooms on the rocks, the models of the library stood on them, the point and spot lights that light them, and the fog regions' air (3)",
   texturing: "Free 3D view: painting the rocks with materials from the library, Blender materials baked onto each rock (4)",
 };
 
@@ -53,8 +53,8 @@ export function workspaceLayers(ws: Workspace): readonly EdLayer[] | null {
 //   still draws them.
 // - Formations: the bodies a rock is made from - the formations themselves and
 //   the collision a guide is taken from.
-// - Decorations: the rocks, what grows on them, the lights that light them
-//   (point and spot lights are placed there as well as in 2D), and the fog
+// - Decorations: the rocks, what grows on them, the models stood on them and
+//   the lights that light them (both placed there as well as in 2D), and the fog
 //   regions, the air they stand in (drawn as the box of air they hold; since
 //   2026-12-02 theirs alone, Tris: "fog should really be part of the
 //   decorations workspace").
@@ -68,7 +68,7 @@ export function inWorkspace(ws: Workspace, item: EdItem, is3d: boolean): boolean
     case "formations":
       return item.layer === "scene" && (item.object === "formation" || item.object === "collision");
     case "decorations":
-      return item.layer === "scene" && (item.object === "formation" || item.object === "light" || item.object === "fog" ||
+      return item.layer === "scene" && (item.object === "formation" || item.object === "light" || item.object === "model" || item.object === "fog" ||
         (item.object === "decoration" && !material));
     case "texturing":
       return item.layer === "scene" && (item.object === "formation" || (item.object === "decoration" && material));
@@ -104,8 +104,10 @@ const SHOWN: Record<Exclude<Workspace, "2d">, readonly string[]> = {
     // light (the Sun, the Environment) read the same in every workspace.
     "level/Player spawn",
     // ...and the point and spot lights placed here (`light/Transform`,
-    // `light/Light`, `light/Spot`, `light/Wake`), and the fog regions.
+    // `light/Light`, `light/Spot`, `light/Wake`), the models (`model/Transform`,
+    // `model/Model`, a mushroom's `model/Mushroom`), and the fog regions.
     "light/",
+    "model/",
     "fog/",
     "body/Decorations",
     "formation/Decorations",
@@ -158,7 +160,7 @@ export const EMPTY_HINTS: Record<Exclude<Workspace, "2d">, string> = {
   formations:
     "Formations: click a rock or a guide to edit its recipe and Generate it. A body with collision and no rock offers a recipe to generate one from its outline. Primitives (or Shift+A) add a new guide where the view is looking; with a guide selected, Shift+A (or Add to selected guide) adds a shape to its stack. G, R and S grab, rotate and scale the selection (X / Y / Z hold an axis); the gizmo's centre box drags it in the view plane. Alt + middle drag orbits, F frames the selection.",
   decorations:
-    "Decorations: pick a kind on the left and click a generated rock to place it (moss and ivy then paint: drag on the rock, it grows when you let go). Point light and Spot light stand a light off the face clicked (a spot aimed back at it), or on the plane under the pointer where there is no surface. Click a rock to list what grows on it, or a decoration or a light to edit, move or repaint it. Alt + middle drag orbits, F frames the selection.",
+    "Decorations: pick a kind on the left and click a generated rock to place it (moss and ivy then paint: drag on the rock, it grows when you let go). Point light and Spot light stand a light off the face clicked (a spot aimed back at it), and Model stands the model picked beside the tools on it, upright; each lands on the plane under the pointer where there is no surface. Click a rock to list what grows on it, or a decoration, a light or a model to edit, move or repaint it; Shift-drag a selected light or model to slide it over the rock. Alt + middle drag orbits, F frames the selection.",
   texturing:
     "Texturing: pick a material on the left and drag on a generated rock to paint it, right-drag to erase; Enter bakes what you painted for the game, Esc throws the strokes away. The materials are Blender files in assets-src/materials: save one in Blender and the rocks show it again. Click a painted patch to select it. Alt + middle drag orbits, F frames the selection.",
 };

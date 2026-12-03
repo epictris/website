@@ -456,8 +456,31 @@ function interiorArcAt(t: ShapeTransform, p: Vec2, eps: number): Arc | null {
     }
   }
   if (nearest < -eps) return null;
+  // Outside, a point's distance to the shape is its distance to the nearest
+  // FACE, and an edge line can run far closer than its face does: past the tip
+  // of a sliver both long edges' lines pass within eps of a point centimetres
+  // beyond it. The oil lantern's cap corner stands 31.8 mm off the tip of a
+  // 1.5 cm sliver its outline was cut into, inside 1.4 mm of both its lines,
+  // and was called buried; a contact against the rock above then took the
+  // sliver's far face 5.15 m deep, and the lantern hung on it (`session-732f`
+  // f518). A point at a corner was answered above, so one within eps of the
+  // outline here is on a face, the one whose line is nearest.
+  if (nearest < 0 && distanceToLoop(verts, p) > eps) return null;
   if (nearest > eps) return { start: 0, len: TAU };
   return { start: inward - Math.PI / 2, len: Math.PI };
+}
+
+// How far `p` is from the loop's outline: the nearest point of any face.
+function distanceToLoop(verts: readonly Vec2[], p: Vec2): number {
+  let best = Infinity;
+  for (let i = 0; i < verts.length; i++) {
+    const a = verts[i]!;
+    const ab = verts[(i + 1) % verts.length]!.sub(a);
+    const lenSq = ab.lengthSquared();
+    const t = lenSq < 1e-24 ? 0 : Math.max(0, Math.min(1, p.sub(a).dot(ab) / lenSq));
+    best = Math.min(best, p.distanceTo(a.add(ab.mul(t))));
+  }
+  return best;
 }
 
 function wrapTau(a: number): number {

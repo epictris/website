@@ -15,6 +15,8 @@ Fields of a class the editor does not model ride along in `extra`, so a load and
 Each names its node (`item.node`), and the node is what is selected as a set, named, grouped, layered and parented.
 `relink` points every item at the nearest body above its node (`bodyOf`, and that body's properties as `body`, shared by every piece under it, so a body's friction is one number however many pieces it has) and at its `unit`: its body's node, or its own when no body carries it.
 The gestures and panels that act on "the body this piece is in" act on the unit.
+`unit` is derived, never written: an edit that puts an item on another body moves its NODE there (`moveNode`), as the anchor drags do through `landAnchor` (a vine's top, a span's second end, a chain end, a wrap point).
+Until 2026-12-02 those drags set `unit` alone, the next `relink` put it back, and the level saved an anchor drawn on the new body but parented to the old one, which the game ties to the old body's surface (Vine16 on BALL hung from mine-track8 after being dropped on mine-track10).
 
 **Placement.**
 The editor works in world metres: an item's `pos`/`rot` (and a 3D node's `z` and `tilt`) are where it stands in the world, and the frame it is recorded against is its parent's, worked out on the way to disk.
@@ -270,6 +272,8 @@ Both of those ask **`isExposedCorner`** (`engine/shapes.ts`), and it decides by 
 Every shape covering the vertex contributes the arc of directions pointing *into* it - a wedge at one of its own corners, a half-plane along one of its faces, the whole turn if the vertex is inside it - and the vertex is a real corner exactly when the union of those arcs leaves more than a half-turn uncovered.
 That is what a corner *is*: a flat point is covered by exactly half a turn, a reflex one by more, a buried one by all of it.
 The vertex's own shape goes into the union with the rest, since it is what establishes there is a corner there at all.
+A shape covers the vertex only when the vertex is within `CORNER_EPSILON` (5 mm) of the shape itself, measured to its nearest face, and not to its edges' lines (2026-12-03).
+Past the tip of a sliver both long edges' lines run close to a point well beyond it: the oil lantern's cap corner stood 31.8 mm off the tip of a 1.5 cm sliver of its own outline and within 1.4 mm of both its lines, was called buried on all three lanterns in `ball.json`, and the contact manifold that trusted it hung a lantern on the rock above (`session-732f`, [contact-solver](contact-solver.md#a-compound-bodys-surface-not-its-pieces)).
 
 Proximity was the old test - "is the vertex within an epsilon of a sibling" - and it is wrong in the arrangement a snap grid produces most: two pieces whose corners land on the same point.
 That point is the **outer** corner of an L, with three quarters of a turn of outside around it, and calling it a seam sent the rope clean through a wall for seven frames (`session-410f`).

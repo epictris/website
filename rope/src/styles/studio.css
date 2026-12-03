@@ -490,3 +490,37 @@ body.studio-lab { max-width: 120ch; padding: 0 3ch 2lh; }
 .studio .ed-xform-field { color: var(--studio-accent); border-right: 1px solid currentColor; padding-right: 1px; }
 .studio .ed-xform-hint.ed-xform-warn { color: var(--studio-warm); }
 @media (max-width: 600px) { .studio .ed-xform { top: calc(var(--view-top) + 96px); left: calc(var(--toolbar-w) + 16px); max-width: calc(100vw - 150px); } }
+/* The model field (modelPicker.ts): the model picked as its thumbnail and its
+   name, opening a grid of the library drawn as the game draws it. */
+.studio .ed-model-pick { display: inline-flex; align-items: center; gap: .8ch; min-width: 0; max-width: 100%; min-height: 32px; padding: 2px 1ch 2px 2px; background: var(--studio-input); text-align: left; font-weight: 400; }
+/* In the inspector it takes the row, its thumbnail big enough to tell a
+   rail from a sleeper, and its name wraps rather than losing its suffix. */
+.studio .ed-field > .ed-model-pick { flex: 1 1 auto; min-height: 48px; padding: 3px 1ch 3px 3px; }
+.studio .ed-field > .ed-model-pick .ed-model-thumb { width: 40px; height: 40px; }
+.studio .ed-field > .ed-model-pick .ed-model-name { white-space: normal; overflow-wrap: anywhere; line-height: 1.3; }
+.studio .ed-toolhead .ed-model-pick { min-height: 28px; height: 28px; max-width: 40ch; }
+.studio .ed-model-pick .ed-model-thumb { width: 26px; height: 26px; flex: none; border-radius: 3px; }
+.studio .ed-toolhead .ed-model-pick .ed-model-thumb { width: 22px; height: 22px; }
+.studio .ed-model-pick .ed-model-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--studio-text); }
+.studio .ed-model-caret { flex: none; color: var(--studio-muted); }
+.studio .ed-model-name.empty { color: var(--studio-muted); }
+.studio .ed-model-thumb { position: relative; display: block; overflow: hidden; background: radial-gradient(circle at 50% 40%, #2c3b52, #172131 75%); }
+.studio .ed-model-thumb > img { display: block; width: 100%; height: 100%; object-fit: contain; }
+.studio .ed-model-thumb.loading::after { content: ""; position: absolute; inset: 30%; border-radius: 50%; border: 2px solid #ffffff1a; border-top-color: var(--studio-muted); animation: ed-model-spin .9s linear infinite; }
+.studio .ed-model-thumb.missing::after { content: "?"; position: absolute; inset: 0; display: grid; place-items: center; color: var(--studio-muted); }
+.studio .ed-model-thumb.none { background: var(--studio-input); }
+.studio .ed-model-thumb.none::after { content: ""; position: absolute; inset: 22%; border: 1px dashed var(--studio-line); border-radius: 50%; }
+@keyframes ed-model-spin { to { transform: rotate(1turn); } }
+.studio .ed-model-pop { --tile: 104px; position: fixed; z-index: 1000; display: flex; flex-direction: column; gap: .6lh; width: min(calc(4 * (var(--tile) + 10px) + 3 * 6px + 16px + 2px + 12px), calc(100vw - 16px)); box-sizing: border-box; padding: 8px; background: var(--studio-panel); border: 1px solid var(--studio-line); border-radius: 6px; box-shadow: 0 8px 24px #0006; color: var(--studio-text); }
+.studio .ed-model-search { width: 100%; min-height: 30px; }
+.studio .ed-model-grid { display: grid; grid-template-columns: repeat(auto-fill, calc(var(--tile) + 10px)); grid-auto-rows: max-content; justify-content: space-between; scrollbar-gutter: stable; gap: 6px; min-height: 0; overflow-y: auto; scrollbar-width: thin; scrollbar-color: #536b8b transparent; }
+.studio .ed-model-grid[hidden], .studio .ed-model-empty[hidden] { display: none; }
+.studio .ed-model-tile { display: flex; flex-direction: column; align-items: stretch; gap: 3px; min-height: auto; padding: 4px; border: 1px solid transparent; border-radius: 5px; background: transparent; font-weight: 400; text-align: center; }
+.studio .ed-model-tile:hover:not(:disabled) { background: transparent; border-color: transparent; }
+.studio .ed-model-tile .ed-model-thumb { flex: none; width: var(--tile); height: var(--tile); border-radius: 4px; }
+.studio .ed-model-tile .ed-model-name { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; overflow-wrap: anywhere; line-height: 1.3; min-height: 3.9em; color: var(--studio-muted); }
+.studio .ed-model-tile.active { background: var(--studio-raised); border-color: #7896ba; }
+.studio .ed-model-tile.active .ed-model-name { color: var(--studio-text); }
+.studio .ed-model-tile.current { border-color: var(--studio-accent); }
+.studio .ed-model-tile.current .ed-model-name { color: var(--studio-accent); }
+.studio .ed-model-empty { padding: .5lh .5ch; }

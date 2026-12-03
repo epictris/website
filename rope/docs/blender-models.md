@@ -59,7 +59,8 @@ Running Blender, optimising and checking what ships is `scripts/blendExport.ts`,
 
 In the editor, **`+ Model`** places a model with a click: into the selected body when one is selected, so selecting a lantern's body and clicking puts the lantern on it, otherwise as a `Model3D` standing on its own.
 It places the last model picked.
-The model's panel offers the models exported here or published (`GET /api/models` on the dev server), and says how big the export is, when it was made and whether it is published.
+The model's panel offers the models exported here or published (`GET /api/models` on the dev server) as a grid of thumbnails drawn from the exports themselves ([editor](editor.md#the-model-picker)), and says how big the export is, when it was made and whether it is published.
+The Decorations workspace places models too, against the rock: its **Model** tool rests the model picked beside the tools on the face clicked, centred on the point ([editor](editor.md#models-in-decorations)).
 The model draws in the 3D view and is picked by clicking it; on the plane it is a dashed cube mark with its name, and the depth handle and the gizmo's blue arrow move its `z`.
 The gizmo's rings turn it about all three axes (the in-plane ring is `rot`, the other two its tilts) and any of its boxes scales it uniformly.
 

@@ -116,6 +116,22 @@ function crossesFace(
   return -separation < hi - lo;
 }
 
+// Does a contact made against face `index` of `verts` lie deeper than the piece
+// itself reaches behind that face? Then its incident point is out of the
+// piece's far side, and the face is no surface the other shape is touching.
+// `crossesFace` asks the same of the OTHER shape - does it reach back out past
+// the face - and a shape larger than the piece always does: the oil lantern's
+// sliver, its one surface face backing onto a rock piece 5.5 m wide, crossed
+// it and was made a contact 5.15 m deep through a piece 6 cm thick
+// (`session-732f` f518).
+function throughPiece(verts: readonly Vec2[], index: number, contacts: readonly Contact[]): boolean {
+  const n = worldNormal(verts, index);
+  const o = verts[index]!;
+  let thickness = 0;
+  for (const v of verts) thickness = Math.max(thickness, -n.dot(v.sub(o)));
+  return contacts.some((c) => c.depth > thickness);
+}
+
 // The edge of `verts` facing most directly into `normal` — the face that
 // actually meets the reference face.
 function incidentEdge(verts: readonly Vec2[], normal: Vec2): number {
@@ -195,14 +211,14 @@ function loopVsLoop(a: ShapeTransform, b: ShapeTransform, slop: number): Contact
   // contact at all (see the fallback below for the same face reached another
   // way; `session-325f` f239 reached the 5 m quad's bottom face here, the
   // stool's own faces all lying deeper still).
+  // Nor one the contact lies deeper than the piece is thick (`throughPiece`).
   const chosen = useB ? rb : ra;
-  if (
-    chosen.separation < Math.max(sa.separation, sb.separation) - 1e-9 &&
-    !crossesFace(useB ? vb : va, chosen.index, useB ? va : vb, chosen.separation)
-  ) {
+  const offSat = chosen.separation < Math.max(sa.separation, sb.separation) - 1e-9;
+  if (offSat && !crossesFace(useB ? vb : va, chosen.index, useB ? va : vb, chosen.separation)) {
     return [];
   }
   const first = clipManifold(a, b, va, vb, useB, useB ? rb.index : ra.index, slop);
+  if (first !== null && offSat && throughPiece(useB ? vb : va, chosen.index, first.contacts)) return [];
   if (first === null || !first.ghost) return first?.contacts ?? [];
   // Struck at a corner the incident body does not have: against the other
   // side's face, if it has one to give - and a face the shape does not even
@@ -214,11 +230,15 @@ function loopVsLoop(a: ShapeTransform, b: ShapeTransform, slop: number): Contact
   // seam: the bottom answered, 4.92 m deep and straight down, and the chain
   // phase's push-out sent the stool through the floor (`session-141f` f117).
   // `session-599f`'s bar did cross the slope it was given, a few millimetres.
+  // Nor is a face the contact would lie deeper than the piece is thick: a
+  // sliver of the lantern, its cap corner wrongly buried, gave its one surface
+  // face, and the rock above crossed it by being 5.5 m wide (`throughPiece`).
   const refIndex = useB ? ra.index : rb.index;
   const refSeparation = useB ? ra.separation : rb.separation;
   if (!crossesFace(useB ? va : vb, refIndex, useB ? vb : va, refSeparation)) return first.contacts;
   const other = clipManifold(a, b, va, vb, !useB, refIndex, slop);
-  return other !== null && !other.ghost ? other.contacts : first.contacts;
+  if (other === null || other.ghost || throughPiece(useB ? va : vb, refIndex, other.contacts)) return first.contacts;
+  return other.contacts;
 }
 
 // The clipped manifold against reference face `refIndex` of `a` (or of `b`,

@@ -26,3 +26,33 @@ export function surfacePlacement(point: Vec3): { pos: Vec2; z: number } {
 }
 // Steps per metre the placement is rounded to (a micron).
 const SURFACE_STEPS = 1e6;
+
+// Where a model's ORIGIN goes for its box to rest against a face, centred on
+// the point clicked: the box's centre stands off the point along the face's
+// normal by the box's half-depth against that face (its support), and the
+// origin keeps its place in the box. So a click on a ledge stands the model
+// on it, on a wall backs it flush onto the wall, and on a ceiling hangs it
+// from it, each where the click was. A model's origin is where its author put
+// it - a lantern's where it hangs from, a rail's at one end - so neither
+// putting the origin on the point (the lantern hangs through the ledge) nor
+// pushing it straight out along the normal (the lantern hangs a metre and a
+// half under the point on a wall) puts the model where it was clicked.
+//
+// `bounds` is the model's box in its own frame (three's: y up, z toward the
+// camera; `meta.json`), and `point` and `normal` (unit) the face's in the
+// world's; the model is placed upright and untilted, so its frame is the
+// world's moved and turned by nothing. `scale` is its uniform factor.
+export function restingOrigin(
+  point: Vec3,
+  normal: Vec3,
+  bounds: { min: readonly [number, number, number]; max: readonly [number, number, number] },
+  scale: number,
+): Vec3 {
+  const n = [normal.x, normal.y, normal.z] as const;
+  const p = [point.x, point.y, point.z] as const;
+  const centre = [0, 1, 2].map((k) => ((bounds.min[k]! + bounds.max[k]!) / 2) * scale);
+  const half = [0, 1, 2].map((k) => ((bounds.max[k]! - bounds.min[k]!) / 2) * scale);
+  const support = half[0]! * Math.abs(n[0]) + half[1]! * Math.abs(n[1]) + half[2]! * Math.abs(n[2]);
+  const at = [0, 1, 2].map((k) => p[k]! + n[k]! * support - centre[k]!);
+  return { x: at[0]!, y: at[1]!, z: at[2]! };
+}

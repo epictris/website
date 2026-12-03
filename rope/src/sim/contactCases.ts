@@ -36,7 +36,7 @@ import { circleOverlap } from "../engine/collision";
 import { Mathf } from "../engine/mathf";
 import { PIXELS_PER_METER, PX } from "../engine/units";
 import { shapeContacts } from "../engine/manifold";
-import { circleShape, polyCentroid, polyShape, polyShapeCentred, rectShape, type Shape } from "../engine/shapes";
+import { circleShape, polyCentroid, polyShape, polyShapeCentred, rectShape, type Shape, type ShapeTransform } from "../engine/shapes";
 import { CONTACT_SLOP, ContactAudit, GRAVITY, World } from "../engine/world";
 import { LAUNCH_FACE_MASS } from "../engine/bounce";
 import { TieTuning } from "../engine/ties";
@@ -4869,6 +4869,60 @@ function caseSeamFallbackCrosses(): ContactResult {
 // face (`CollisionShape2D.surfaceExit`), pushed by one piece only. The last
 // placing is the one a piece-only rule misses: 3 mm past the seam, the circle
 // reaches neither half's own outer face, and the rock said nothing at all.
+// ---------------------------------------------------------------------------
+// ...nor a face the contact would lie deeper than the piece is thick. Crossing
+// is no bar for a shape far larger than the piece: the oil lantern swinging up
+// into a rock's underside met it 10 mm short with a sliver of its outline
+// (three faces, two of them seams) whose deepest corner the corner rule had
+// wrongly buried, and the fallback gave the sliver's one surface face, which
+// the rock piece above it - 5.5 m wide - crossed by being wide. The contact
+// was 5.15 m deep through a piece 6 cm thick, and the island held the lantern
+// on it for the rest of the run (`session-732f` f518). The two pieces here are
+// the frame's, 10 mm apart, with the corner as the rule then left it, gathered
+// out to the reach the island gives a body swinging at 1.8 m/s (`gatherReach`,
+// 30 mm).
+function caseSeamFallbackThrough(): ContactResult {
+  const details: string[] = [];
+  let passed = true;
+  const check = (claim: string, got: boolean): void => {
+    if (!got) passed = false;
+    details.push(`${got ? "ok  " : "BAD "} ${claim}`);
+  };
+  const pts = (p: [number, number][]): Vec2[] => p.map(([x, y]) => new Vec2(x, y));
+  const rockVerts = pts([
+    [62.95653, -13.84914], [62.4188, -13.93985], [61.84938, -14.4863], [61.75931, -15.64021],
+    [62.57661, -16.19579], [63.83117, -16.48745], [65.81921, -16.418], [66.8965, -16.15003],
+    [67.25024, -15.63046], [67.26129, -14.95288], [67.04654, -13.89467], [66.93718, -13.6959],
+    [63.58992, -13.78866],
+  ]);
+  // The face the lantern meets, rock vertex 1 to 2, and its outward normal.
+  const along = rockVerts[2]!.sub(rockVerts[1]!).normalized();
+  const out = new Vec2(along.y, -along.x).dot(new Vec2(0, 1)) > 0 ? new Vec2(along.y, -along.x) : new Vec2(-along.y, along.x);
+  const sliverVerts = pts([[62.39615, -13.94744], [62.33634, -13.78859], [62.30946, -13.8816]]);
+  const rock: ShapeTransform = {
+    globalPosition: Vec2.ZERO,
+    globalRotation: 0,
+    shape: polyShape(rockVerts),
+    isFaceInternal: (k) => k === 11,
+    isVertexExposed: (k) => k !== 12,
+  };
+  const sliver: ShapeTransform = {
+    globalPosition: Vec2.ZERO,
+    globalRotation: 0,
+    shape: polyShape(sliverVerts),
+    isFaceInternal: (k) => k !== 1,
+    isVertexExposed: () => false,
+  };
+  const contacts = shapeContacts(sliver, rock, 0.03);
+  const deepest = contacts.length > 0 ? Math.max(...contacts.map((c) => c.depth)) : 0;
+  check(`the rock meets the sliver no deeper than the sliver is thick (${(deepest * 100).toFixed(1)} cm, under 5)`, deepest < 0.05);
+  check(
+    `...and only along the face it is touching (${contacts.map((c) => c.normal.dot(out).toFixed(2)).join(", ") || "none"})`,
+    contacts.every((c) => c.normal.dot(out) > 0.99),
+  );
+  return ok("seam-fallback-through - a face the contact lies deeper than its piece is thick is no surface", passed, details);
+}
+
 function caseSeamCircle(): ContactResult {
   const details: string[] = [];
   let passed = true;
@@ -7997,6 +8051,7 @@ export function runContactCases(): ContactResult[] {
   results.push(caseIslandThinPlank());
   results.push(caseSeamReflexCorner());
   results.push(caseSeamFallbackCrosses());
+  results.push(caseSeamFallbackThrough());
   results.push(caseSeamCircle());
   results.push(caseHookSeam());
   results.push(caseCollisionMask());

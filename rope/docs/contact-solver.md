@@ -111,6 +111,15 @@ So the fallback is taken only when the shape reaches back out past the face it w
 The same face is reachable without the fallback: when the shape's own faces all lie deeper still - a stool tipped so that each of its faces sees the 40 m quad's far corners - the quad's bottom is the reference outright (`session-325f` f239, 5.09 m).
 So a reference face that was chosen only because the seams were set aside, and that the shape does not cross, is no contact at all: the piece says nothing, and the sibling across the seam makes the contact.
 `cli contacts` `seam-fallback-crosses` is the case, one placing for each path: on the old manifold the box is pushed 5.32 m and 5.41 m through the block.
+
+**Nor may a contact lie deeper than its reference piece is thick** (`throughPiece`, 2026-12-03).
+Crossing is no bar for a shape far larger than the piece it is given: it crosses the face by being wide.
+`session-732f` f518: an oil lantern hung from a chain swung up into a rock's underside and met it 10 mm short with a sliver of its outline - three faces, two of them seams, every corner buried - and the fallback gave the sliver's one surface face, which backs onto the rock.
+The rock piece above it is 5.5 m wide and crossed it, so the contact was made 5.15 m deep through a piece 6 cm thick, pressing the lantern sideways into the rock's real face; the island solver (`ties`) held it between the two for the rest of the run while the ball swung on beneath it.
+So a face reached only by setting seams aside, outright or by the fallback, is refused when the clipped contact lies deeper than the piece reaches behind it, and then the first manifold stands or the piece says nothing, as for a face not crossed.
+A manifold whose reference was the separating-axis choice anyway is untouched, so only compounds can move.
+`cli contacts` `seam-fallback-through` is the case, the frame's two pieces with the corner as the old rule left it, at the island's speculative reach: on the old manifold the contact is 5.15 m deep with its normal reversed.
+What buried the sliver's corner was the corner rule measuring to edge lines rather than faces ([editor-model](editor-model.md#compound-bodies)), fixed the same day; either fix alone frees the lantern, and `contact-through-piece` ([headless-tooling](headless-tooling.md)) is the invariant that catches the class in a recording.
 At a reflex corner a circle needs none of this: its one contact is on the nearest feature of the piece, and there that is the bend itself, which a circle can genuinely rest in.
 
 **A circle never leaves a piece through a seam either** (2026-11-13).

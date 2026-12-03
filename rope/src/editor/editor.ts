@@ -397,7 +397,7 @@ import {
 import { guidePlaneZ } from "./visuals/guides";
 import { EDITOR_FOV_Y_DEG } from "./visuals/viewPose";
 import { NdofInput } from "./ndof";
-import { surfacePlacement } from "./visuals/surfaceDrop";
+import { restingOrigin, surfacePlacement } from "./visuals/surfaceDrop";
 import { describe, fieldRow, heading, PANEL_UI_CSS, pruneEmptySections, revealInSection, section, setDefaultOpen } from "./panelUi";
 import {
   EMPTY_HINTS as WORKSPACE_EMPTY_HINTS,
@@ -460,6 +460,7 @@ import {
 } from "../render3d/lights";
 import { DEFAULT_WAKE_FALL, DEFAULT_WAKE_RISE } from "../render3d/glow";
 import { colorInput } from "./colorPicker";
+import { modelPicker } from "./modelPicker";
 import {
   readDockWidth,
   readLastLevel,
@@ -615,6 +616,9 @@ const FACE_SCREEN_MIN_PX = 8;
 // workspace stands, metres, aimed back at the point: at the default 30 degree
 // half-angle a pool about 2.3 m across, well inside the default reach.
 const SPOT_STANDOFF = 2;
+// What the Decorations workspace stands against the rock with a click: a point
+// light, a spot light, or a model of the library (`placeLight`, `placeModel`).
+type StandKind = "point" | "spot" | "model";
 // (Orbit sensitivity, `ORBIT_RADIANS_PER_PX`, is the Visuals workspace's
 // module's, so the two workspaces' orbits are one constant.)
 
@@ -1344,9 +1348,9 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
   }
   let tool: Tool = "select";
   let placingMushroom = false;
-  // The Decorations workspace's Point light / Spot light, armed for the next
-  // click (`placeLight`), or null.
-  let lightPlacing: "point" | "spot" | null = null;
+  // What the Decorations workspace's Point light / Spot light / Model stands
+  // off the rock at the next click (`placeLight`, `placeModel`), or null.
+  let standPlacing: StandKind | null = null;
   // The class the last drawn shape's new body was given (`offerParentPick`),
   // which the next one is given too until another is picked.
   let newKind: BodyKind = "static";
@@ -5910,7 +5914,7 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
     if (kind === "material") continue;
     const b = toolize(
       button("", () => {
-        lightPlacing = null;
+        standPlacing = null;
         decorations.arm(kind);
         refreshWorkspaceDock();
       }),
@@ -5929,7 +5933,7 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
   // body first. Picking it disarms the palette, as Esc does.
   const decoSelectBtn = toolize(
     button("", () => {
-      lightPlacing = null;
+      standPlacing = null;
       decorations.end();
       refreshWorkspaceDock();
     }),
@@ -5958,18 +5962,59 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
       `Click a rock (or any surface) to stand a spot light ${SPOT_STANDOFF} m off the face clicked, aimed back at the point clicked, or empty space to drop one on the plane under the pointer, aimed down; stays armed for the next click (Enter, Esc or a right-click stops)`,
     ],
   ] as const) {
-    const b = toolize(button("", () => armLight(kind)), name, icon);
+    const b = toolize(button("", () => armStand(kind)), name, icon);
     b.title = tip;
     lightButtons.set(kind, b);
   }
-  function armLight(kind: "point" | "spot"): void {
-    lightPlacing = lightPlacing === kind ? null : kind;
+  // MODELS FROM DECORATIONS: a model of the library (docs/blender-models.md)
+  // armed as the lights are, stood upright with its origin on the point of
+  // the rock clicked (`placeModel`). Which model is the tool's setting, the
+  // dock's Model while it is armed: the one `+ Model` places too.
+  const decoModelBtn = toolize(button("", () => armStand("model")), "Model", "model");
+  decoModelBtn.title =
+    "Click a rock (or any surface) to stand the Model picked beside the tools on it, upright, its origin on the point clicked; empty space drops it on the plane under the pointer. Stays armed for the next click (Enter, Esc or a right-click stops). A model is appearance only: it has no collision";
+  const modelSel = modelPicker({
+    value: "",
+    names: (onChange) => modelNamesFor(() => {
+      fillModelPicker();
+      onChange();
+    }),
+    allowNone: false,
+    allowTyped: false,
+    onPick: (name) => {
+      lastModelName = name;
+      modelMetaFor(lastModelName, () => {});
+      standPlacing = "model";
+      decorations.end();
+      refreshWorkspaceDock();
+    },
+  });
+  modelSel.el.title = "The model Model places: assets-src/models/<model>.blend, exported by `just model <model>` or published. Picking one picks up Model.";
+  const modelWrap = labelWrap("Model", modelSel.el);
+  const noModels = el("span", "ed-hint ed-toolhead-hint");
+  noModels.textContent = "No models yet: model one in assets-src/models/<model>.blend and run `just model <model>`";
+  // Filled when the tool is armed, and again when the dev server's list
+  // arrives: the library is what is exported here or published.
+  function fillModelPicker(): void {
+    const names = modelNamesFor(fillModelPicker);
+    if (!names.includes(lastModelName)) lastModelName = names[0] ?? "";
+    modelSel.value = lastModelName;
+    // Its bounds, which the placement rests it by (`modelRestingAt`).
+    modelMetaFor(lastModelName, () => {});
+    modelWrap.style.display = names.length && standPlacing === "model" ? "" : "none";
+    noModels.style.display = !names.length && standPlacing === "model" ? "" : "none";
+  }
+  const modelControls = [modelWrap, noModels];
+  for (const c of modelControls) c.style.display = "none";
+  function armStand(kind: StandKind): void {
+    standPlacing = standPlacing === kind ? null : kind;
     decorations.end();
+    if (standPlacing === "model") fillModelPicker();
     refreshWorkspaceDock();
   }
-  function endLightPlacing(): boolean {
-    if (!lightPlacing) return false;
-    lightPlacing = null;
+  function endStandPlacing(): boolean {
+    if (!standPlacing) return false;
+    standPlacing = null;
     refreshWorkspaceDock();
     return true;
   }
@@ -6008,6 +6053,55 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
     setSelection([item.id]);
     markDirty();
   }
+  // A model where the pointer is: its box resting against the face under it,
+  // centred on the point (`modelRestingAt`), or its origin on the plane under the pointer where
+  // there is no surface. Upright, not turned to the face: a lantern, a crate
+  // or a rail stands as it was modelled whatever the slope, and the gizmo's
+  // rings tilt it when it should lean. A `Model3D` of its own at the top of
+  // the tree, as a light placed here is: moved into a body in the scene tree
+  // when it should ride one.
+  function placeModel(scr: Vec2): void {
+    const name = lastModelName || (modelNamesFor(fillModelPicker)[0] ?? "");
+    if (!name) {
+      flashNotice("No model to place: run `just model <model>` first");
+      return;
+    }
+    lastModelName = name;
+    const hit = surfaceUnder(scr, null);
+    const item: EdItem = {
+      ...blankItem("scene", "model", ""),
+      ...newItemStyle("scene", "model"),
+      shape: { kind: "rect", w: MODEL_MARK, h: MODEL_MARK },
+      modelRef: { ...defaultModelRef(), name },
+    };
+    if (hit) {
+      const at = modelRestingAt(item, hit);
+      item.pos = at.pos;
+      item.modelRef.z = at.z;
+    } else {
+      item.pos = canvasWorld(scr);
+    }
+    beginAction();
+    addItem(model, item, null);
+    setSelection([item.id]);
+    markDirty();
+  }
+  // Where a model stands on a surface hit: its box resting against the face,
+  // centred on the point (`restingOrigin`), by the export's bounds and the
+  // model's scale. A model whose bounds are not here yet (its meta.json still
+  // on its way, or never exported) stands on its origin, as a light's drop
+  // does; the bounds are fetched when Model is armed or a model picked, so
+  // that is rare.
+  // A model already turned or tilted (a Shift-drag of one) rests the box
+  // its turned corners span, so the face meets what is drawn.
+  function modelRestingAt(it: EdItem, hit: { point: THREE.Vector3; normal: THREE.Vector3 }): { pos: Vec2; z: number } {
+    const bounds = modelMetaFor(it.modelRef.name, () => {})?.bounds;
+    if (!bounds) return surfacePlacement(hit.point);
+    const box = new THREE.Box3(new THREE.Vector3(...bounds.min), new THREE.Vector3(...bounds.max));
+    box.applyMatrix4(new THREE.Matrix4().makeRotationFromQuaternion(itemQuat(it)));
+    const turned = { min: box.min.toArray(), max: box.max.toArray() };
+    return surfacePlacement(restingOrigin(hit.point, hit.normal.clone().normalize(), turned, it.modelRef.scale));
+  }
   // The palette brush's own settings, shown while moss or ivy is armed: it
   // selects nothing, so they cannot live in a decoration's panel. Painting or
   // erasing is the button's (left / right), not a setting.
@@ -6028,9 +6122,10 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
     toolBlock(...[...paletteButtons].filter(([k]) => PAINTED_DECORATIONS.includes(k)).map(([, b]) => b)),
     toolBlock(...[...paletteButtons].filter(([k]) => !PAINTED_DECORATIONS.includes(k)).map(([, b]) => b)),
     toolBlock(...lightButtons.values()),
+    toolBlock(decoModelBtn),
   );
   toolbar.appendChild(toolbarDecorations);
-  decorationsDock.append(...brushControls, toolheadSpacer());
+  decorationsDock.append(...brushControls, ...modelControls, toolheadSpacer());
   // The collision outlines over the rocks, for reference while dressing
   // them: drawn as 2D draws them, never picked (a click goes to the rock).
   const collisionChk = checkbox("Collision", showCollisionOutlines, (v) => {
@@ -6222,11 +6317,16 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
       b.setAttribute("aria-pressed", String(kind === armed));
     }
     for (const [kind, b] of lightButtons) {
-      b.classList.toggle("active", kind === lightPlacing);
-      b.setAttribute("aria-pressed", String(kind === lightPlacing));
+      b.classList.toggle("active", kind === standPlacing);
+      b.setAttribute("aria-pressed", String(kind === standPlacing));
     }
-    decoSelectBtn.classList.toggle("active", armed === null && lightPlacing === null);
-    decoSelectBtn.setAttribute("aria-pressed", String(armed === null && lightPlacing === null));
+    decoModelBtn.classList.toggle("active", standPlacing === "model");
+    decoModelBtn.setAttribute("aria-pressed", String(standPlacing === "model"));
+    // The Model picker is the armed tool's setting (`fillModelPicker` shows
+    // it when Model is picked up).
+    if (standPlacing !== "model") for (const c of modelControls) c.style.display = "none";
+    decoSelectBtn.classList.toggle("active", armed === null && standPlacing === null);
+    decoSelectBtn.setAttribute("aria-pressed", String(armed === null && standPlacing === null));
     const brushOn = armed !== null && PAINTED_DECORATIONS.includes(armed);
     for (const c of brushControls) c.style.display = brushOn ? "" : "none";
     if (document.activeElement !== brushRadiusInput) brushRadiusInput.value = String(decorations.brushRadius);
@@ -6699,7 +6799,7 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
     writeWorkspace(ws);
     // The brush is the workspace's: leaving it ends it, and an armed light.
     decorations.end();
-    lightPlacing = null;
+    standPlacing = null;
     // The library is read again while Texturing is open: a material saved
     // in Blender shows on the rocks.
     materialMasks.watchLibrary(ws === "texturing");
@@ -7482,7 +7582,7 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
   function applyToolCursor(): void {
     // Every tool draws at any angle (its preview is the projected overlay's).
     // ...and a decoration armed from the palette, or the brush, aims too.
-    canvas.style.cursor = tool === "select" && !decorations.busy && !lightPlacing ? "default" : "crosshair";
+    canvas.style.cursor = tool === "select" && !decorations.busy && !standPlacing ? "default" : "crosshair";
   }
   // The tools a workspace offers on the active layer: 2D all of the layer's
   // but the fog region (Decorations' since 2026-12-02), Decorations select
@@ -11788,51 +11888,35 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
     addTransformFields(transform, groupNum(transform, items), items);
     const look = section(g, "model/Model", "Model");
 
-    // Which model: typed, and offered the models exported here or published.
+    // Which model: picked from the library's thumbnails (modelPicker.ts), or
+    // typed in full for one not exported here yet.
     const names = new Set(items.map((b) => b.modelRef.name));
     // The model picked is the one `+ Model` places next.
     if (names.size === 1 && first.modelRef.name) lastModelName = first.modelRef.name;
-    const input = document.createElement("input");
-    input.className = "ed-text";
-    input.value = names.size === 1 ? first.modelRef.name : "";
-    input.placeholder = names.size === 1 ? "none" : "mixed";
-    const list = document.createElement("datalist");
-    list.id = `ed-models-${first.id}`;
-    input.setAttribute("list", list.id);
-    const fillList = (): void => {
-      list.replaceChildren();
-      for (const n of modelNamesFor(fillList)) {
-        const o = document.createElement("option");
-        o.value = n;
-        list.appendChild(o);
-      }
-    };
-    fillList();
-    let edited = false;
-    input.addEventListener("blur", () => (edited = false));
-    input.addEventListener("input", () => {
-      if (!edited) {
+    const picker = modelPicker({
+      value: names.size === 1 ? first.modelRef.name : null,
+      names: modelNamesFor,
+      allowNone: true,
+      allowTyped: true,
+      onPick: (name) => {
         beginAction();
-        edited = true;
-      }
-      // Held to what a model may be called as it is typed, as the scene field is.
-      const text = input.value.toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/^-+/, "");
-      if (text !== input.value) input.value = text;
-      const name = text.replace(/-+$/, "");
-      for (const b of items) b.modelRef.name = name;
-      if (name) lastModelName = name;
-      markDirty();
-      hint.textContent = hintText();
+        for (const b of items) b.modelRef.name = name;
+        if (name) lastModelName = name;
+        markDirty();
+        // Built again, not patched: the title names the model, and a
+        // mushroom brings its shape section.
+        rebuildInspector();
+      },
     });
-    const nw = fieldRow("model");
-    nw.append(input, list);
-    describe(nw, "The model's name: assets-src/models/<model>.blend. The list offers every model exported here (`just model <model>`) or published.");
+    const nw = fieldRow("model", "div");
+    nw.append(picker.el);
+    describe(nw, "The model's name: assets-src/models/<model>.blend. Click to pick from every model exported here (`just model <model>`) or published, each drawn as the game draws it; type to filter, or type a whole name to name one not exported yet.");
     look.appendChild(nw);
     const hint = el("div", "ed-hint");
     const hintText = (): string => {
       if (items.length > 1 && new Set(items.map((b) => b.modelRef.name)).size > 1) return "Several models.";
       const name = first.modelRef.name;
-      if (!name) return "No model: nothing is drawn. Type or pick one.";
+      if (!name) return "No model: nothing is drawn. Click above to pick one.";
       if (!isModelName(name)) return `"${name}" is not a model name.`;
       if (mushroomParameters(name)) return "Procedural mushroom · edit dimensions below · no model export needed";
       const meta = modelMetaFor(name, () => (hint.textContent = hintText()));
@@ -12959,6 +13043,23 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
       members.find((m) => m.object === "collision") ??
       null
     );
+  };
+
+  // Lands anchor `a` on `host`'s body at `at(host)` (in its frame), the one
+  // act every drag of an existing anchor ends in (a vine's top, a span's
+  // second end, a chain end, a wrap point). The body an anchor is on is the
+  // body its NODE sits under - `relink` derives `unit` from the tree, and the
+  // game ties the anchor to the surface of the body it is compiled into - so
+  // landing on another body moves the node there. Setting `unit` alone did
+  // not: the next relink put it back, and the level saved an anchor drawn on
+  // the new body but parented to the old one, which the game then snapped back
+  // onto the old body's surface (Vine16 on BALL, 2026-12-02). A body the tree
+  // will not take it under keeps it where it was.
+  const landAnchor = (a: EdItem, host: EdItem, at: (on: EdItem) => Vec2): void => {
+    const onto = host.unit !== a.unit && moveNode(model, a.node, host.unit, undefined) !== null ? anchorHost(a) : host;
+    if (!onto) return;
+    a.rot = onto.rot;
+    a.pos = toWorld(onto, at(onto));
   };
 
   // ...and the mirror of it: an anchor no chain names has nothing to be. They
@@ -14451,7 +14552,9 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
     // Over nothing it stays where it last landed: a drop has no plane to fall
     // back to, and snapping to the gameplay plane would be a move nobody made.
     if (!hit) return;
-    const at = surfacePlacement(hit.point);
+    // A model rests its box against the face, as it does where it is placed;
+    // a light stands on the point.
+    const at = it.object === "model" ? modelRestingAt(it, hit) : surfacePlacement(hit.point);
     const pos = new THREE.Vector3(at.pos.x, threeY(at.pos.y), at.z);
     const handlers = d.handlers;
     unsnapped(() => handlers.apply("translate", pos, itemQuat(it), new THREE.Vector3(1, 1, 1)));
@@ -14836,7 +14939,7 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
     // A right press while a placed kind is armed may be a click, which ends
     // it (`decorations.apply`), or the start of a pan, as ever: told apart
     // when it is let go.
-    brushRightPress = e.button === 2 && (decorations.rightClickEnds || lightPlacing !== null) ? pointerScreen(e) : null;
+    brushRightPress = e.button === 2 && (decorations.rightClickEnds || standPlacing !== null) ? pointerScreen(e) : null;
     // The sculpt brush's other action (since 2026-11-28): a right press on
     // the sculpted mesh strokes as Ctrl would (Draw digs, Grab smooths).
     // Anywhere else the right button pans, as ever.
@@ -14875,10 +14978,11 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
       e.preventDefault();
       return;
     }
-    // A point or spot light armed in Decorations: every left click places
-    // one, on a surface or on the plane (`placeLight`).
-    if (visuals?.active && lightPlacing && workspace === "decorations" && !decorations.busy) {
-      placeLight(scr, lightPlacing);
+    // A point or spot light or a model armed in Decorations: every left click
+    // places one, on a surface or on the plane (`placeLight`, `placeModel`).
+    if (visuals?.active && standPlacing && workspace === "decorations" && !decorations.busy) {
+      if (standPlacing === "model") placeModel(scr);
+      else placeLight(scr, standPlacing);
       e.preventDefault();
       return;
     }
@@ -15154,20 +15258,20 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
     // workspace edits, and a second click to drill into the body was a click
     // nobody meant (2026-11-25). A drag bands, as anywhere; Shift and Alt
     // keep their usual meaning.
-    // A light the same: what Decorations edits of it is the light, never the
-    // body it may ride.
-    if (paintsRocks(workspace) && (hit?.object === "decoration" || hit?.object === "light") && !selectedIds.has(hit.id) && !e.shiftKey && !e.altKey) {
+    // A light and a model the same: what Decorations edits of them is the
+    // light or the model, never the body it may ride.
+    if (paintsRocks(workspace) && (hit?.object === "decoration" || hit?.object === "light" || hit?.object === "model") && !selectedIds.has(hit.id) && !e.shiftKey && !e.altKey) {
       band(() => {
         pickCycle = null;
         setSelection([hit.id]);
       });
       return;
     }
-    // 3b. DROP ON SURFACE: Shift-drag of the selected light, wherever it is in
-    // the stack under the pointer - the gesture is about the selected thing,
-    // which is plainly what was pressed on.
+    // 3b. DROP ON SURFACE: Shift-drag of the selected light or model,
+    // wherever it is in the stack under the pointer - the gesture is about the
+    // selected thing, which is plainly what was pressed on.
     if (visuals?.active && e.shiftKey && !e.altKey && selectedIds.size === 1) {
-      const dropped = cands.find((c) => selectedIds.has(c.id) && c.object === "light");
+      const dropped = cands.find((c) => selectedIds.has(c.id) && (c.object === "light" || c.object === "model"));
       if (dropped) {
         drag = {
           mode: "surfaceDrop",
@@ -16236,9 +16340,7 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
         if (!anchor) break;
         const host = over ?? anchorHost(anchor);
         if (!host) break;
-        anchor.unit = host.unit;
-        anchor.rot = host.rot;
-        anchor.pos = toWorld(host, nearestSurfaceLocal(host, world));
+        landAnchor(anchor, host, (on) => nearestSurfaceLocal(on, world));
         markDirty();
         refreshFields();
         break;
@@ -16253,9 +16355,7 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
         if (!anchor) break;
         const host = topmostAt(world, (b) => chainable(b)) ?? anchorHost(anchor);
         if (!host) break;
-        anchor.unit = host.unit;
-        anchor.rot = host.rot;
-        anchor.pos = toWorld(host, nearestSurfaceLocal(host, world));
+        landAnchor(anchor, host, (on) => nearestSurfaceLocal(on, world));
         markDirty();
         refreshFields();
         break;
@@ -16277,9 +16377,7 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
         const over = topmostAt(world, (b) => chainable(b));
         const host = over && over.unit !== other?.unit ? over : anchorHost(anchor);
         if (!host) break;
-        anchor.unit = host.unit;
-        anchor.rot = host.rot;
-        anchor.pos = toWorld(host, nearestSurfaceLocal(host, world));
+        landAnchor(anchor, host, (on) => nearestSurfaceLocal(on, world));
         markDirty();
         refreshFields();
         break;
@@ -16294,9 +16392,7 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
         // wrap point is (see `nearestCornerLocal`).
         const host = topmostAt(world, (b) => chainable(b)) ?? anchorHost(anchor);
         if (!host) break;
-        anchor.unit = host.unit;
-        anchor.rot = host.rot;
-        anchor.pos = toWorld(host, nearestCornerLocal(host, world));
+        landAnchor(anchor, host, (on) => nearestCornerLocal(on, world));
         markDirty();
         refreshFields();
         break;
@@ -16340,7 +16436,7 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
     if (e.button === 2 && brushRightPress) {
       const press = brushRightPress;
       brushRightPress = null;
-      if (pointerScreen(e).distanceTo(press) < CLICK_SLOP_PX && (endLightPlacing() || decorations.apply())) {
+      if (pointerScreen(e).distanceTo(press) < CLICK_SLOP_PX && (endStandPlacing() || decorations.apply())) {
         rebuildInspector();
         refreshWorkspaceDock();
       }
@@ -16523,7 +16619,7 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
       // Placing or painting a decoration ends before anything else does.
       // Esc throws away the strokes since the last Enter (`decorations.cancel`).
       else if (mode === "edit" && decorations.busy) decorations.cancel();
-      else if (mode === "edit" && lightPlacing) endLightPlacing();
+      else if (mode === "edit" && standPlacing) endStandPlacing();
       else if (mode === "test") stopTest();
       else if (polyDraft) cancelPolyDraft();
       else if (rootDraft) cancelRootDraft();
@@ -16555,9 +16651,9 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
     // focus after arming it, and a focused button's Enter would click it,
     // disarming. Typing in a field still gets its own Enter too.
     // ...and with a light armed, Enter stops placing them.
-    if ((e.code === "Enter" || e.code === "NumpadEnter") && mode === "edit" && lightPlacing && !(e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement || e.target instanceof HTMLTextAreaElement)) {
+    if ((e.code === "Enter" || e.code === "NumpadEnter") && mode === "edit" && standPlacing && !(e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement || e.target instanceof HTMLTextAreaElement)) {
       e.preventDefault();
-      endLightPlacing();
+      endStandPlacing();
       return;
     }
     if ((e.code === "Enter" || e.code === "NumpadEnter") && mode === "edit" && decorations.busy && !(e.target instanceof HTMLTextAreaElement)) {

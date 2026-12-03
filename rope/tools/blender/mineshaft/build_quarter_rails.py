@@ -2,8 +2,12 @@
 
 blender -b -noaudio --factory-startup --python-exit-code 1 --python rope/tools/blender/mineshaft/build_quarter_rails.py
 
-The 2.5 m centre radius is 1.5 m at the track prefabs' 0.6 scale, matching
-the cart's default exit radius. +X is entry travel; left bends toward +Y.
+The quarter arc is one sleeper pitch long (centre radius 2 x 1.3 / pi, 0.83 m),
+so its one sleeper sits at 45 degrees, 1.3 m along the centre line from the
+nearest sleeper of a straight segment butted to either end. That sleeper is
+broken away (broken_sleeper.py): every whole slat stays square to the play
+plane or along it, so the slats the ball can grab are unambiguous.
++X is entry travel; left bends toward +Y.
 """
 import math
 import sys
@@ -13,16 +17,19 @@ import bpy
 from mathutils import Vector
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from broken_sleeper import broken_sleeper
 from edge_weathering import bake_object
 from rail_profile import HALF_GAUGE, rail_geometry
 
 ROOT = Path(__file__).resolve().parents[3]
 MODELS = ROOT / 'assets-src/models'
 PREVIEW = ROOT / 'assets-src/studies/mineshaft'
-RADIUS = 2.5
-ANGLE = math.pi / 2
-LENGTH = RADIUS * ANGLE
 SPACING = 1.3
+ANGLE = math.pi / 2
+RADIUS = 2 * SPACING / math.pi
+LENGTH = RADIUS * ANGLE
+# The splinter pattern of each hand's broken sleeper, so the two differ.
+VARIANT = {'left': 'b', 'right': 'c'}
 
 
 def build(hand, sign):
@@ -32,10 +39,10 @@ def build(hand, sign):
     kit = bpy.data.collections['mine-rail-segment-bare']
     kit.name = name
     kit.asset_data.description = (
-        f'90 degree {hand} minecart track; 2.5 m centre radius, 1.14 m gauge, '
-        'three oak sleepers with chairs, clips and nails. Entry at origin along +X; '
-        f'exit at (2.5, {sign * RADIUS:g}, 0), heading {sign * 90} degrees. '
-        'Metres, Z up, -Y front. At scale 0.6 the radius is 1.5 m.')
+        f'90 degree {hand} minecart track; {RADIUS:.3f} m centre radius, 1.14 m gauge, '
+        'one broken-away sleeper at 45 degrees: chairs, clips and nails over torn oak. '
+        f'Entry at origin along +X; exit at ({RADIUS:.3f}, {sign * RADIUS:.3f}, 0), '
+        f'heading {sign * 90} degrees. Metres, Z up, -Y front.')
 
     def center(t):
         a = t * ANGLE
@@ -70,19 +77,13 @@ def build(hand, sign):
     for ob in rails:
         bake_object(ob, 1024)
 
-    count = math.floor(LENGTH / SPACING)
-    margin = (LENGTH - (count - 1) * SPACING) / 2
-    for i in range(count):
-        variant = 'abc'[i % 3]
-        with bpy.data.libraries.load(str(MODELS / f'mine-sleeper-{variant}.blend'), link=False) as (src, dst):
-            dst.objects = [n for n in src.objects if 'wood and fasteners' in n]
-        assert len(dst.objects) == 1
-        sleeper = dst.objects[0]
-        kit.objects.link(sleeper)
-        t = (margin + i * SPACING) / LENGTH
-        sleeper.location = center(t)
-        sleeper.rotation_euler.z = sign * t * ANGLE
-        sleeper.name = f'Sleeper {i + 1} • {variant} • wood and fasteners'
+    # Both pieces are built across the X axis at the origin, as a sleeper of
+    # the straight track, then turned onto the curve's midpoint together.
+    for ob in broken_sleeper(kit, VARIANT[hand]):
+        ob.location = center(.5)
+        ob.rotation_euler.z = sign * ANGLE / 2
+    bpy.context.view_layer.update()
+    bake_object(kit.objects['Splintered sleeper remnants • two fastening seats'], 1024)
 
     for label, t in (('start', 0), ('end', 1)):
         socket = next(ob for ob in kit.objects if ob.name.startswith(f'socket.{label}'))
@@ -105,17 +106,17 @@ def build(hand, sign):
     world.node_tree.nodes['Background'].inputs[0].default_value = (.12, .15, .23, 1)
     world.node_tree.nodes['Background'].inputs[1].default_value = .65
     scene.world = world
-    target = Vector((1.3, sign * 1.2, .12))
+    target = Vector((RADIUS * .9, sign * RADIUS * .1, .12))
     for offset, power, size in [((0, -3, 6), 1000, 5), ((-2, 4, 4), 700, 4)]:
         bpy.ops.object.light_add(type='AREA', location=target + Vector(offset))
         light = bpy.context.object
         light.data.energy, light.data.shape, light.data.size = power, 'DISK', size
         light.rotation_euler = (target - light.location).to_track_quat('-Z', 'Y').to_euler()
-    bpy.ops.object.camera_add(location=target + Vector((0, -4.5, 7)))
+    bpy.ops.object.camera_add(location=target + Vector((0, -3, 5)))
     scene.camera = bpy.context.object
     scene.camera.rotation_euler = (target - scene.camera.location).to_track_quat('-Z', 'Y').to_euler()
     scene.camera.data.type = 'ORTHO'
-    scene.camera.data.ortho_scale = 5.7
+    scene.camera.data.ortho_scale = 3.6
     scene.render.engine = 'CYCLES'
     scene.cycles.samples = 32
     scene.render.resolution_x, scene.render.resolution_y = 1200, 1000
