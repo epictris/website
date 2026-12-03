@@ -200,6 +200,22 @@ Letting go mends the chain: one rope again, its row warm-started at the smaller 
 A sliding ring is solved in the same block: the two runs' sum held at the chain's length and their difference - the friction - bounded by the rail's Coulomb cone, a mixed complementarity problem of three; it stops a cuff's reach short of either anchor.
 `look: "rope"` draws the chain as a rope vine is drawn (`SceneChain.ropeCord`), the cuff at the ring facing the chain as a vine ring's does (`ringEnd`).
 Both renderers draw every authored chain along its **drape** (`SceneChain.renderPath`, `classes/sceneChainDrape.ts`): a visual-only rope of the chain's length pinned where the sim holds it - anchors, wrap points and the ring - so a chain with slack sags rather than hanging as a straight line, and a V the ring lets go of falls back rather than jumping straight. One-way and cheap: no step at all for a sleeping chain at rest.
+
+**The drawn chain is always the chain's length** (2026-12-03): a scene chain never grows or shrinks, so neither does its drawing.
+Each wrap point and the ring is a vertex of the drape, so the drawn chain bends exactly where the sim's does, and every link either side is held at its share of the length, both ways, by an exact projection.
+That is a Newton solve on the Lagrangian (SQP) of the closest shape of the right length to where gravity and the drape's velocity carried it; the chain is a row of links on neighbouring particles, so the system is banded and its factor is as long as the chain.
+Its Hessian carries each pulling link's geometric stiffness (Tournier et al. 2015, Andrews et al. 2017), steps are taken against the l1 merit (Nocedal and Wright 18.3), and a held chain is on its length in four to seven steps a frame.
+The only stretch it shows is the sim's: a stretch between two pins the sim holds within 0.1 mm of taut, or past it, is drawn straight between them.
+Three drafts failed, and the numbers are in the code's comments.
+Forty Gauss-Seidel passes over 96 nodes left a threaded-on chain drawn up to 12% long (`session-99f`: 66 cm over on 5.7 m), and the error fell only as the passes rose.
+Long-range attachments, `SlackChain`'s answer, held a near-straight run but not a chain hanging in a U (2.6%).
+Goldenthal et al.'s fast projection reached the length, but held a hanging chain in a millimetre four-frame zig-zag at its ends that never came to rest, the tension's sideways stiffness integrated explicitly.
+`cli rings` `ring-drape-length` holds it (red before: 4.1% hanging, 10.0% threaded onto), and `ring-drape-even` that the ring is drawn at its place along an evenly laid chain.
+
+**A rope-look chain's lay stays where it is on the chain.**
+The rope is drawn through its cord's points and lays its twist a share per point, so `resampleChainPath` takes them evenly along the drawn chain, point i at i / K of it, and the one nearest each pin's arc onto the pin, so the rope passes through the cuff.
+Shared among the drape's spans by their lengths and rounded, as they were until 2026-12-03, points hopped from span to span as the lengths traded: on `session-99f` the lay jumped up to 60 cm along the rope in a frame and was laid up to 4x tighter in one span than the next, the rope "constantly shifting up and down and stretching" (Tris).
+`ring-rope-lay-still` holds every lay point off a pin at its place along the chain (red before: 20 mm on the rig).
 The editor's chain panel sets the look, the ring and a sliding ring's friction; a chain the cuff threads onto is drawn whole rather than dashed.
 
 `cli rings` holds it against closed forms (a fixed ring hangs where the two runs meet, a frictionless sliding ring at the bottom of the chain's ellipse, a ring with friction inside its cone, a sliding ring stopping short of an anchor), Tris's strung chain with either ring, a 200 kg platform and the release; `playtests/ball-chain-ring.json` threads onto `ball.json`'s rope-hung platform from the `ring` checkpoint.

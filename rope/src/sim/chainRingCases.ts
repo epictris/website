@@ -615,43 +615,166 @@ function caseRelease(): ChainRingResult {
 
 // ---------------------------------------------------------------------------
 // ring-drape-even - the chain is drawn along its drape (`SceneChainDrape`),
-// and a rope's lay is laid along it a share of the length per point, so the
-// drape's spans must stay even through the ring: a ring pinned to its nearest
-// node stood up to half a span off its place along the chain and spaced one
-// side's nodes wider than the other's, drawing the rope stretched on that side
-// as the cuff threaded on (`session-207f`, spans 40% uneven).
+// and the ring holds it at its own place along it: as far along the drawn
+// chain as the chain it splits off (`ChainRingHold.split`), with the chain
+// either side of it laid evenly, every span the ring does not split a share of
+// the length. A ring pinned to its nearest node stood up to half a span off
+// its place along the chain and spaced one side's nodes wider than the
+// other's, drawing the rope stretched on that side as the cuff threaded on
+// (`session-207f`, spans 40% uneven). Since the drape bends at the ring - the
+// ring is a vertex of the drawn chain - the two spans it splits are the
+// share's two parts.
 // ---------------------------------------------------------------------------
 function caseDrapeEven(): ChainRingResult {
   const c = claims();
   const rig = heavyRig();
-  let worst = 0;
-  let at = -1;
+  let worstAt = 0;
+  let worstSpan = 0;
+  let frame = -1;
   rig.run(360, true, () => {
     const ring = rig.level.chainRing;
     if (!ring || rig.frame - rig.attachedAt < 2) return;
     const p = ring.chain.renderPath(1);
-    let lo = Infinity;
-    let hi = 0;
+    const share = ring.chain.rope.maxRopeLength / (p.length - 2);
+    // The vertex the ring is, and the arc to it.
+    let k = 0;
+    for (let i = 1; i < p.length; i++) if (p[i]!.distanceTo(ring.at) < p[k]!.distanceTo(ring.at)) k = i;
+    let arc = 0;
+    for (let i = 0; i < k; i++) arc += p[i]!.distanceTo(p[i + 1]!);
+    const off = Math.abs(arc - ring.split) + p[k]!.distanceTo(ring.at);
+    if (off > worstAt) {
+      worstAt = off;
+      frame = rig.frame;
+    }
     for (let i = 0; i + 1 < p.length; i++) {
-      const d = p[i]!.distanceTo(p[i + 1]!);
-      lo = Math.min(lo, d);
-      hi = Math.max(hi, d);
+      if (i === k - 1 || i === k) continue;
+      worstSpan = Math.max(worstSpan, Math.abs(p[i]!.distanceTo(p[i + 1]!) / share - 1));
     }
-    if (hi / lo > worst) {
-      worst = hi / lo;
-      at = rig.frame;
-    }
+    worstSpan = Math.max(worstSpan, Math.abs((p[k - 1]!.distanceTo(p[k]!) + p[k]!.distanceTo(p[k + 1]!)) / share - 1));
   });
   c.check(`the cuff threads onto the chain (frame ${rig.attachedAt})`, rig.attachedAt > 0);
   c.check(
-    `the drawn chain's spans stay even through the ring: at worst ${worst.toFixed(3)} longest to shortest (f${at}; want < 1.1)`,
-    worst > 0 && worst < 1.1,
+    `the ring is drawn at its place along the chain: at worst ${(worstAt * 1000).toFixed(3)} mm off (f${frame}; want < 1 mm)`,
+    frame > 0 && worstAt < 0.001,
   );
-  return { name: "ring-drape-even - the drawn chain is evenly spaced through the ring", passed: c.passed(), details: c.details };
+  c.check(
+    `...and the chain either side of it is laid evenly: every span within ${(worstSpan * 100).toFixed(3)}% of its share (want < 1%)`,
+    worstSpan < 0.01,
+  );
+  return { name: "ring-drape-even - the ring is drawn at its place along an evenly laid chain", passed: c.passed(), details: c.details };
 }
 
 // ---------------------------------------------------------------------------
-// ring-links-one-stretch - an authored chain is drawn as ONE stretch of its own
+// ring-drape-length - the drawn chain is as long as the chain. A scene chain
+// never grows or shrinks, so neither may its drawing (Tris, 2026-12-03): the
+// drape is a rope of the chain's length hung from the pins the sim holds it
+// by, and until its links were held by an exact projection
+// (`SceneChainDrape.project`) relaxation passes carried too little of a long
+// rope's weight to its pins - threaded onto, a 4.4 m chain was drawn up to
+// 4.86 m and hung 3.8% long at rest (`session-99f` f42-60). Red there: a
+// chain hanging with 40 cm of slack was drawn 4.1% long and threaded onto
+// 10.0%. What it may still show is the sim's own stretch, a fraction of a
+// millimetre on a run pulled taut.
+// ---------------------------------------------------------------------------
+function caseDrapeLength(): ChainRingResult {
+  const c = claims();
+  // How far off its length the chain is drawn, metres, either way.
+  const off = (rig: Rig): number => {
+    const chain = rig.level.sceneChains[0]!;
+    const p = chain.renderPath(1);
+    let drawn = 0;
+    for (let i = 0; i + 1 < p.length; i++) drawn += p[i]!.distanceTo(p[i + 1]!);
+    return Math.abs(drawn - chain.rope.maxRopeLength);
+  };
+  // Hanging with its slack, nothing touching it: the drape is all there is.
+  const hanging = new Rig(scene(posts(), [{ a: 1, b: 2, length: LENGTH * 100, ring: "none" }]));
+  let hungWorst = 0;
+  hanging.run(600, false, () => {
+    hungWorst = Math.max(hungWorst, off(hanging));
+  });
+  const still = hanging.level.sceneChains[0]!.drape.atRest;
+  // Threaded onto by the ball swung up past it, slackening the runs.
+  const held = new Rig(scene(posts(), [{ a: 1, b: 2, length: LENGTH * 100, ring: "fixed" }], 0.4));
+  let worst = 0;
+  let at = -1;
+  held.run(360, true, () => {
+    if (!held.ring) return;
+    const o = off(held);
+    if (o > worst) {
+      worst = o;
+      at = held.frame;
+    }
+  });
+  c.check(
+    `a chain hanging with ${cm(LENGTH - 2 * GAP_HALF)} of slack is drawn at its ${LENGTH.toFixed(1)} m: at worst ${mm(hungWorst)} off (want < 2 mm)`,
+    hungWorst < 0.002,
+  );
+  c.check("...and its drape comes to rest", still);
+  c.check(`the cuff threads onto the chain (frame ${held.attachedAt})`, held.attachedAt > 0);
+  c.check(`threaded onto, it is drawn at worst ${mm(worst)} off its length (f${at}; want < 2 mm)`, worst < 0.002);
+  return { name: "ring-drape-length - the drawn chain is as long as the chain", passed: c.passed(), details: c.details };
+}
+
+// ---------------------------------------------------------------------------
+// ring-rope-lay-still - a rope-look chain's lay stays where it is on the
+// chain. The rope is drawn through its cord's points and lays its twist a
+// share per point (`vineTube.ts`, `vines.ts`), so every point must stand at
+// its own place along the chain from frame to frame. Shared among the drawn
+// path's spans by rounding (`resampleChainPath` until 2026-12-03), points
+// hopped between spans as their lengths traded: on `session-99f` the lay
+// jumped up to 60 cm along the rope in a frame and was laid up to 4x tighter
+// in one span than the next ("constantly shifting up and down and
+// stretching", Tris). A point the ring or a wrap point takes is the one
+// exception, moved by half a step at most.
+// ---------------------------------------------------------------------------
+function caseRopeLay(): ChainRingResult {
+  const c = claims();
+  const out: Vec2[] = [];
+  // How far any lay point not on a pin stands from its place along the chain,
+  // and the most any moved along it in a frame.
+  const watch = (rig: Rig, worst: { off: number; hop: number; frame: number }, last: { arcs: number[] }): void => {
+    const chain = rig.level.sceneChains[0]!;
+    chain.ropeCord()!.path(1, out);
+    const drawn = chain.renderPath(1);
+    const pins = chain.drape.ready ? chain.drape.pinVertices().map((v) => drawn[v]!) : [];
+    const arcs = [0];
+    for (let i = 1; i < out.length; i++) arcs.push(arcs[i - 1]! + out[i]!.distanceTo(out[i - 1]!));
+    const length = chain.rope.maxRopeLength;
+    for (let k = 0; k < out.length; k++) {
+      if (pins.some((p) => p.distanceTo(out[k]!) < 1e-9)) continue;
+      const off = Math.abs(arcs[k]! - (k / (out.length - 1)) * length);
+      if (off > worst.off) {
+        worst.off = off;
+        worst.frame = rig.frame;
+      }
+      if (last.arcs.length === arcs.length) worst.hop = Math.max(worst.hop, Math.abs(arcs[k]! - last.arcs[k]!));
+    }
+    last.arcs = arcs;
+  };
+  const hanging = new Rig(scene(posts(), [{ a: 1, b: 2, length: LENGTH * 100, ring: "none", look: "rope" }]));
+  const hung = { off: 0, hop: 0, frame: -1 };
+  hanging.run(300, false, () => watch(hanging, hung, { arcs: [] }));
+  const held = new Rig(scene(posts(), [{ a: 1, b: 2, length: LENGTH * 100, ring: "fixed", look: "rope" }], 0.4));
+  const holding = { off: 0, hop: 0, frame: -1 };
+  const last = { arcs: [] as number[] };
+  held.run(360, true, () => {
+    if (held.ring && held.frame - held.attachedAt >= 1) watch(held, holding, last);
+  });
+  c.check(
+    `hanging, every lay point stands at its place along the chain: at worst ${mm(hung.off)} off (f${hung.frame}; want < 2 mm)`,
+    hung.frame > 0 && hung.off < 0.002,
+  );
+  c.check(`the cuff threads onto the chain (frame ${held.attachedAt})`, held.attachedAt > 0);
+  c.check(
+    `threaded onto, every lay point off the ring stands at its place: at worst ${mm(holding.off)} off (f${holding.frame}; want < 2 mm)`,
+    holding.frame > 0 && holding.off < 0.002,
+  );
+  c.check(`...and none moves along the chain more than ${mm(holding.hop)} in a frame (want < 2 mm)`, holding.hop < 0.002);
+  return { name: "ring-rope-lay-still - a rope-look chain's lay stays where it is on the chain", passed: c.passed(), details: c.details };
+}
+
+// ---------------------------------------------------------------------------
+// ring-links-one-stretch -an authored chain is drawn as ONE stretch of its own
 // links, anchor to anchor, through the ring and after it lets go: as many
 // links as its length holds, whatever its drape does (`sceneChainLinks`).
 // Counted from the drawn polyline, a link popped in and out at the far end as
@@ -697,6 +820,8 @@ export function runChainRingCases(): ChainRingResult[] {
     caseHeavy(),
     caseRelease(),
     caseDrapeEven(),
+    caseDrapeLength(),
+    caseRopeLay(),
     caseLinksOneStretch(),
   ];
 }

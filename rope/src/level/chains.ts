@@ -124,35 +124,49 @@ const CHAIN_ROPE_SEED = 1;
 const CHAIN_ROPE_STEP = 0.02;
 
 // `path` resampled into a fixed number of points set by `length` (see
-// `SceneChain.ropeCord`): every node of the path kept, the intervals shared
-// among its spans by their lengths (largest remainder), one at least each.
-export function resampleChainPath(path: readonly Vec2[], length: number, out: Vec2[]): void {
+// `SceneChain.ropeCord`), evenly along it: point i at i / K of the way, so
+// that on a path as long as the chain every point stands at its own place
+// along the chain, frame after frame. The 3D rope lays its twist a share per
+// point, and the 2D one its stations, so a point that moves along the chain
+// moves the lay with it. Shared among the path's spans by their lengths,
+// rounded (largest remainder), as this was until 2026-12-03, a point hopped
+// from one span to another whenever their lengths traded a little - on
+// `session-99f` the lay jumped up to 60 cm along the rope in a frame and
+// was laid up to 4x tighter in one span than the next: the rope look
+// "constantly shifting up and down and stretching" (Tris).
+//
+// `corners` are vertices of `path` the rope must pass through exactly - the
+// ring, a wrap point - each taken by the point nearest it along the path,
+// which moves that one point's place by half a step at most: an even sample
+// cuts a corner between two points, and the cuff is drawn on the ring.
+// Absent, every interior vertex is one (a path of the sim's own nodes).
+export function resampleChainPath(path: readonly Vec2[], length: number, out: Vec2[], corners?: readonly number[]): void {
   out.length = 0;
   const spans = path.length - 1;
   if (spans < 1) {
     for (const p of path) out.push(p);
     return;
   }
-  const lens: number[] = [];
-  let total = 0;
-  for (let i = 0; i < spans; i++) {
-    const l = path[i]!.distanceTo(path[i + 1]!);
-    lens.push(l);
-    total += l;
+  const arcs: number[] = [0];
+  for (let i = 0; i < spans; i++) arcs.push(arcs[i]! + path[i]!.distanceTo(path[i + 1]!));
+  const total = arcs[spans]!;
+  const intervals = Math.max(1, Math.ceil(length / CHAIN_ROPE_STEP));
+  let span = 0;
+  for (let k = 0; k <= intervals; k++) {
+    const s = (k / intervals) * total;
+    while (span + 1 < spans && arcs[span + 1]! < s) span++;
+    const len = arcs[span + 1]! - arcs[span]!;
+    const t = len > 0 ? Math.min(1, Math.max(0, (s - arcs[span]!) / len)) : 0;
+    out.push(path[span]!.lerp(path[span + 1]!, t));
   }
-  const intervals = Math.max(spans, Math.ceil(length / CHAIN_ROPE_STEP));
-  const share = lens.map((l) => (total > 0 ? (l / total) * (intervals - spans) : 0));
-  const counts = share.map((x) => 1 + Math.floor(x));
-  let left = intervals - counts.reduce((a, b) => a + b, 0);
-  const order = share.map((x, i) => ({ r: x - Math.floor(x), i })).sort((a, b) => b.r - a.r || a.i - b.i);
-  for (let k = 0; left > 0 && k < order.length; k++, left--) counts[order[k]!.i]!++;
-  for (let i = 0; i < spans; i++) {
-    const a = path[i]!;
-    const b = path[i + 1]!;
-    const n = counts[i]!;
-    for (let k = 0; k < n; k++) out.push(a.lerp(b, k / n));
-  }
-  out.push(path[spans]!);
+  out[intervals] = path[spans]!;
+  const keep = (v: number): void => {
+    if (v <= 0 || v >= spans || total <= 0) return;
+    const k = Math.min(intervals - 1, Math.max(1, Math.round((arcs[v]! / total) * intervals)));
+    out[k] = path[v]!;
+  };
+  if (corners) for (const v of corners) keep(v);
+  else for (let v = 1; v < spans; v++) keep(v);
 }
 
 export class SceneChain implements RingableChain {
@@ -291,15 +305,23 @@ export class SceneChain implements RingableChain {
       restLength: this.rope.maxRopeLength,
       attachedAtBothEnds: true,
       atPlane: true,
-      // Resampled densely along the chain's straight spans: the rope is drawn
-      // through a smoothed curve, which is right for a vine's dense links and
-      // cut the ring's corner by 6 cm on a three-point path - the cord's body
-      // drawn as a U above the strands and the cuff, which were in the V. Every
-      // node of the path is a sample, so no corner is cut, and the count is
-      // the chain's length's and not the path's: the 3D tube rebuilds its mesh
-      // whenever its point count changes, which a sliding ring would otherwise
-      // do every frame.
-      path: (alpha, out) => resampleChainPath(this.renderPath(alpha), this.rope.maxRopeLength, out),
+      // Resampled densely and evenly along the drawn chain (`resampleChainPath`):
+      // the rope is drawn through a smoothed curve, which is right for a
+      // vine's dense links and cut the ring's corner by 6 cm on a three-point
+      // path - the cord's body drawn as a U above the strands and the cuff,
+      // which were in the V - so the ring and the wrap points are samples and
+      // no corner is cut; every other sample stays at its own place along the
+      // chain, so the lay does not slide; and the count is the chain's
+      // length's and not the path's: the 3D tube rebuilds its mesh whenever
+      // its point count changes, which a sliding ring would otherwise do
+      // every frame.
+      path: (alpha, out) =>
+        resampleChainPath(
+          this.renderPath(alpha),
+          this.rope.maxRopeLength,
+          out,
+          this.drape.ready ? this.drape.pinVertices() : undefined,
+        ),
     };
     return this.cord;
   }
