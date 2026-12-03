@@ -93,6 +93,12 @@ export interface Minecart {
   // Rim speed less track speed after the frame's grip, m/s: what the wheels
   // are sliding at. Zero while they roll.
   slip: number;
+  // The work the drive has done on the cart since it was built, J: the grip's
+  // impulse along the line times the cart's speed over the step. The motor is
+  // an energy source the scene does not store, and this is what it put in,
+  // for the `energy-gained` invariant to count as it counts the winch
+  // (`EnergyMonitor`). Observation only; nothing in the sim reads it.
+  driveWork: number;
 }
 
 // A cart leaving the line (see the file comment). Everything the renderer
@@ -299,7 +305,7 @@ export class MineTrack {
     mount.place(body, s, this.speed);
     this.world.markBroadphaseDirty(body);
     this.wrapBodies.push(body);
-    const cart: Minecart = { body, mount, built, wheelSpeed: this.speed / this.wheelRadius, wheelAngle: 0, slip: 0 };
+    const cart: Minecart = { body, mount, built, wheelSpeed: this.speed / this.wheelRadius, wheelAngle: 0, slip: 0, driveWork: 0 };
     mount.drive = (h) => this.drive(cart, h);
     this.carts.push(cart);
     return cart;
@@ -428,7 +434,9 @@ export class MineTrack {
       }
     }
     c.wheelSpeed += (m - g * r) / iw;
+    const before = mount.speed(body);
     mount.push(body, g);
+    c.driveWork += (g * (before + mount.speed(body))) / 2;
     c.slip = c.wheelSpeed * r - mount.speed(body);
     c.wheelAngle += c.wheelSpeed * dt;
   }

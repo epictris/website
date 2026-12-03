@@ -1986,6 +1986,10 @@ function anyForcedInput(input: FrameInput): boolean {
 
 export class EnergyMonitor {
   private baseline: number | null = null;
+  // The minecarts' drives' running total of work (`Minecart.driveWork`) as the
+  // last frame left it: a motor's work is energy legitimately entering the
+  // level, and is credited to the baseline as it is done.
+  private driven = 0;
   private span = 0;
   private peakKinetic = 0;
   private bodyCount = 0;
@@ -2056,6 +2060,16 @@ export class EnergyMonitor {
     // in under a neutral-looking input, read as energy arriving from nowhere.
     const forced = anyForcedInput(level.playedInput ?? input);
     const bodies = level.world.bodies.filter((b) => !b.removed).length;
+    // A powered minecart is a source as the winch is, but it runs whether or
+    // not anything is pressed, on a level that has one all the time, so its
+    // frames are not skipped: the work its drive did is CREDITED, and the
+    // span goes on watching everything else (BALL's carts gained 4 kJ in 30
+    // unforced frames climbing out of their bend, flagged on every run that
+    // happened to be watching then).
+    let driven = 0;
+    for (const track of level.tracks) for (const cart of track.carts) driven += cart.driveWork;
+    const work = driven - this.driven;
+    this.driven = driven;
     if (forced || steering || launched || conveyed || ridden || rollingIn || bodies !== this.bodyCount) {
       // A body appearing or disappearing (a hook spawned, a hook removed)
       // changes the total by construction, so the span restarts rather than
@@ -2075,6 +2089,7 @@ export class EnergyMonitor {
       this.span = 1;
       return null;
     }
+    this.baseline += work;
     this.span++;
     if (this.span < ENERGY_MIN_SPAN) return null;
     const floor = 0.5 * level.ball.mass * ENERGY_TOLERANCE_SPEED * ENERGY_TOLERANCE_SPEED;
