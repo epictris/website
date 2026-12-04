@@ -138,6 +138,7 @@ Tooling
 - [headless-tooling](docs/headless-tooling.md) - every `cli` command, `bun run test`, the invariants, full-world digests, mechanic tests and rigs.
 - [debugging-physics](docs/debugging-physics.md) - the loop in full, past root causes, the discipline, what the suite cannot see.
 - [debugging-rendering](docs/debugging-rendering.md) - renderer discipline, the live-verification workflow, the perf rows, costing a pass (and why lap timers lie), how a grab works.
+- [performance-targets](docs/performance-targets.md) - the hardware the game must hold 144 Hz and 60 Hz on (from the Steam hardware survey), the frame and memory budgets, `just swing --throttle median|floor|stress [--igpu]` and what it cannot show.
 - [production-recording](docs/production-recording.md) - runs streamed from swing.tris.sh, `/admin`, `replay pull`.
 - [input-latch](docs/input-latch.md) - sub-step clicks, the input trace, and the Chromium Wayland pointer-lock drop.
 

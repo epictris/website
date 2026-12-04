@@ -14,8 +14,25 @@ _setup-swing:
 run PROJECT="app":
     bun run --cwd {{PROJECT}} dev
 
-swing:
-    bun run --cwd rope dev
+# --throttle caps the CPU and GPU clocks and opens a separate Chromium on a few
+# cores with a memory ceiling, sized like a player's machine from the Steam
+# hardware survey: median (144 Hz must hold), floor (60 Hz must hold) or stress
+# (the default, about DevTools' 4x). --igpu draws on the CPU's integrated GPU.
+# See rope/docs/performance-targets.md and rope/scripts/throttle.sh.
+# The swing game's dev server: just swing [--throttle [median|floor|stress] [--igpu]]
+swing *FLAGS:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    set -- {{FLAGS}}
+    if (($# == 0)); then exec bun run --cwd rope dev; fi
+    if [[ "$1" == "--throttle" ]]; then shift; exec rope/scripts/throttle.sh "$@"; fi
+    echo "usage: just swing [--throttle [median|floor|stress] [--igpu]]" >&2
+    exit 1
+
+# Puts the clocks back if `just swing --throttle` was killed before it could.
+# Undo `just swing --throttle`'s CPU and GPU clock caps
+swing-unthrottle:
+    rope/scripts/throttle.sh --restore
 
 check:
     cd app && bun run typecheck && bun run lint

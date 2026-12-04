@@ -154,6 +154,7 @@ The probe also carried three's program bookkeeping (`getProgram` / `getParameter
 ### At 4x CPU throttle (2026-12-03)
 
 Tris asked for 144 Hz on `session-385f` (BALL, the ball riding the rope-hung mine platform) under DevTools' 4x CPU throttle, where a frame has 6.9 ms.
+That is stricter than any of the game's [performance targets](performance-targets.md) (2026-12-04, from the Steam hardware survey): 144 Hz is promised on the median machine (`just swing --throttle median`), and 4x is the `stress` preset, where the game must only stay playable.
 His trace (taken in the editor's ▶ Test) and the same replay in the game page, headless on the RTX 4070 SUPER with `Emulation.setCPUThrottlingRate` 4 and every frame callback timed, both read ~50 ms a frame at the median.
 A profile of the replay put the frame at ~70% rendering and ~28% the sim; the rendering was three's per-draw cost (`setProgram`, its uniform uploads) and its walks of the scene, not anything the GPU waited on.
 Changes, each measured in the same headless replay, the frame callback's median (and the 3D part, `draw3d`):
@@ -208,7 +209,15 @@ The replay itself runs at ~35 fps in the last row, so most frames there carry a 
 
 What is left, per frame at 4x on 385f: the view and its depth of field ~8 ms (~150 draws and two walks of ~2,100 objects), the probe ~5 ms, the shadow fit ~2 ms, the matrix update ~1.5 ms, the vines' leaves and twist ~1.4 ms, and the sim's step.
 Neither the view's draws nor a step fit 6.9 ms at 4x on the main thread as they stand: three costs ~25 us a draw there, and a step at the platform is 3-18 ms.
-The next steps are structural: the sim stepped in a worker beside the renderer (the renderer reads the live sim objects today, so this is a state hand-over to design), the static scenery batched into a few draws (`BatchedMesh` with the layered maps above), and subtrees out of every pass's reach left out of three's walks (lights live inside body subtrees, so it cannot simply hide them).
+Two structural steps were built and dropped:
+
+- **The static scenery batched into a few draws** (`BatchedMesh` per material and cell, 2026-12-03): no gain on 385f, because what is drawn at the platform cannot be batched (rocks each with their own baked lighting, the skinned roots, the vines, the moving platform and crate), and the per-frame guard that put back whatever moved cost what the saved scene walks did.
+- **The sim stepped in a worker** (2026-12-04): the worker owned the level and the page drew a replica, written each step from what changed by a walk of the object graph (~16k objects on BALL), with skip rules (asleep, static, cold) checked in rotation, and the render delay adapting to how late answers came back.
+  DevTools' CPU throttle does not slow workers ("only supported for pages"), so its 4x numbers flattered the worker; with the worker slowed by hand to match, the walk first cost four times the step (it fell behind 60 steps a second), and with the skip rules about what the step does.
+  Against the [performance targets](performance-targets.md) it bought nothing where 144 Hz is promised: under a `median` stand-in (DevTools 1.56x and the worker slowed the same) both paths drew at ~3 ms at the median, the page's slightly better, and the worst 2-3% of frames (8-10 ms) were no better with it; it smoothed `floor`'s p90 (7.1 against 9.9 ms) where 60 Hz holds either way, and only clearly won at `stress`.
+  For that, ~1,500 lines of mirror and a render delay of 8 ms or more of input latency; the patch is not kept.
+
+What would still cut the frame: subtrees out of every pass's reach left out of three's walks (lights live inside body subtrees, so it cannot simply hide them), and whatever makes the worst frames at `median`.
 
 A blended double-sided material (the formations' moss is glTF `BLEND` + `doubleSided`) was drawn by three in two passes, back then front, with `needsUpdate` between them, another ~0.5 ms on BALL.
 Since 2026-11-27 a blended `.moss` material is drawn in one pass (`drawMossInOnePass`, mossMound.ts), frame 5.2 -> 4.4 ms under the profiler.

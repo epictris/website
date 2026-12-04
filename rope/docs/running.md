@@ -3,7 +3,10 @@
 ```sh
 just setup swing   # once per machine, and again whenever: bun install, assets:fetch, the generators' Python and Blender
 just swing         # http://localhost:3100 (bun run dev in rope/)
+just swing --throttle median   # a separate Chromium on a machine like a player's: median | floor | stress [--igpu]
 ```
+
+The throttle presets, and the Steam survey figures behind them, are in [performance-targets](performance-targets.md).
 
 Controls (match the Godot input map): **R/T** move · **Space** jump · **left-click** fire
 hook · **right-click** retract-tug · **C** retract · **S** extend · **1/2** spawn circles ·
