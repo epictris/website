@@ -629,7 +629,8 @@ type Drag =
   | { mode: "pan"; lastScreen: Vec2 }
   // Navigating the Visuals workspace's free view (see `VisualsWorkspace`):
   // Alt + middle drag orbits, a middle or right drag pans.
-  | { mode: "view" }
+  // `orbit` for Alt + middle, which leaves the plane mode once it turns.
+  | { mode: "view"; orbit: boolean }
   // DROP ON SURFACE (Visuals, Shift-drag of a selected light): the light
   // follows the nearest model surface under the pointer. Written through the
   // gizmo's own handlers (`handlers`), begun at the first real movement so the
@@ -894,6 +895,8 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
     ndofLast = now;
     if (!visuals?.active || mode !== "edit" || dt <= 0) return;
     if (!visuals.ndof(ndof.axes, dt, projection === "orthographic")) return;
+    // The cap flies the camera off the plane: the plane mode ends.
+    planeAligned = false;
     // Flying is not idle: no ▶ Test prebuild lands mid-flight (`prebuildTest`).
     stillSince = now;
     // A cube swing in flight gives way to the cap, as it does to the wheel.
@@ -978,6 +981,8 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
     let dYaw = (to.yaw - from.yaw) % (2 * Math.PI);
     if (dYaw > Math.PI) dYaw -= 2 * Math.PI;
     if (dYaw < -Math.PI) dYaw += 2 * Math.PI;
+    // A turn off the plane ends the plane mode; Front ends in it (`resetView`).
+    if (face !== "front") planeAligned = false;
     const run = ++viewSwing;
     const t0 = performance.now();
     const step = (now: number): void => {
@@ -999,15 +1004,40 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
     requestAnimationFrame(step);
   }
   let resetViewBtn: HTMLButtonElement | null = null;
+  // THE PLANE MODE (Tris, 2026-12-04): "Align camera to plane" is a mode the
+  // view is in rather than a one-off. Aligned, the camera looks at the
+  // gameplay plane head on and the wheel and the pan are the plane's: the
+  // wheel zooms about the plane's point under the pointer and a pan carries
+  // the plane's point with the pointer (`VisualsWorkspace.wheel`, "planePan"),
+  // whatever is drawn in front of or behind it - as the 2D view navigated.
+  // Out of it they are the free view's: a dolly toward the surface under the
+  // pointer, a pan at the target's depth. Anything that turns the view off the
+  // plane ends it: an orbit, the SpaceMouse, a cube face other than Front.
+  let planeAligned = true;
   function refreshOrbitBtn(): void {
-    resetViewBtn?.classList.toggle("active", orbited());
+    resetViewBtn?.classList.toggle("active", planeAligned);
+    resetViewBtn?.setAttribute("aria-pressed", String(planeAligned));
   }
   // `Align camera to plane` and **Numpad 1** (Blender's front view): the
-  // gameplay plane head on, where the view is looking, at the zoom it has.
+  // gameplay plane head on and the plane mode on. Looking toward the plane, the
+  // camera stands over the point in the middle of the view, as far off the
+  // plane as it was from that point; looking away, over where it stands, 15 m
+  // off (`alignToPlane`); never past the level's outermost geometry
+  // (`wholeBox`, what Home frames).
   function resetView(): void {
+    visuals?.alignToPlane(wholeBox());
     cameraFromPose();
-    visuals?.resetView();
     resetOrbit();
+    planeAligned = true;
+    refreshOrbitBtn();
+  }
+  // The button toggles the mode: on aligns, off leaves the view where it is.
+  function togglePlaneAligned(): void {
+    if (!planeAligned) {
+      resetView();
+      return;
+    }
+    planeAligned = false;
     refreshOrbitBtn();
   }
   // The 2D camera read off the pose: where it looks on the plane and the zoom
@@ -1173,6 +1203,9 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
     const centre = target ? new Vec2(target.x, threeY(target.y)) : camera.position;
     const zoom = restingCameraZoom(fogCameraRules(), centre, BALL_ZOOM);
     visuals.setView(headOn({ position: centre, zoom, viewportWidth: VIEW_WIDTH, viewportHeight: VIEW_HEIGHT }, lensOf(model.camera)));
+    // Head on: the plane mode.
+    planeAligned = true;
+    refreshOrbitBtn();
   }
   function resetOrbit(): void {
     orbit.yaw = 0;
@@ -2003,10 +2036,12 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
   let prefabFraming: { pose: unknown; until: number } | null = null;
   function framePrefab(): void {
     if (!visuals?.active) return;
+    // Head on first, so the box is framed from the front...
+    visuals.alignToPlane(wholeBox());
     visuals.frameBox(wholeBox());
-    // ...head on: framed, the view looks at the box's middle in depth too (a
-    // model has some), which is a turned view, and a turned view hides the
-    // overlay and offers only select and move.
+    // ...and then onto the plane: framed, the view looks at the box's middle
+    // in depth too (a model has some); aligned again it stands over the same
+    // point of the plane, the picture unchanged.
     resetView();
   }
   function settlePrefabFraming(now: number): void {
@@ -6816,12 +6851,11 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
     // toggle. One button, lit while the overlays are shown.
     viewBtns.overlay = button("Overlays", () => setViewMode(viewMode === "overlay" ? "3d" : "overlay"));
     viewBtns.overlay.title = "Draw the outlines, handles, regions and drafts over the scene; off shows the level alone";
-    // Back to the gameplay plane head on, where the view is looking. It
-    // lights up while the view is turned, so it reads as the way back rather
-    // than as a button that usually does nothing.
-    resetViewBtn = button("Align camera to plane", resetView);
+    // The plane mode (`planeAligned`): lit while the view is aligned to the
+    // gameplay plane and the wheel and pan are the plane's.
+    resetViewBtn = button("Align camera to plane", togglePlaneAligned);
     resetViewBtn.title =
-      "Face the gameplay plane head on (Numpad 1). Middle or right drag pans, Alt + middle drag orbits, the wheel dollies, F frames the selection, Home frames everything";
+      "Lit: the view faces the gameplay plane head on, and the wheel zooms and a middle or right drag pans on the plane (Numpad 1 aligns). An orbit (Alt + middle drag), the SpaceMouse or a cube face turns it off; off, the wheel dollies toward what is under the pointer. F frames the selection, Home frames everything";
     // The lens is the view cube's (top right of the viewport, `viewCube`).
     // THE GAME'S CAMERA, in the Visuals workspace: what a player sees where the
     // view is looking, through the level's lens at the zoom its camera regions
@@ -15084,8 +15118,9 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
     if (visuals?.active && (e.button === 1 || e.button === 2)) {
       // A swing to a cube face in flight gives way to the hand.
       viewSwing++;
-      visuals.beginView(e.button === 1 && e.altKey ? "orbit" : "pan", pointerScreen(e));
-      drag = { mode: "view" };
+      const orbiting = e.button === 1 && e.altKey;
+      visuals.beginView(orbiting ? "orbit" : planeAligned ? "planePan" : "pan", pointerScreen(e));
+      drag = { mode: "view", orbit: orbiting };
       canvas.style.cursor = "grabbing";
       e.preventDefault();
       return;
@@ -16141,6 +16176,8 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
         break;
       }
       case "view":
+        // The first move of an orbit turns the view off the plane.
+        if (drag.orbit) planeAligned = false;
         visuals?.moveView(scr);
         cameraFromPose();
         refreshOrbitBtn();
@@ -16714,7 +16751,7 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
     // The one 3D view dollies toward what is under the pointer.
     if (visuals?.active) {
       viewSwing++;
-      visuals.wheel(scr, e.deltaY);
+      visuals.wheel(scr, e.deltaY, planeAligned);
       cameraFromPose();
       refreshOrbitBtn();
       return;
@@ -17476,6 +17513,9 @@ export function startEditor(canvas: HTMLCanvasElement, sceneCanvas?: HTMLCanvasE
       const pitch = Math.max(-MAX_ORBIT_PITCH, Math.min(MAX_ORBIT_PITCH, cam.pitch));
       visuals.setView(poseFromCamera(camera, lens, { yaw: cam.yaw, pitch }));
     }
+    // A view the address left head on comes back in the plane mode.
+    const p = visuals?.view;
+    planeAligned = !p || (p.yaw === 0 && p.pitch === 0);
     refreshOrbitBtn();
     applyToolCursor();
   }

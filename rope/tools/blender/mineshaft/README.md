@@ -3,6 +3,31 @@
 Original Blender geometry and materials for the game's cool slate cave palette:
 smoked ochre timber, flat painted grain, blue charcoal iron and warm emissive lantern globes.
 
+## Braced lantern post
+
+`mine-lantern-post` is a standalone **4 m tall** timber support based on the
+supplied reference, without a lantern: upright, left-facing cantilever,
+diagonal knee brace, stepped foot, forged bands and rivets. The horizontal arm
+is 3.42 m long, doubled from the original 1.71 m, with the original short knee brace.
+Place it at scale 1;
+its origin is ground height under the upright. `socket.lantern` in Blender
+marks the underside of the arm for a separate hanging asset.
+
+The builder reuses the actual authoring timber materials from
+`mine-support.blend` and forged iron from `mine-wooden-crane.blend`, with grain
+following each beam, crosscut ends and packed edge-wear colour bakes.
+
+```sh
+blender -b -noaudio --factory-startup --python-exit-code 1 --python rope/tools/blender/mineshaft/build_lantern_post.py
+cd rope
+bun run model:export mine-lantern-post
+```
+
+The editable source is `assets-src/models/mine-lantern-post.blend`; the export
+appears in **+ Model** after refreshing the editor. The preview and separate
+studio scene are `assets-src/studies/mineshaft/mine-lantern-post.png` and
+`mine-lantern-post-review.blend`. No level placement or collision is added.
+
 ## Wooden crane and suspended platform
 
 `mine-wooden-crane` and `mine-wooden-platform` are independent reference-led

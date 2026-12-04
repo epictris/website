@@ -54,7 +54,7 @@ import {
   unprojectToPlane,
   visibleHeightMetres,
 } from "../render3d/space";
-import { dolly, frame, headOn, orbit, pan } from "../editor/visuals/viewControls";
+import { ALIGN_AWAY_DISTANCE, alignToPlane, dolly, frame, headOn, orbit, pan } from "../editor/visuals/viewControls";
 import { MIN_VIEW_DISTANCE, poseBasis, poseEye } from "../editor/visuals/viewPose";
 import { Guides, type GuideView } from "../editor/visuals/guides";
 import { guideTag, isGuideTag, SPAWN_GUIDE_ID, type GuideTag } from "../editor/visuals/tags";
@@ -1049,6 +1049,49 @@ function visualsView(): CaseResult[] {
       name: "visuals: frame centres a box and holds all of it",
       pass: inside && Math.abs(centre.x) <= 1e-9 && Math.abs(centre.y) <= 1e-9,
       detail: `corners inside ${inside}, centre at (${centre.x.toExponential(1)}, ${centre.y.toExponential(1)})`,
+    });
+  }
+
+  // ALIGN TO PLANE (the editor's plane mode, Tris 2026-12-04). Looking toward
+  // the plane, the camera stands over the point its view axis met the plane,
+  // as far off it as it was from that point; looking away, over its own x and
+  // y, `ALIGN_AWAY_DISTANCE` off. Either way head on, in the lens asked for.
+  {
+    const lensDeg = 60;
+    const toward: ViewPose = { target: { x: 2, y: 1, z: -3 }, yaw: 0.6, pitch: 0.4, halfHeight: 2.5, fovYDeg: FOV_Y_DEG };
+    const eye0 = poseEye(toward);
+    const back0 = poseBasis(toward).back;
+    const t = eye0.z / back0.z;
+    const hit = { x: eye0.x - back0.x * t, y: eye0.y - back0.y * t, z: 0 };
+    const a = alignToPlane(toward, lensDeg);
+    const eyeA = poseEye(a);
+    const towardOk =
+      a.yaw === 0 && a.pitch === 0 && a.fovYDeg === lensDeg &&
+      Math.abs(a.target.x - hit.x) <= 1e-9 && Math.abs(a.target.y - hit.y) <= 1e-9 && a.target.z === 0 &&
+      Math.abs(eyeA.x - hit.x) <= 1e-9 && Math.abs(eyeA.y - hit.y) <= 1e-9 && Math.abs(eyeA.z - t) <= 1e-9;
+    // Turned round to look away from the plane (the eye in front of it,
+    // looking further out), and from behind it looking back out: no hit.
+    const away: ViewPose = { target: { x: -4, y: 2, z: 6 }, yaw: Math.PI, pitch: 0.2, halfHeight: 1.5, fovYDeg: FOV_Y_DEG };
+    const behind: ViewPose = { target: { x: 3, y: -1, z: -8 }, yaw: 0.3, pitch: -0.1, halfHeight: 1.5, fovYDeg: FOV_Y_DEG };
+    let awayOk = true;
+    for (const p of [away, behind]) {
+      const e0 = poseEye(p);
+      const b = alignToPlane(p, lensDeg);
+      const e1 = poseEye(b);
+      awayOk &&=
+        b.yaw === 0 && b.pitch === 0 && b.target.z === 0 &&
+        Math.abs(e1.x - e0.x) <= 1e-9 && Math.abs(e1.y - e0.y) <= 1e-9 && Math.abs(e1.z - ALIGN_AWAY_DISTANCE) <= 1e-9;
+    }
+    // Held inside the geometry's reach on the plane, at the distance it chose.
+    const box = { min: { x: -1, y: -1, z: -5 }, max: { x: 1, y: 0.5, z: 5 } };
+    const held = alignToPlane(toward, lensDeg, box);
+    const heldOk =
+      held.target.x === Math.max(-1, Math.min(1, hit.x)) && held.target.y === Math.max(-1, Math.min(0.5, hit.y)) &&
+      Math.abs(poseEye(held).z - t) <= 1e-9;
+    out.push({
+      name: "visuals: align to plane stands over the point looked at, as far off; looking away, over the eye 15 m off; never past the geometry",
+      pass: towardOk && awayOk && heldOk,
+      detail: `held in the bounds ${heldOk}, toward ${towardOk} (eye ${eyeA.x.toFixed(3)},${eyeA.y.toFixed(3)},${eyeA.z.toFixed(3)} over ${hit.x.toFixed(3)},${hit.y.toFixed(3)} at ${t.toFixed(3)}), away ${awayOk}`,
     });
   }
 

@@ -18,6 +18,7 @@ import {
   MIN_VIEW_DISTANCE,
   nextPitch,
   poseBasis,
+  poseEye,
   wrapPitch,
   type Vec3,
   type ViewPose,
@@ -162,6 +163,55 @@ export function frame(pose: ViewPose, bounds: { min: Vec3; max: Vec3 }, aspect: 
   const tan = Math.tan(fovY / 2);
   const d = Math.max(MIN_VIEW_DISTANCE, Math.min(MAX_VIEW_DISTANCE, halfHeight / tan));
   return { ...pose, target: c, halfHeight: d * tan };
+}
+
+// How far off the gameplay plane `alignToPlane` stands a camera that was
+// looking away from it, metres: about where the game's camera stands at its
+// resting zoom (Tris, 2026-12-04: "~15m").
+export const ALIGN_AWAY_DISTANCE = 15;
+
+// The view turned to face the gameplay plane (z = 0) head on, as the game's
+// camera faces it, through a lens of `fovYDeg` (Tris, 2026-12-04):
+//
+// - Looking toward the plane, the camera moves to stand over the point its
+//   view axis meets the plane, as far off it along z as it stood from that
+//   point: what was in the middle of the view stays there, at the distance it
+//   was seen from.
+// - Looking away from it (or along it), there is no such point: the camera
+//   keeps its x and y and stands `ALIGN_AWAY_DISTANCE` off the plane.
+//
+// The target is put on the plane, so the turn about it afterwards pivots on
+// what is in the middle of the view. The distance is clamped as a dolly's is.
+//
+// `bounds` (three's frame: the level's outermost geometry, what Home frames)
+// hold where it stands: never further left, right, up or down than the
+// geometry reaches, so a camera turned to look out over the edge of the level
+// is not parked over nothing (Tris, 2026-12-04). The distance is kept.
+export function alignToPlane(pose: ViewPose, fovYDeg: number, bounds?: { min: Vec3; max: Vec3 }): ViewPose {
+  const eye = poseEye(pose);
+  const { back } = poseBasis(pose);
+  // The view axis is -back; it meets z = 0 in front of the eye where it is
+  // headed toward the plane: down from in front of it, up from behind it.
+  const along = back.z === 0 ? -1 : eye.z / back.z;
+  let target: Vec3;
+  let distance: number;
+  if (along > 0) {
+    target = { x: eye.x - back.x * along, y: eye.y - back.y * along, z: 0 };
+    distance = along;
+  } else {
+    target = { x: eye.x, y: eye.y, z: 0 };
+    distance = ALIGN_AWAY_DISTANCE;
+  }
+  if (bounds) {
+    target = {
+      x: Math.max(bounds.min.x, Math.min(bounds.max.x, target.x)),
+      y: Math.max(bounds.min.y, Math.min(bounds.max.y, target.y)),
+      z: 0,
+    };
+  }
+  const d = Math.max(MIN_VIEW_DISTANCE, Math.min(MAX_VIEW_DISTANCE, distance));
+  const tan = Math.tan((fovYDeg * Math.PI) / 360);
+  return { target, yaw: 0, pitch: 0, halfHeight: d * tan, fovYDeg };
 }
 
 // Head on, framed exactly as the 2D camera frames the plane: the pose the

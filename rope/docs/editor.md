@@ -485,7 +485,7 @@ A model is appearance only, wherever it is placed: it has no collision and the s
 The section a workspace's work is done in (`PRIMARY_SECTIONS`: Formation, Decorations, a decoration's own; and the panels that ARE their node - the spawn's, the Sun's, the Environment's, a fog region's Fog, a shelter's Wall) starts open until the author closes it, remembered as opened sections are (`setDefaultOpen` in `panelUi.ts`).
 
 **The 2D view is navigated as the others are** (since 2026-11-26; it was locked head on before): the middle or right drag pans, Alt + middle orbits (since 2026-11-27; the middle drag orbited and Shift + middle panned before), the wheel dollies toward what is under the pointer, and the view cube turns it.
-Everything 2D draws and picks works at any angle, through the plane under the pointer ([below](#the-3d-view-since-2026-11-22)); **Align camera to plane** (top left, Numpad 1) faces the plane again, and is lit while the view is turned.
+Everything 2D draws and picks works at any angle, through the plane under the pointer ([below](#the-3d-view-since-2026-11-22)); **Align camera to plane** (top left, Numpad 1) is the [plane mode](#the-plane-mode-since-2026-12-04), lit while the view is in it.
 **A switch never moves the camera**: every workspace keeps the camera's position and direction exactly (Tris, 2026-11-25).
 Until then each 3D workspace came back at the yaw, pitch and depth it was left at, which moved the camera on every switch between Formations and Decorations.
 
@@ -562,13 +562,13 @@ The Level and Visuals workspaces it replaced, and **W**, are gone; **Level** and
 
 | Gesture or key | Does |
 |---|---|
-| middle drag, right drag | pan (but a right drag on the rock with the paint brush on erases) |
-| Alt + middle drag | orbit about the view's target |
-| wheel | dolly toward what is under the pointer |
+| middle drag, right drag | pan (but a right drag on the rock with the paint brush on erases); in the plane mode, on the gameplay plane |
+| Alt + middle drag | orbit about the view's target; ends the plane mode |
+| wheel | dolly toward what is under the pointer; in the plane mode, toward the gameplay plane under it |
 | left drag, from anywhere but a handle or the gizmo | the selection band, at any angle (a click picks) |
 | **F**, Numpad . | frame the selection and orbit about it (a solid guide by its own 3D box) |
 | **Home** | frame everything |
-| **Numpad 1**, `Align camera to plane` | the gameplay plane head on, where the view is looking |
+| **Numpad 1**, `Align camera to plane` | the [plane mode](#the-plane-mode-since-2026-12-04): the gameplay plane head on, where the view is looking (the button toggles it) |
 | **Numpad 0**, `Game camera` | the game's camera where the view is looking |
 | `Overlays` | the overlay over the scene, or the scene alone |
 | **H**, Shift+H, Alt+H, the scene tree's eye | hide the selected nodes, hide every other one, show them all; a row's eye toggles that node and everything under it |
@@ -588,11 +588,30 @@ It is drawn with small filled rings at its knots, and its panel lists the knots 
 The one predicate the press handler asks is `inScene()` - the Visuals workspace, or the Level workspace turned - which says a press is resolved through the scene's camera rather than the 2D camera's scale and offset; where the two differ, each branch says which it is (see [Picking](editor-visuals.md#picking) there).
 **Home** resets the Level workspace's orbit as `⟲ Reset view` does.
 
+## The plane mode (since 2026-12-04)
+
+**Align camera to plane** is a mode rather than a one-off (Tris, 2026-12-04): lit, the view faces the gameplay plane head on and the wheel and the pan are the plane's, as the 2D view navigated before it became a 3D one.
+
+- **The wheel** dollies toward the point of the gameplay plane under the pointer (`VisualsWorkspace.wheel` with `onPlane`), whatever rock is drawn in front of or behind it, so that point stays under the pointer and the plane zooms about it. Out of the mode it is the free view's dolly toward the nearest drawn surface.
+- **A middle or right drag** carries the plane's point under the pointer with it (`"planePan"`: the target slides by the difference of the two rays' hits on the plane), whatever depth the target was left at by F, Home or a dolly. Out of the mode it pans at the target's depth.
+- **It ends** with anything that turns the view off the plane: an orbit (Alt + middle, on its first move), the SpaceMouse (any motion of the cap), a view cube face or arrow other than Front. The button again turns it off and leaves the view where it is.
+- **It starts** with the button, **Numpad 1**, the cube's Front, **Game camera** (head on already), opening a prefab, and a load whose view is head on (the editor boots in it).
+
+**Turning into it** (`alignToPlane` in `editor/visuals/viewControls.ts`):
+
+- Looking toward the plane, the camera moves to stand over the point its view axis meets the plane, as far off it along z as it stood from that point, so what was in the middle of the view stays there, at the distance it was seen from.
+- Looking away from it (or along it), the camera keeps its x and y and stands 15 m off the plane (`ALIGN_AWAY_DISTANCE`), facing it as the game's camera does.
+- Either way it never stands further left, right, up or down than the level's outermost geometry (`wholeBox`, what Home frames; the prefab's own items in an open prefab); the distance is kept.
+- The target is put on the plane, so an orbit afterwards pivots on what is in the middle of the view.
+
+`cli render3d`'s `visuals: align to plane ...` holds the three rules.
+Opening a prefab aligns, frames its box head on and aligns again (`framePrefab`), so it is framed from the front whatever the view was.
+
 ## The view cube
 
 Since 2026-11-23 the top right of the viewport holds a **view cube** (`src/editor/viewCube.ts`), as Blender's, Fusion's and Unity's navigation gizmos are, with the lens under it (**Persp | Ortho**, below) and the inspector under that.
 The cube turns with the view: six labelled faces drawn on a small 2D canvas through the pose's own basis (`poseBasis`), back to front, each label laid on its face by an affine transform so it turns and foreshortens with it.
-A click on a face swings the view to look from that side - Front (the gameplay plane head on, ending as "Align camera to plane" does), Back, Left, Right, Top (straight down, the front at the foot of the screen, as Blender's top view has it) and Bottom - about the same target and at the same distance, eased over 220 ms (`swingView`); an orbit, a pan or the wheel during the swing takes over from it.
+A click on a face swings the view to look from that side - Front (the gameplay plane head on, ending in the plane mode as "Align camera to plane" does; any other face ends it), Back, Left, Right, Top (straight down, the front at the foot of the screen, as Blender's top view has it) and Bottom - about the same target and at the same distance, eased over 220 ms (`swingView`); an orbit, a pan or the wheel during the swing takes over from it.
 Face on, the other five faces are edge-on and cannot be clicked, so four arrows round the cube (Fusion's) go to the face next to it that way: the face whose normal is nearest the screen's right, left, up or down.
 Every workspace has the cube, 2D included since its head-on lock went (2026-11-26).
 
@@ -624,6 +643,7 @@ See [lighting-and-surfaces](lighting-and-surfaces.md#light-and-air) for how.
 
 Since 2026-11-25 a 3Dconnexion SpaceMouse flies the view (`src/editor/ndof.ts`, `VisualsWorkspace.ndof`).
 It is a camera flying through the scene, not an orbit about a point: the cap moves the eye and turns it about itself, so it passes between and through rocks.
+Any motion of the cap ends the [plane mode](#the-plane-mode-since-2026-12-04).
 
 | Cap | Free 3D (perspective) | 2D, or Ortho |
 |---|---|---|

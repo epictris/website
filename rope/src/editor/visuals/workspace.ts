@@ -34,7 +34,7 @@ import {
 } from "../model";
 import { Guides, guidePlaneZ, type GuideDraft, type GuideView } from "./guides";
 import { isGuideTag, type GuideTag } from "./tags";
-import { dolly, fly, frame, headOn, orbit, pan, refocus, type Ndc } from "./viewControls";
+import { alignToPlane, dolly, fly, frame, headOn, orbit, pan, refocus, type Ndc } from "./viewControls";
 import { poseEye, upsideDown, withLens, type Vec3 } from "./viewPose";
 import { atRest, type NdofAxes } from "../ndof";
 
@@ -82,8 +82,10 @@ export interface WorkspaceHost {
 }
 
 // Which navigation gesture the pointer is making: Alt + middle drag orbits, a
-// middle or right drag pans.
-export type ViewGesture = "orbit" | "pan";
+// middle or right drag pans - at the target's depth, or, aligned to the plane
+// (the editor's "Align camera to plane" mode), on the gameplay plane itself
+// ("planePan").
+export type ViewGesture = "orbit" | "pan" | "planePan";
 
 // Which guide a click means, from everything `Scene3D.pick` returned under the
 // pointer, nearest first: a corner handle, else an edge's midpoint handle, else
@@ -261,6 +263,15 @@ export class VisualsWorkspace {
     this.apply();
   }
 
+  // Turned to face the gameplay plane head on from where the view is
+  // (`alignToPlane`), through the navigation lens, never stood past `bounds`
+  // (the level's outermost geometry): the editor's "Align camera to plane".
+  alignToPlane(bounds: Box3): void {
+    if (!this.pose) return;
+    this.pose = alignToPlane(this.pose, this.host.lens().fovYDeg, bounds);
+    this.apply();
+  }
+
   // Take up a pose from elsewhere - the address bar's, after a reload (see
   // editor/viewUrl.ts). Drawn at once while the workspace is active, and
   // otherwise the pose `enter` starts from in place of the head-on one.
@@ -358,6 +369,19 @@ export class VisualsWorkspace {
       // its far side down and the camera rises to look at it.
       const d = scr.sub(g.last);
       this.pose = orbit(this.navigable(this.pose), -d.x * ORBIT_RADIANS_PER_PX, d.y * ORBIT_RADIANS_PER_PX);
+    } else if (g.kind === "planePan") {
+      // The point of the gameplay plane under the pointer stays under it: the
+      // view slides by what the pointer covered ON THE PLANE, whatever depth
+      // the target was left at (a dolly toward a rock, an F on a model). Head
+      // on, a slide along the plane keeps the plane's picture, so this is
+      // exact through either lens; where the ray misses the plane it is not
+      // moved.
+      const from = this.planeHit(g.last, this.panFrom);
+      const to = from && this.planeHit(scr, this.panTo);
+      if (from && to) {
+        const t = this.pose.target;
+        this.pose = { ...this.navigable(this.pose), target: { x: t.x + from.x - to.x, y: t.y + from.y - to.y, z: t.z } };
+      }
     } else {
       this.pose = pan(this.navigable(this.pose), this.aspect(), this.ndc(g.last), this.ndc(scr));
     }
@@ -377,12 +401,18 @@ export class VisualsWorkspace {
   // Never the gameplay plane: it is not drawn, so over open water or a gap
   // the eye homed in on a wall nobody can see - the plane's notes growing
   // huge while the scene behind them barely moved, and no way through.
-  wheel(scr: Vec2, deltaY: number): void {
+  //
+  // `onPlane` (the editor's "Align camera to plane" mode) dollies toward the
+  // gameplay plane under the pointer instead, whatever is drawn in front of or
+  // behind it: the plane's point stays under the pointer and the plane is
+  // scaled about it, as the 2D view zooms.
+  wheel(scr: Vec2, deltaY: number, onPlane = false): void {
     if (!this.pose) return;
     const n = this.ndc(scr);
     const scene = this.host.scene;
-    let toward: Vec3 | null = scene.drawnSurfaceAt(n.x, n.y);
+    let toward: Vec3 | null = onPlane ? this.planeHit(scr, this.towardPoint) : scene.drawnSurfaceAt(n.x, n.y);
     if (!toward) {
+      // Off the plane too: the ray at the target's depth, as for open space.
       const cam = scene.camera;
       const forward = cam.getWorldDirection(this.forward);
       const t = this.pose.target;
@@ -461,7 +491,18 @@ export class VisualsWorkspace {
     return withLens(pose, this.host.lens().fovYDeg);
   }
 
+  // Where the pointer's ray meets the gameplay plane, in three's frame, written
+  // into `out`; null where it never does (parallel, or the plane behind).
+  private planeHit(scr: Vec2, out: THREE.Vector3): THREE.Vector3 | null {
+    const n = this.ndc(scr);
+    this.raycaster.setFromCamera(this.ndcPoint.set(n.x, n.y), this.host.scene.camera);
+    return this.raycaster.ray.intersectPlane(this.gameplayPlane, out);
+  }
+
   private readonly raycaster = new THREE.Raycaster();
+  private readonly gameplayPlane = new THREE.Plane(new THREE.Vector3(0, 0, 1), 0);
+  private readonly panFrom = new THREE.Vector3();
+  private readonly panTo = new THREE.Vector3();
   private readonly depthPlane = new THREE.Plane();
   private readonly forward = new THREE.Vector3();
   private readonly targetPoint = new THREE.Vector3();
