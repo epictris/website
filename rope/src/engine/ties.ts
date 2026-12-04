@@ -445,6 +445,28 @@ export function islandOwns(body: PhysicsBody2D): body is RigidBody2D {
   return body instanceof RigidBody2D;
 }
 
+// A free body an island's bodies are pressed against, as a unit of that
+// island for one frame (`TieSolver.joinTouching`): no rows, one body, solved
+// with its contacts in the island's substeps.
+class GuestUnit implements IslandUnit {
+  readonly bodies: readonly RigidBody2D[];
+  readonly rows: readonly IslandRow[] = [];
+  readonly substeps = 1;
+  asleep = false;
+
+  constructor(body: RigidBody2D) {
+    this.bodies = [body];
+  }
+
+  fallAsleep(): void {
+    this.asleep = true;
+  }
+
+  anchorsMoved(): boolean {
+    return false;
+  }
+}
+
 // --- contact rows -----------------------------------------------------------
 
 // A contact between a held body and the scenery, another held body or a free
@@ -744,8 +766,97 @@ export class TieSolver {
   // The islands this frame was solved in, kept for the sleep pass.
   private frameIslands: IslandUnit[][] = [];
 
+  // Was this contact a row of this frame's island solve, rather than of the
+  // world's? Read by the split-load detector (`SplitLoadMonitor`).
+  solvedHere(c: ContactConstraint): boolean {
+    return this.rowOf.has(c);
+  }
+
+  // Was this body integrated by one of this frame's islands: a unit's, the
+  // ball row's, or a guest's (`joinTouching`)?
+  inFrameIsland(body: RigidBody2D): boolean {
+    for (const island of this.frameIslands) {
+      for (const unit of island) if (unit.bodies.includes(body)) return true;
+    }
+    return false;
+  }
+
   get active(): boolean {
     return this.units.length > 0 || this.ballRow !== null;
+  }
+
+  // The free bodies this frame's islands took in by contact
+  // (`joinTouching`), tied from the top of `World.integrate` until the world
+  // has stepped (`untieGuests`), and kept until the next frame's join for the
+  // sleep pass, which sleeps them with their island.
+  private guests: GuestUnit[] = [];
+  private guestsTied = false;
+
+  // Every free body an awake island is pressed against joins it for the
+  // frame, and every free body pressed against one of those, as a Box2D
+  // island is every dynamic body its contacts reach. Called at the top of
+  // `World.integrate`, before the gravity step, with last frame's contacts
+  // (`World.frameContacts`): this frame's are not gathered until the bodies
+  // have moved, and a joined body has to be integrated by the island and not
+  // by the world.
+  //
+  // Without it a free body was solved in two systems at once. Its contact
+  // with the island was a row of the island's solve, with its real mass, and
+  // its contacts with anything else - the floor it stands on - were the
+  // world's, solved before the island ran; so to the island the body stood on
+  // nothing. A 161 kg box with the ball on top, the ball's chain hooked to a
+  // lantern: the island read the ball's weight as accelerating a box in free
+  // air, left the ball 12 mm inside it, and the world put the box back - its
+  // floor contact lifting it 12 mm, its push-out shoving it 6-13 mm back down
+  // out of the ball, for as long as the chain held (`session-189f`). Joined,
+  // the load path from the ball through the box to the floor is one solve.
+  //
+  // A body the contacts reach but which may not join - the ball off its own
+  // row (`RigidBody2D.joinsIslandOnContact`), a body another unit already
+  // holds - ends the walk there.
+  joinTouching(contacts: readonly ContactConstraint[]): void {
+    this.guests = [];
+    this.guestsTied = false;
+    const inside = new Set<RigidBody2D>();
+    const seeds = this.ballRow ? [...this.units, this.ballRow] : this.units;
+    for (const unit of seeds) {
+      if (unit.asleep) continue;
+      for (const body of unit.bodies) inside.add(body);
+    }
+    if (inside.size === 0) return;
+    let grew = true;
+    while (grew) {
+      grew = false;
+      for (const c of contacts) {
+        // Pressed: a speculative contact refuses nothing and carries no load.
+        if (c.normalImpulse <= 0 || !(c.b instanceof RigidBody2D)) continue;
+        const inA = inside.has(c.a);
+        if (inA === inside.has(c.b)) continue;
+        const body = inA ? c.b : c.a;
+        if (body.removed || body.tied || !body.joinsIslandOnContact || body.passable) continue;
+        inside.add(body);
+        this.guests.push(new GuestUnit(body));
+        grew = true;
+      }
+    }
+    for (const guest of this.guests) guest.bodies[0]!.tied = true;
+    this.guestsTied = this.guests.length > 0;
+  }
+
+  // The guests are free bodies again for the rest of the frame (see
+  // `joinTouching`).
+  untieGuests(): void {
+    if (!this.guestsTied) return;
+    for (const guest of this.guests) guest.bodies[0]!.tied = false;
+    this.guestsTied = false;
+  }
+
+  // Did this frame's islands take this free body in (`joinTouching`)? Its
+  // rest is then its island's to decide, as a tied body's is
+  // (`World.settleSleep`).
+  isGuest(body: RigidBody2D): boolean {
+    for (const guest of this.guests) if (guest.bodies[0] === body) return true;
+    return false;
   }
 
   add(chain: TieChain): void {
@@ -805,7 +916,8 @@ export class TieSolver {
   ): ContactConstraint[] {
     const t0 = SolverStats.now();
     this.launched = false;
-    const all = this.ballRow ? [...this.units, this.ballRow] : this.units;
+    const all: IslandUnit[] = this.ballRow ? [...this.units, this.ballRow] : [...this.units];
+    if (this.guestsTied) all.push(...this.guests);
     const units = only ? all.filter((u) => only.has(u)) : all;
     // A contact wakes the held body it pushes, as the world's own solve wakes
     // the body on the far side of a contact. FIRST, so the unit pass below sees
@@ -1230,6 +1342,7 @@ export class TieSolver {
       }
     }
     for (const unit of this.units) for (const body of unit.bodies) body.restReady = false;
+    for (const guest of this.guests) for (const body of guest.bodies) body.restReady = false;
   }
 }
 

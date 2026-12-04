@@ -20,6 +20,7 @@ import { BallHook } from "../classes/ballHook";
 import {
   checkBallInvariants,
   ContactRunawayMonitor,
+  SplitLoadMonitor,
   EnergyMonitor,
   GripPinMonitor,
   GripAnchorMonitor,
@@ -96,6 +97,7 @@ export function bundleMetrics(rec: Recording, name: string): BundleMetrics {
   const gripAnchor = new GripAnchorMonitor();
   const tunnel = new TunnelMonitor();
   const runaway = new ContactRunawayMonitor();
+  const splitLoad = new SplitLoadMonitor();
   const wallClimb = new WallClimbMonitor();
   const tipRock = new TipRockMonitor();
   const tipTeleport = new TipTeleportMonitor();
@@ -124,6 +126,7 @@ export function bundleMetrics(rec: Recording, name: string): BundleMetrics {
     if (gripAnchor.push(level)) violations++;
     if (tunnel.push(level)) violations++;
     if (runaway.push(level)) violations++;
+    if (splitLoad.push(level)) violations++;
     if (wallClimb.push(level)) violations++;
     if (tipRock.push(level)) violations++;
     if (tipTeleport.push(level)) violations++;

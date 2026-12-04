@@ -10,6 +10,7 @@ import { LEVELS } from "../level/registry";
 import {
   checkBallInvariants,
   ContactRunawayMonitor,
+  SplitLoadMonitor,
   digestBall,
   EnergyMonitor,
   GripPinMonitor,
@@ -494,6 +495,7 @@ function runBallScript(script: PlaytestScript, spec: LevelSpec): PlaytestResult 
   const gripAnchor = new GripAnchorMonitor();
   const tunnel = new TunnelMonitor();
   const runaway = new ContactRunawayMonitor();
+  const splitLoad = new SplitLoadMonitor();
   const wallClimb = new WallClimbMonitor();
   const tipRock = new TipRockMonitor();
   const tipTeleport = new TipTeleportMonitor();
@@ -523,6 +525,8 @@ function runBallScript(script: PlaytestScript, spec: LevelSpec): PlaytestResult 
     if (tv) violations.push(tv);
     const cv = runaway.push(level);
     if (cv) violations.push(cv);
+    const sl = splitLoad.push(level);
+    if (sl) violations.push(sl);
     const wv = wallClimb.push(level);
     if (wv) violations.push(wv);
     const kv = tipRock.push(level);

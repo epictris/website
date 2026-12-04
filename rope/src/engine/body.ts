@@ -1144,6 +1144,13 @@ export class RigidBody2D extends PhysicsBody2D {
   // steering grip is what rolls it along a slat, and the grips read the
   // impulses the island wrote back. False for every body but the ball.
   gripsWhenTied = false;
+  // Whether a free body an island's bodies are pressed against joins that
+  // island for the frame (`TieSolver.joinTouching`), as a body of a Box2D
+  // island is every dynamic body its contacts reach. False for the ball and
+  // its hook, which are bodies of an island only through the ball's own chain
+  // row (`BallLevel.syncBallRow`): resting on a slat, the free ball keeps its
+  // own integration and its grip.
+  joinsIslandOnContact = true;
   // The rest rule held for this body this frame (`World.settleSleep`), and it
   // is tied, so whether it sleeps is the island's decision
   // (`TieSolver.settleSleep`). Cleared there every frame.

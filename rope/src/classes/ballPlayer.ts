@@ -393,6 +393,7 @@ export class BallPlayer extends RigidBody2D {
     // and still the steered ball: its grips read the contacts the island solved
     // (see `RigidBody2D.gripsWhenTied`, `BallLevel.syncBallRow`).
     this.gripsWhenTied = true;
+    this.joinsIslandOnContact = false;
     // The avatar is its own collision category, ball and mounting loop alike:
     // scenery a level wants the player to pass through says so by leaving
     // `LAYER_PLAYER` out of its mask (`CollisionShape2D.mask`). Not also

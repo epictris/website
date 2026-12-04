@@ -8,6 +8,7 @@ import { spawnAtCheckpoint } from "../level/levelFormat";
 import {
   checkBallInvariants,
   ContactRunawayMonitor,
+  SplitLoadMonitor,
   digestBall,
   EnergyMonitor,
   GripPinMonitor,
@@ -163,6 +164,7 @@ export function replayRecording(rec: Recording, options: ReplayOptions = {}): Re
   const gripAnchor = new GripAnchorMonitor();
   const tunnel = new TunnelMonitor();
   const runaway = new ContactRunawayMonitor();
+  const splitLoad = new SplitLoadMonitor();
   const wallClimb = new WallClimbMonitor();
   const tipRock = new TipRockMonitor();
   const tipTeleport = new TipTeleportMonitor();
@@ -199,6 +201,8 @@ export function replayRecording(rec: Recording, options: ReplayOptions = {}): Re
     if (tv) violations.push(tv);
     const cv = runaway.push(level);
     if (cv) violations.push(cv);
+    const sl = splitLoad.push(level);
+    if (sl) violations.push(sl);
     const wv = wallClimb.push(level);
     if (wv) violations.push(wv);
     const kv = tipRock.push(level);

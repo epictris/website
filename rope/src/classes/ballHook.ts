@@ -132,6 +132,9 @@ export class BallHook extends RigidBody2D {
   constructor() {
     super();
     this.name = "BallHook";
+    // The ball's, and an island's only through the ball's chain row (see
+    // `RigidBody2D.joinsIslandOnContact`).
+    this.joinsIslandOnContact = false;
     // The manacle itself: the ring seen edge-on, a bar as long as the ring is
     // wide and as thick as its lock housing (`lib/manacle`), so the shape the
     // sim rests, bounces and anchors is the shape that is drawn. It used to

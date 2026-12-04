@@ -122,6 +122,7 @@ static geometry; the chain solve is the one thing that hauls those into the
 scenery, and `session-133f`'s plank tunnelled through a post HEALTHY without it)
 and `chain-tunnel` (a wrappable body a chain span passed *through* between two
 frames without the chain bending round it - see [**Continuous wrap detection**](wrap-detection.md)).
+Every run also checks `split-load` (`SplitLoadMonitor`): a free body pressed through an island's contact rows and the world's contacts on three frames running, which is two solves that cannot agree (`session-189f`'s box under the chained ball; see [**Tied chains**](scene-chains.md)).
 Every run also checks `contact-through-piece` on the frame's contacts, the world's
 and the island's: a polygon contact more than 5 mm deeper than the piece whose
 face it is made against reaches behind that face, which no real contact can be

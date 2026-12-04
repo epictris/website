@@ -1628,6 +1628,73 @@ export class ContactRunawayMonitor {
   }
 }
 
+// ---- split-load ---------------------------------------------------------------
+// A free body may not carry load through an island's contact rows and the
+// world's contacts at once.
+//
+// The world solves its contacts and then the island solves its own
+// (`World.resolveDynamicCollisions`), so a body held up by one system and
+// pressed by the other is two solves that cannot agree: each answers a body
+// the other has already moved. `session-189f`: the ball, its chain hooked to a
+// lantern and so a body of the lantern's island, sat on a 161 kg box on the
+// floor. The ball-box contact was the island's, the box-floor contact the
+// world's, so to the island the box stood on nothing; the ball hung 12 mm
+// inside it, and the world's floor contact and push-out threw the box 6.5 mm
+// up and down, every frame or two, for as long as the chain held - with no
+// other detector saying a word. `TieSolver.joinTouching` makes every such body
+// a guest of the island for the frame, so the whole load path is one solve.
+//
+// Counted per body over consecutive frames, because the join reads last
+// frame's contacts: the frame a body is first pressed is a frame it is still
+// free. The ball and its hook join an island only through the ball's own row
+// (`RigidBody2D.joinsIslandOnContact`), so a free ball on a slat and the floor
+// at once is a known split and not counted.
+const SPLIT_LOAD_FRAMES = 3;
+
+export class SplitLoadMonitor {
+  private run = new Map<number, number>();
+
+  push(level: BallLevel): Violation | null {
+    const world = level.world;
+    if (!world.ties.active) {
+      this.run.clear();
+      return null;
+    }
+    const byIsland = new Map<RigidBody2D, number>();
+    const byWorld = new Map<RigidBody2D, number>();
+    const add = (m: Map<RigidBody2D, number>, body: PhysicsBody2D, pn: number): void => {
+      if (!(body instanceof RigidBody2D) || body.removed || !body.joinsIslandOnContact) return;
+      if (world.ties.inFrameIsland(body)) return;
+      m.set(body, (m.get(body) ?? 0) + pn);
+    };
+    for (const c of world.frameContacts) {
+      if (c.normalImpulse <= 0) continue;
+      const m = world.ties.solvedHere(c) ? byIsland : byWorld;
+      add(m, c.a, c.normalImpulse);
+      add(m, c.b, c.normalImpulse);
+    }
+    let found: Violation | null = null;
+    const next = new Map<number, number>();
+    for (const [body, island] of byIsland) {
+      const other = byWorld.get(body);
+      if (other === undefined) continue;
+      const run = (this.run.get(body.id) ?? 0) + 1;
+      next.set(body.id, run);
+      if (run !== SPLIT_LOAD_FRAMES || found) continue;
+      found = {
+        frame: level.frame,
+        kind: "split-load",
+        detail:
+          `${body.name || body.constructor.name} (${body.mass.toFixed(1)} kg) carried ${island.toFixed(2)} N·s through ` +
+          `an island's contacts and ${other.toFixed(2)} N·s through the world's, ${run} frames running, ` +
+          `without being a body of the island`,
+      };
+    }
+    this.run = next;
+    return found;
+  }
+}
+
 // ---- wall-climb ---------------------------------------------------------------
 // A free ball may not climb a wall on its own spin.
 //

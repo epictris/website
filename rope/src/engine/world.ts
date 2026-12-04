@@ -976,6 +976,10 @@ export class World {
     this.applyAreaForces(dt);
     this.applyWaterDrag(dt);
     PhaseTrace.mark("areas", this);
+    // The free bodies an island is pressed against are its bodies for this
+    // step, before the gravity step below leaves them to it (see
+    // `TieSolver.joinTouching`).
+    if (this.ties.active) this.ties.joinTouching(this.frameContacts);
     for (const body of this.bodies) {
       if (body instanceof RigidBody2D && !body.removed) {
         // A sleeping body does not integrate: no gravity, no step, nothing to
@@ -1049,6 +1053,7 @@ export class World {
     }
     PhaseTrace.mark("shape-settle", this);
     this.resolveDynamicCollisions(dt);
+    this.ties.untieGuests();
     this.absorbTracks();
     this.notifyAreas();
   }
@@ -3389,7 +3394,7 @@ export class World {
       // A tied body satisfies the rule for itself and sleeps with its island
       // (`TieSolver.settleSleep`): a slat put to sleep on its own is a slat its
       // awake neighbour hauls away with nothing measuring the rope between.
-      if (body.tied) {
+      if (body.tied || this.ties.isGuest(body)) {
         body.restReady = true;
         continue;
       }
