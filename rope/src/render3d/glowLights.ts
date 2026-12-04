@@ -51,6 +51,50 @@ export interface GlowApproximation extends GlowLight {
   extent: number;
 }
 
+// `approximateGlow`s already worked out, by what they are worked out from
+// (`glowKey`): a restart builds the level's models afresh, the same geometry
+// and materials in the same places, and working out a glowing model's every
+// triangle again was a frame of 10-25 ms in the first of every run. Bounded:
+// procedurally grown glows are new geometry every build.
+const glowCache = new Map<string, GlowApproximation | null>();
+const GLOW_CACHE_MAX = 2048;
+
+/** `approximateGlow`, remembered by what it reads (see `glowCache`). The
+ * result is shared: not to be changed. */
+export function approximateGlowCached(root: THREE.Object3D, frame: THREE.Object3D): GlowApproximation | null {
+  const key = glowKey(root, frame);
+  const known = glowCache.get(key);
+  if (known !== undefined) return known;
+  const glow = approximateGlow(root, frame);
+  if (glowCache.size >= GLOW_CACHE_MAX) glowCache.clear();
+  glowCache.set(key, glow);
+  return glow;
+}
+
+// Everything `approximateGlow` reads of `root`, as a string: each shown mesh's
+// geometry (and its index's and attributes' versions), its materials'
+// emission, and where it sits in `frame`.
+function glowKey(root: THREE.Object3D, frame: THREE.Object3D): string {
+  const toFrame = new THREE.Matrix4().copy(frame.matrixWorld).invert();
+  const m = new THREE.Matrix4();
+  const parts: string[] = [];
+  root.traverse((o) => {
+    const mesh = o as THREE.Mesh;
+    if (!mesh.isMesh || !mesh.visible) return;
+    const g = mesh.geometry;
+    if (!g.getAttribute("position")) return;
+    parts.push(g.uuid, String(g.index?.version ?? -1));
+    for (const [name, attribute] of Object.entries(g.attributes)) parts.push(name, String((attribute as THREE.BufferAttribute).version ?? -1));
+    for (const mat of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) {
+      const std = mat as THREE.MeshStandardMaterial;
+      parts.push(mat.uuid, std.isMeshStandardMaterial ? `${std.emissive.getHexString()}*${std.emissiveIntensity}:${std.emissiveMap?.uuid ?? ""}` : "");
+    }
+    m.multiplyMatrices(toFrame, mesh.matrixWorld);
+    for (const e of m.elements) parts.push(e.toPrecision(7));
+  });
+  return parts.join("|");
+}
+
 /** The point light that stands in for everything glowing under `root`, in
  * `frame`'s space (both with world matrices current), or null when nothing
  * there glows. */
@@ -69,6 +113,8 @@ export function approximateGlow(root: THREE.Object3D, frame: THREE.Object3D): Gl
   const c = new THREE.Vector3();
   const m = new THREE.Matrix4();
   const emitted = new THREE.Vector3();
+  const ab = new THREE.Vector3();
+  const ac = new THREE.Vector3();
   root.traverse((o) => {
     const mesh = o as THREE.Mesh;
     if (!mesh.isMesh || !mesh.visible) return;
@@ -95,11 +141,14 @@ export function approximateGlow(root: THREE.Object3D, frame: THREE.Object3D): Gl
         a.fromBufferAttribute(pos, i0).applyMatrix4(m);
         b.fromBufferAttribute(pos, i1).applyMatrix4(m);
         c.fromBufferAttribute(pos, i2).applyMatrix4(m);
-        const triangle = 0.5 * b.clone().sub(a).cross(c.clone().sub(a)).length();
+        const triangle = 0.5 * ab.subVectors(b, a).cross(ac.subVectors(c, a)).length();
         if (!(triangle > 0)) continue;
         if (glow) {
-          emitted.set(0, 0, 0);
-          for (const i of [i0, i1, i2]) emitted.x += glow.getX(i) / 3, emitted.y += glow.getY(i) / 3, emitted.z += glow.getZ(i) / 3;
+          emitted.set(
+            (glow.getX(i0) + glow.getX(i1) + glow.getX(i2)) / 3,
+            (glow.getY(i0) + glow.getY(i1) + glow.getY(i2)) / 3,
+            (glow.getZ(i0) + glow.getZ(i1) + glow.getZ(i2)) / 3,
+          );
           emitted.multiplyScalar(source.scale);
         } else {
           emitted.copy(source.base);

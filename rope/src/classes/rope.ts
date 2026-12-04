@@ -74,7 +74,8 @@ interface WrapCandidate {
 // shape at the same time is what made "is this the surface my span ends on?"
 // answerable by the wrong one.
 function wrappableSurfaces(bodies: readonly PhysicsBody2D[]): WrapCandidate[] {
-  if (surfacesStillValid(bodies)) return surfacesCache!.out;
+  const cached = surfacesCache.get(bodies);
+  if (cached !== undefined && surfacesStillValid(bodies, cached)) return cached;
   const out: WrapCandidate[] = [];
   for (const body of bodies) {
     if (isPassThrough(body)) continue;
@@ -82,14 +83,14 @@ function wrappableSurfaces(bodies: readonly PhysicsBody2D[]): WrapCandidate[] {
       if (shape.wrappable) out.push({ body, shape, shapeIndex });
     });
   }
-  surfacesCache = { bodies, out };
+  surfacesCache.set(bodies, out);
   return out;
 }
 
-// The last list built, kept so the next ask can hand it back. A ball frame
-// regenerates the path a dozen and more times (six scene chains, the coupled
-// sweep, the ball's own step) over the same `bodies`, and every one of them
-// was rebuilding this - three hundred candidate objects a call - to reach the
+// The lists built, one per bodies array, kept so the next ask can hand it
+// back. A ball frame regenerates the path a dozen and more times (six scene
+// chains, the coupled sweep, the ball's own step), and every one of them was
+// rebuilding this - three hundred candidate objects a call - to reach the
 // same answer. The list is a function of the bodies array, each body's
 // pass-through state, its shape array and each shape's `wrappable` flag, and
 // `surfacesStillValid` re-reads exactly those before reusing it: the walk is
@@ -97,18 +98,27 @@ function wrappableSurfaces(bodies: readonly PhysicsBody2D[]): WrapCandidate[] {
 // solid or grew a shape between two asks rebuilds rather than being missed.
 // Candidates are never written to downstream (`WrapCandidate` is read-only by
 // convention - grep it), so sharing them across calls is safe.
-let surfacesCache: { bodies: readonly PhysicsBody2D[]; out: WrapCandidate[] } | null = null;
+//
+// One per ARRAY, not one last list: each scene chain wraps its own bodies
+// array, the ball's row another and a chain's ring a third, and an island
+// substep regenerates them in turn, so a single remembered list missed on
+// every call - the list, its index and its mobile subset rebuilt 25 times a
+// step on BALL's mine platform, more than half of the step (session-385f,
+// steps 120-195, under the `median` throttle).
+const surfacesCache = new WeakMap<readonly PhysicsBody2D[], WrapCandidate[]>();
 
 // The mobile subset of a surfaces list, filtered once per list rather than
 // once per span (see `sweepSpan`). Keyed on the list's identity, which the
 // cache above keeps stable for as long as the list is valid; mobility is a
 // class property of a body, so the subset cannot go stale while the list is.
-let mobileCache: { of: readonly WrapCandidate[]; out: WrapCandidate[] } | null = null;
+const mobileCache = new WeakMap<readonly WrapCandidate[], WrapCandidate[]>();
 
 function mobileSurfaces(surfaces: readonly WrapCandidate[]): readonly WrapCandidate[] {
-  if (mobileCache !== null && mobileCache.of === surfaces) return mobileCache.out;
-  const out = surfaces.filter((cand) => cand.body.isMobile);
-  mobileCache = { of: surfaces, out };
+  let out = mobileCache.get(surfaces);
+  if (out === undefined) {
+    out = surfaces.filter((cand) => cand.body.isMobile);
+    mobileCache.set(surfaces, out);
+  }
   return out;
 }
 
@@ -118,20 +128,19 @@ function mobileSurfaces(surfaces: readonly WrapCandidate[]): readonly WrapCandid
 // path every island substep over the same list, and rebuilding this map of
 // every wrappable surface in the level each time was a third of what a
 // regeneration cost (`session-470f`).
-let surfaceIndexCache: { of: readonly WrapCandidate[]; out: Map<CollisionShape2D, number> } | null = null;
+const surfaceIndexCache = new WeakMap<readonly WrapCandidate[], Map<CollisionShape2D, number>>();
 
 function surfaceIndexOf(surfaces: readonly WrapCandidate[]): Map<CollisionShape2D, number> {
-  if (surfaceIndexCache !== null && surfaceIndexCache.of === surfaces) return surfaceIndexCache.out;
-  const out = new Map<CollisionShape2D, number>();
-  for (let i = 0; i < surfaces.length; i++) out.set(surfaces[i]!.shape, i);
-  surfaceIndexCache = { of: surfaces, out };
+  let out = surfaceIndexCache.get(surfaces);
+  if (out === undefined) {
+    out = new Map<CollisionShape2D, number>();
+    for (let i = 0; i < surfaces.length; i++) out.set(surfaces[i]!.shape, i);
+    surfaceIndexCache.set(surfaces, out);
+  }
   return out;
 }
 
-function surfacesStillValid(bodies: readonly PhysicsBody2D[]): boolean {
-  const cache = surfacesCache;
-  if (cache === null || cache.bodies !== bodies) return false;
-  const out = cache.out;
+function surfacesStillValid(bodies: readonly PhysicsBody2D[], out: readonly WrapCandidate[]): boolean {
   let k = 0;
   for (const body of bodies) {
     if (isPassThrough(body)) continue;

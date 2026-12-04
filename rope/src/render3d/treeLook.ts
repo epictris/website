@@ -43,7 +43,7 @@ import { grownFor, grownNow, growthKey, lastGrown, requestGrowth, rockMeshOf } f
 import { isWaking } from "./glow";
 import type { BakedField } from "./bakedLighting";
 import { loadLevelLight, type BakedSunVolume, type LevelLight } from "./levelLight";
-import { approximateGlow, type GlowApproximation, type WorldGlow } from "./glowLights";
+import { approximateGlow, approximateGlowCached, type GlowApproximation, type WorldGlow } from "./glowLights";
 import { emitterSphereOf, type Emitter } from "./emitterReflection";
 import type { BakedLightRef } from "../level/levelFormat";
 import { bakedLamp, lampKey } from "../formation/lightBake";
@@ -132,6 +132,10 @@ type GlowPiece = {
   emitter?: Emitter | null;
   local?: { position: THREE.Vector3; radius: number; radiance: THREE.Vector3 };
 };
+
+// Milliseconds a frame may spend working out glows for the iron ball's
+// reflection (`TreeLook.emitters`).
+const EMITTER_BUDGET_MS = 1;
 
 // Whether `o` is drawn as far as visibility goes: it and every ancestor shown.
 function shownInWorld(o: THREE.Object3D): boolean {
@@ -280,12 +284,19 @@ export class TreeLook {
   // once, the first time it is asked for; a waking piece's at its authored
   // emission, and reflected as bright as its waking lights have it now (its
   // driven materials' share of their authored emission), dark asleep.
+  //
+  // Working one out reads every glowing triangle, so a frame starts no more
+  // than `EMITTER_BUDGET_MS` of them (a glow not yet worked out is not
+  // reflected yet), and a restart finds the ones it built before
+  // (`approximateGlowCached`).
   emitters(out: Emitter[]): void {
     out.length = 0;
+    const t0 = performance.now();
     for (const p of this.glowPieces) {
       if (p.emitter === undefined) {
+        if (performance.now() - t0 > EMITTER_BUDGET_MS) continue;
         p.holder.updateWorldMatrix(true, true);
-        const measure = (): GlowApproximation | null => approximateGlow(p.node, p.holder);
+        const measure = (): GlowApproximation | null => approximateGlowCached(p.node, p.holder);
         const glow = p.quiet ? this.awake(p.carrier, measure) : measure();
         p.emitter = glow ? emitterSphereOf(glow.area, glow.radiance, glow.extent, { position: glow.position.clone(), radius: 0, radiance: new THREE.Vector3() }) : null;
         if (p.emitter) p.local = { position: p.emitter.position.clone(), radius: p.emitter.radius, radiance: p.emitter.radiance.clone() };

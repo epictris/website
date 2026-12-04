@@ -577,6 +577,16 @@ export class BallLevel {
     this.wireChainRings(this.ball);
     this.visualSource = { data, built };
 
+    // Every compound body's corners and seams worked out now, with the level
+    // at rest, rather than in the step the rope first reaches the body: BALL's
+    // six lanterns, 26 pieces each, were ~3 ms of one step (`primeExposure`).
+    // The answers are the ones the first ask would have found; a cuff mounted
+    // in play clears its body's and they are worked out again on the next ask.
+    for (const body of this.world.bodies) {
+      const shapes = body.getShapes();
+      if (shapes.length > 1) for (const s of shapes) s.primeExposure();
+    }
+
     // A spawn that says so opens the level already on its anchor (see
     // `SpawnData.hang`). Last of the build, because the throw is swept against
     // the world as it stands: a chain-hung lantern has come to rest

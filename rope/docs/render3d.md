@@ -224,6 +224,29 @@ Since 2026-11-27 a blended `.moss` material is drawn in one pass (`drawMossInOne
 It is not exact, but in the game's own frame (multisampled, through the depth of field) it is invisible: at the BALL spawn, clock pinned and probe frozen, 4283 pixels change by at most 1 level, along the far, blurred moss rims, against 71 pixels at 1 level for the same frame drawn twice.
 A plain render of the scene without depth of field or multisampling shows more (493 pixels, up to 28 levels, where the moss folds over itself), which is the difference the blur and the coverage then hide.
 
+### Under the `median` target (2026-12-04)
+
+The [performance targets](performance-targets.md) replaced 4x: 144 Hz must hold on the median Steam machine (`just swing --throttle median`).
+Measured on `session-385f` headless on the RTX 4070 SUPER with a stand-in for it (DevTools' CPU throttle at 5757/3700 = 1.56x, the GPU at full speed), each frame's callback timed and the GPU timer logged beside it (`__frameLog`'s `gpu`).
+About 2-3% of frames went over 6.9 ms, of two kinds.
+
+- **Frames that run a sim step on BALL's mine platform** (steps ~120-195): the step's 3-4.5 ms on top of a 3-4 ms render.
+  More than half of such a step was the chain's wrap path regenerated, 25 times a step (every row, every island substep), and most of that was the scene's wrappable surfaces listed again on every call: the list, its index and its mobile subset were each remembered for one bodies array, and the scene chains, the ball's row and a chain's ring each pass their own, in turn, so every call missed.
+  Remembered per array now (`classes/rope.ts`, `surfacesCache`): those steps 1.5 -> 1.2-1.36 ms at the median and 2.1 -> 1.8 at the 90th percentile in node (V8), unthrottled, warm; bit-identical (`bun run test`: the replay check deterministic, the same reds as main).
+  The step where the rope first reaches the lanterns was ~3 ms more again: a compound body's corners and seams (`CollisionShape2D.isVertexExposed`, `isFaceInternal`: is a corner the body's outside, or a join between two of its own convex pieces) were worked out the first time anything asked, and each of the six lanterns is 26 pieces (one polygon and three curves stroked into quads).
+  The level's build works them out now (`primeExposure`, ~10 ms at build on BALL): the same answers, so replays are unchanged, and that step 3.8 -> 0.9 ms.
+  Carrying them from the cut itself (the outline's decomposition and the curve's stroke know which edges they made) would skip the geometry altogether, but the test also answers for pieces drawn separately that overlap and for the cuff mounted in play, and anywhere the two disagree a replay would diverge; not done.
+  What is left of the step is spread over the chain solver (the regeneration at 35%, the span sweeps at 15%); regenerating less often than every substep was tried and rejected (`Rope.rowPrepare`).
+- **The first second of every run** (a load, a restart, a replay's seek), at 10-28 ms a frame.
+  Two causes, fixed: the glass ball's shard collision handed over every body mesh's triangles, read on the main thread, again each time a model landed, for an iron ball too, which cannot break (`render/glassShards.ts` now binds only for glass); and the iron ball's reflection worked out every glowing piece's every triangle in the frame it first asked, again on every restart (`glowLights.ts` `approximateGlowCached`, and `TreeLook.emitters` spends at most 1 ms a frame on new ones).
+  The worst frame of that second went from 17-28 ms to 10-12 ms.
+
+Found and not yet fixed:
+
+- **A restart is a 4-5 s freeze under the stand-in**: the build's frame (1.1-1.9 s), then 1.7-2.1 s with no frame at all, then the new scene's first frame (0.9 s, nearly all of it the 3D render, the GPU timer at 0.4-0.9 s). Not yet traced.
+- **The first restart after a load compiles ~20 programs** the load never drew: a material's program key is its patches' keys in the order they were applied, and the baked lighting's field and maps and the rocks' paint layers arrive asynchronously, in a different order at a load and at a restart, so the same shader is keyed twice (and the restarted level's first frame is drawn before the bake is worn). Patches applied in one order whatever order they arrive in would fix both.
+- Frames whose callback was short but whose next frame came late were neither the main thread (a trace shows it idle) nor the GPU (1.9 ms a frame, no slower near them): an uncapped headless page's pipeline, not something a 144 Hz display shows. Judge a frame by its callback and its GPU time.
+
 ## Draw calls
 
 By 2026-12-03 BALL's mine dressing had made the frame bound by draw calls: `session-298f`, played at the ring checkpoint at 4K on the RTX 4070 SUPER, dipped under 100 fps against a 144 Hz display.

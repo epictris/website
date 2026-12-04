@@ -114,7 +114,7 @@ export class GlassShards {
       this.send(worker, { type: "init", spec: breakSpec(level.ball.radius) });
       await arrived;
     }
-    this.bind(level);
+    if (level.ball.glass) this.bind(level);
   }
 
   // Land the pieces on what `source` draws (the 3D scene), from the next bind.
@@ -135,7 +135,11 @@ export class GlassShards {
   // in a grab) and draw the latest poses it has sent back.
   advance(dt: number, level: BallLevel | null): void {
     const worker = this.worker;
-    if (!worker || !level || this.pieces.length === 0) return;
+    // Only glass breaks: an iron ball's level is never handed over, and
+    // handing it over is no small thing - every body mesh's triangles read on
+    // this thread and posted, again each time a model lands, which was most
+    // of the first half-second of every run (docs/performance-targets.md).
+    if (!worker || !level || !level.ball.glass || this.pieces.length === 0) return;
     if (this.boundTo !== level.world || (this.collision && this.collision.collisionVersion() !== this.collisionVersion)) this.bind(level);
     const breaks = this.pending.splice(0);
     if (this.alive === 0 && breaks.length === 0) return;

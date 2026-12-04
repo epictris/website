@@ -1131,7 +1131,7 @@ function completeLevel(): void {
   });
 }
 
-interface FrameLogEntry { t: number; cpu: number; sim: number; steps: number; d3: number; d2: number; i: number }
+interface FrameLogEntry { t: number; cpu: number; sim: number; steps: number; d3: number; d2: number; i: number; gpu: number }
 let frameLog: FrameLogEntry[] | undefined;
 Object.defineProperty(window, "__frameLog", {
   get: () => frameLog,
@@ -1313,8 +1313,10 @@ function frame(now: number): void {
 
   lastCpuMs = performance.now() - cpuT0;
   // A bench's per-frame record (a driving script sets `window.__frameLog = []`;
-  // nothing in the app reads it): the callback's own wall time and its parts.
-  frameLog?.push({ t: now, cpu: lastCpuMs, sim: simMs, steps, d3: draw3dMs, d2: draw2dMs, i: replay?.index ?? -1 });
+  // nothing in the app reads it): the callback's own wall time and its parts,
+  // and the GPU timer's latest reading (`gpu`, a few frames old and repeated
+  // until the next query returns; -1 without the timer).
+  frameLog?.push({ t: now, cpu: lastCpuMs, sim: simMs, steps, d3: draw3dMs, d2: draw2dMs, i: replay?.index ?? -1, gpu: scene3d?.gpuFrameMs() ?? -1 });
   requestAnimationFrame(frame);
 }
 

@@ -460,6 +460,16 @@ export class CollisionShape2D implements ShapeTransform {
     this.exposedVertices = null;
     this.internalFaces = null;
   }
+
+  // Work out the corners and seams now (`isVertexExposed`, `isFaceInternal`),
+  // rather than the first time something asks: the level's build does it for
+  // every compound body (`BallLevel`), so a body of many pieces is not worked
+  // out in the step the rope or the ball first reaches it.
+  primeExposure(): void {
+    if (this.shape.kind === "circle" || shapeVertices(this.shape).length === 0) return;
+    this.isVertexExposed(0);
+    this.isFaceInternal(0);
+  }
 }
 
 let nextId = 1;
