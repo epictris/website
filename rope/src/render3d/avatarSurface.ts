@@ -12,8 +12,10 @@
 // altogether reads as a cut-out pasted over a hazy picture. The value is a
 // played one.
 //
-// The avatar reflects the level's environment; the ball model reflects the
-// actual nearby geometry through its probe (reflectionProbe.ts). The iron ball
+// The avatar reflects the level's environment; the iron ball model reflects the
+// light around it - the glowing decorations near it and the sky's light
+// (emitterReflection.ts) - and the glass one the room seen through its probe
+// (reflectionProbe.ts). The iron ball
 // also wears a restrained silhouette rim and a broad specular softbox for
 // visibility in dark caves (ballRim.ts and ballReflection.ts). Those additions
 // are applied by ballVisual.ts, separately from these shared avatar rules.

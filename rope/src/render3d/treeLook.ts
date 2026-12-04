@@ -44,6 +44,7 @@ import { isWaking } from "./glow";
 import type { BakedField } from "./bakedLighting";
 import { loadLevelLight, type BakedSunVolume, type LevelLight } from "./levelLight";
 import { approximateGlow, type GlowApproximation, type WorldGlow } from "./glowLights";
+import { emitterSphereOf, type Emitter } from "./emitterReflection";
 import type { BakedLightRef } from "../level/levelFormat";
 import { bakedLamp, lampKey } from "../formation/lightBake";
 import { DEFAULT_LIGHT_COLOR, DEFAULT_LIGHT_Z, isBakedLight, type DrivenEmission, type LightRig, type MountedLight } from "./lights";
@@ -117,7 +118,20 @@ interface GrownMount {
 // `glow`: what its preview light stands in for, worked out the first time the
 // preview is on (null: it does not glow). The light itself is the scene's
 // pool's (glowLights.ts `GlowLightPool`).
-type GlowPiece = { holder: THREE.Object3D; node: THREE.Object3D; quiet: boolean; glow?: GlowApproximation | null };
+type GlowPiece = {
+  holder: THREE.Object3D;
+  node: THREE.Object3D;
+  quiet: boolean;
+  glow?: GlowApproximation | null;
+  // The body or frame it glows with, whose waking lights drive a quiet
+  // piece's emission.
+  carrier: Carrier;
+  // What the iron ball reflects of it (`emitters`): the sphere, rewritten
+  // each call in the world, and its middle, radius and radiance (awake) in
+  // the holder's frame.
+  emitter?: Emitter | null;
+  local?: { position: THREE.Vector3; radius: number; radiance: THREE.Vector3 };
+};
 
 // Whether `o` is drawn as far as visibility goes: it and every ancestor shown.
 function shownInWorld(o: THREE.Object3D): boolean {
@@ -261,8 +275,54 @@ export class TreeLook {
     }
   }
 
+  // Every glowing piece shown now, as the sphere the iron ball reflects
+  // (emitterReflection.ts), in the world. Each piece's glow is approximated
+  // once, the first time it is asked for; a waking piece's at its authored
+  // emission, and reflected as bright as its waking lights have it now (its
+  // driven materials' share of their authored emission), dark asleep.
+  emitters(out: Emitter[]): void {
+    out.length = 0;
+    for (const p of this.glowPieces) {
+      if (p.emitter === undefined) {
+        p.holder.updateWorldMatrix(true, true);
+        const measure = (): GlowApproximation | null => approximateGlow(p.node, p.holder);
+        const glow = p.quiet ? this.awake(p.carrier, measure) : measure();
+        p.emitter = glow ? emitterSphereOf(glow.area, glow.radiance, glow.extent, { position: glow.position.clone(), radius: 0, radiance: new THREE.Vector3() }) : null;
+        if (p.emitter) p.local = { position: p.emitter.position.clone(), radius: p.emitter.radius, radiance: p.emitter.radiance.clone() };
+      }
+      const e = p.emitter;
+      const local = p.local;
+      if (!e || !local || !shownInWorld(p.holder)) continue;
+      const level = p.quiet ? this.wakeLevel(p.carrier) : 1;
+      if (!(level > 0)) continue;
+      e.position.copy(local.position).applyMatrix4(p.holder.matrixWorld);
+      e.radius = local.radius * p.holder.matrixWorld.getMaxScaleOnAxis();
+      e.radiance.copy(local.radiance).multiplyScalar(level);
+      out.push(e);
+    }
+  }
+
+  // `measure` with a waking carrier's emission at its authored strength.
+  private awake<T>(carrier: Carrier, measure: () => T): T {
+    const now = carrier.driven.map((d) => d.material.emissiveIntensity);
+    for (const d of carrier.driven) d.material.emissiveIntensity = d.authored;
+    try {
+      return measure();
+    } finally {
+      carrier.driven.forEach((d, i) => (d.material.emissiveIntensity = now[i]!));
+    }
+  }
+
+  // How awake a waking carrier's glow is now: its brightest driven material's
+  // share of its authored emission.
+  private wakeLevel(carrier: Carrier): number {
+    let level = 0;
+    for (const d of carrier.driven) if (d.authored > 0) level = Math.max(level, d.material.emissiveIntensity / d.authored);
+    return level;
+  }
+
   private addGlowPiece(holder: THREE.Object3D, node: THREE.Object3D, carrier: Carrier): void {
-    const p = { holder, node, quiet: carrier.waking };
+    const p = { holder, node, quiet: carrier.waking, carrier };
     this.glowPieces.push(p);
     if (this.glowLightsShown) this.approximate(p);
   }
@@ -589,7 +649,7 @@ export class TreeLook {
     m.inner.matrix.copy(decorationDelta(m.d, at));
     m.inner.matrixWorldNeedsUpdate = true;
     this.land(node, m.inner, m.carrier, late);
-    const glow: GlowPiece = { holder: m.inner, node, quiet: m.carrier.waking };
+    const glow: GlowPiece = { holder: m.inner, node, quiet: m.carrier.waking, carrier: m.carrier };
     this.glowPieces.push(glow);
     if (this.glowLightsShown) this.approximate(glow);
     m.drawn = { key, node, at, glow };

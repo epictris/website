@@ -68,7 +68,8 @@ import {
   type ViewPose,
   type ViewProjection,
 } from "./space";
-import { glassProbeFar, PROBE_FAR, ReflectionProbe } from "./reflectionProbe";
+import { glassProbeFar, ReflectionProbe } from "./reflectionProbe";
+import { setEmitters, type Emitter } from "./emitterReflection";
 import { PlanarReflection } from "./planarReflection";
 import { BAKED_LIGHT_PREVIEW_LIGHTS, GlowLightPool, type WorldGlow } from "./glowLights";
 import { bakedLightIds } from "../formation/lightBake";
@@ -1966,12 +1967,23 @@ export class Scene3D {
     return this.mirrorWindow.set(x0, x1, y0, y1);
   }
 
-  // The ball's view of the level, with the avatar and the editor's guides out
-  // of it (see reflectionProbe.ts), worn as the ball's reflection.
+  // What the ball reflects. The iron ball, the light around it: the glowing
+  // decorations nearest it and the sky's light (emitterReflection.ts). The
+  // glass ball, which is seen through, the level itself: its view of it, with
+  // the avatar and the editor's guides out of it (see reflectionProbe.ts).
+  private readonly emitterList: Emitter[] = [];
   private captureReflection(level: Scene3DLevel): void {
-    const visual = this.current?.ballVisual;
+    const slot = this.current;
+    const visual = slot?.ballVisual;
     const ball = level.ball;
-    if (!visual || !ball || !this.reflectionOn) return;
+    if (!visual || !ball) return;
+    if (!ball.glass) {
+      slot!.look?.emitters(this.emitterList);
+      setEmitters(this.emitterList, visual.root.position, ball.radius, (slot!.look?.bakedField() ?? null) !== null, this.reflectionOn);
+      this.stepsThisFrame = 0;
+      return;
+    }
+    if (!this.reflectionOn) return;
     const steps = this.stepsThisFrame;
     this.stepsThisFrame = 0;
     if (this.reflectionsLow && steps > 0 && this.framesSinceFace < 2 && this.reflectionProbe.complete) {
@@ -1988,10 +2000,9 @@ export class Scene3D {
         this.shardLayer.withoutShards(() => {
           // Half the radius: nothing but the ball is inside it, and the floor
           // it rests on - a radius below the centre - must not be clipped.
-          // As far as the cave behind it for a glass ball, which is seen
-          // through (see reflectionProbe.ts `glassProbeFar`).
-          const far = ball.glass ? glassProbeFar.value : PROBE_FAR;
-          const cube = this.reflectionProbe.capture(this.scene, visual.root.position, ball.radius / 2, far);
+          // As far as the cave behind it, which is seen through the glass
+          // (see reflectionProbe.ts `glassProbeFar`).
+          const cube = this.reflectionProbe.capture(this.scene, visual.root.position, ball.radius / 2, glassProbeFar.value);
           visual.setReflection(cube);
           // The glass ball's chain sees the room through it, and its shards fly
           // from where it stands (see glassMaterial.ts, shardVisual.ts).

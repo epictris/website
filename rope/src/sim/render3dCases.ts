@@ -28,6 +28,7 @@ import { buildCameraRules, restingCameraZoom } from "../render/cameraController"
 import { GAME_FOG_CAMERA, setGameFogCamera } from "../render3d/editorFog";
 import { fogRegionCases } from "./fogRegionCases";
 import { sunShadowCases } from "./sunShadowCases";
+import { emitterReflectionCases } from "./emitterReflectionCases";
 import {
   applyPose,
   CAMERA_FAR,
@@ -6253,6 +6254,7 @@ function prefabInstanceEdits(): CaseResult[] {
 export function runRender3dCases(): CaseResult[] {
   return [
     ...sunShadowCases(),
+    ...emitterReflectionCases(),
     ...fillCost(),
     ...shelters(),
     ...glassSurface(),

@@ -1,6 +1,9 @@
-// What the ball sees: the level around it, captured from the ball's centre every
-// frame and blurred for roughness, so the iron reflects the rock it is rolling
-// past, the water under it and the props beside it rather than only the sky.
+// What the GLASS ball sees: the level around it, captured from the ball's centre
+// every frame and blurred for roughness, so the glass shows the room behind it
+// and the rock it is rolling past rather than only the sky. The iron ball had
+// one too until 2026-12-04; it now reflects the light around it and not the
+// room (emitterReflection.ts), which saved the probe's draws on every frame of
+// a Normal run.
 //
 // Before this the ball reflected `scene.environment` - the generated sky (or a
 // captured HDRI), the same picture everywhere in the level. That is a ball in

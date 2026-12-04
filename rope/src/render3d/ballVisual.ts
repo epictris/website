@@ -33,7 +33,8 @@ import { BALL_MESH, BALL_MESH_RADIUS, IRON_SURFACE, loadMesh, surfaceFor } from 
 import { standardMaterialsOf, wearAvatar } from "./avatarSurface";
 import { wearBallRim } from "./ballRim";
 import { wearBallReflection } from "./ballReflection";
-import { setProbe, wearProbe } from "./reflectionProbe";
+import { setProbe } from "./reflectionProbe";
+import { wearEmitterReflection } from "./emitterReflection";
 import { HOLLOW_GLASS_ORDER, hollowGlassMaterial, solidGlassMaterial } from "./glassMaterial";
 import { glassBallSolid, glassWall } from "./glassWall";
 import { FrameCopy } from "./frameCopy";
@@ -159,9 +160,9 @@ function shine(obj: THREE.Object3D): void {
     // so a second ball on the page must not lift the albedo twice.
     // `wearAvatar` has the same guard of its own.
     wearAvatar(std);
-    // Lit from the reflection probe's cube rather than an envMap (see
-    // reflectionProbe.ts `wearProbe`).
-    wearProbe(std);
+    // Reflecting the light around it - the glowing decorations near it and
+    // the sky's light - rather than the room (emitterReflection.ts).
+    wearEmitterReflection(std);
     wearBallRim(std);
     wearBallReflection(std);
     if (std.userData.shined) continue;

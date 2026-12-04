@@ -31,12 +31,24 @@ export const CAST_GAIN = gain.gain;
 // Metres: emission_bake.py `field_grid`'s 8 m around the emitters.
 export const GLOW_LIGHT_RANGE = 8;
 
-export interface GlowApproximation {
+// The point light a glow stands for.
+export interface GlowLight {
   // In the frame of the object asked about.
   position: THREE.Vector3;
   color: THREE.Color;
   // Candela.
   intensity: number;
+}
+
+export interface GlowApproximation extends GlowLight {
+  // What the glow looks like rather than what it lights, for what reflects
+  // it (emitterReflection.ts): the glowing area (square metres, in the frame
+  // asked about), its mean radiance (linear, the surface's own, no cast
+  // gain), and how far it spreads about `position` (metres, the area-weighted
+  // root mean square distance of its triangles).
+  area: number;
+  radiance: THREE.Vector3;
+  extent: number;
 }
 
 /** The point light that stands in for everything glowing under `root`, in
@@ -47,6 +59,11 @@ export function approximateGlow(root: THREE.Object3D, frame: THREE.Object3D): Gl
   const power = new THREE.Vector3();
   const moment = new THREE.Vector3();
   let weight = 0;
+  // The spread: area-weighted sums of the triangles' middles and their squares.
+  const spread = new THREE.Vector3();
+  let spreadSquare = 0;
+  let area = 0;
+  const middle = new THREE.Vector3();
   const a = new THREE.Vector3();
   const b = new THREE.Vector3();
   const c = new THREE.Vector3();
@@ -78,8 +95,8 @@ export function approximateGlow(root: THREE.Object3D, frame: THREE.Object3D): Gl
         a.fromBufferAttribute(pos, i0).applyMatrix4(m);
         b.fromBufferAttribute(pos, i1).applyMatrix4(m);
         c.fromBufferAttribute(pos, i2).applyMatrix4(m);
-        const area = 0.5 * b.clone().sub(a).cross(c.clone().sub(a)).length();
-        if (!(area > 0)) continue;
+        const triangle = 0.5 * b.clone().sub(a).cross(c.clone().sub(a)).length();
+        if (!(triangle > 0)) continue;
         if (glow) {
           emitted.set(0, 0, 0);
           for (const i of [i0, i1, i2]) emitted.x += glow.getX(i) / 3, emitted.y += glow.getY(i) / 3, emitted.z += glow.getZ(i) / 3;
@@ -101,19 +118,27 @@ export function approximateGlow(root: THREE.Object3D, frame: THREE.Object3D): Gl
         }
         const lum = emitted.x + emitted.y + emitted.z;
         if (!(lum > 0)) continue;
-        power.addScaledVector(emitted, area);
-        const w = lum * area;
-        moment.addScaledVector(a.add(b).add(c).divideScalar(3), w);
+        power.addScaledVector(emitted, triangle);
+        const w = lum * triangle;
+        middle.copy(a).add(b).add(c).divideScalar(3);
+        moment.addScaledVector(middle, w);
         weight += w;
+        spread.addScaledVector(middle, triangle);
+        spreadSquare += middle.lengthSq() * triangle;
+        area += triangle;
       }
     }
   });
   if (!(weight > 0)) return null;
   const peak = Math.max(power.x, power.y, power.z);
+  spread.divideScalar(area);
   return {
     position: moment.divideScalar(weight),
     color: new THREE.Color(power.x / peak, power.y / peak, power.z / peak),
     intensity: (CAST_GAIN * peak) / 4,
+    area,
+    radiance: power.clone().divideScalar(area),
+    extent: Math.sqrt(Math.max(0, spreadSquare / area - spread.lengthSq())),
   };
 }
 
@@ -218,7 +243,7 @@ export const GLOW_PREVIEW_LIGHTS = 16;
 // in for (its colour and intensity, from `approximateGlow`).
 export interface WorldGlow {
   position: THREE.Vector3;
-  glow: GlowApproximation;
+  glow: GlowLight;
   // Its reach, metres: GLOW_LIGHT_RANGE when absent (a glowing piece's); a
   // baked light's own `range` (the editor's preview of one, Scene3D's
   // `lampPool`), 0 being no cutoff.
